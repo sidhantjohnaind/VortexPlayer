@@ -142,7 +142,7 @@ impl MediaInfoDialog {
                             let bg_color = if is_active {
                                 crate::ui::theme::VortexTheme::current_skin().bg_panel
                             } else if hover {
-                                crate::ui::theme::VortexTheme::current_skin().bg_panel
+                                Color32::from_rgb(34, 38, 50)
                             } else {
                                 VortexTheme::current_skin().bg_canvas
                             };

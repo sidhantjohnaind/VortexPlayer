@@ -200,7 +200,7 @@ impl VstWinampDialog {
                                 } else if idx % 2 == 0 {
                                     crate::ui::theme::VortexTheme::current_skin().bg_panel
                                 } else {
-                                    crate::ui::theme::VortexTheme::current_skin().bg_panel
+                                    crate::ui::theme::VortexTheme::BG_CARD
                                 };
 
                                 egui::Frame::new()

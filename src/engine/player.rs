@@ -83,6 +83,8 @@ pub struct MediaStats {
     pub subtitle_delay: f64,
     pub subtitles_visible: bool,
     pub current_sub_text: String,
+    pub current_sub_ass: String,
+    pub sub_play_res: (f32, f32),
     pub audio_tracks: Vec<TrackInfo>,
     pub selected_audio_track: i64,
     pub subtitle_tracks: Vec<TrackInfo>,
@@ -2735,6 +2737,9 @@ impl Player {
                 stats.audio_tracks.clear();
                 stats.subtitle_tracks.clear();
                 stats.chapters.clear();
+                stats.current_sub_text.clear();
+                stats.current_sub_ass.clear();
+                stats.sub_play_res = (0.0, 0.0);
                 stats.video_tracks_count = 0;
                 stats.total_tracks_count = 0;
                 stats.has_loaded_metadata = false;
@@ -2759,6 +2764,9 @@ impl Player {
                 stats.audio_tracks.clear();
                 stats.subtitle_tracks.clear();
                 stats.chapters.clear();
+                stats.current_sub_text.clear();
+                stats.current_sub_ass.clear();
+                stats.sub_play_res = (0.0, 0.0);
                 stats.video_tracks_count = 0;
                 stats.total_tracks_count = 0;
                 stats.has_loaded_metadata = false;
@@ -2887,12 +2895,52 @@ impl Player {
                 }
                 if stats.selected_subtitle_track != sid {
                     stats.selected_subtitle_track = sid;
+                    stats.sub_play_res = (0.0, 0.0);
+                    stats.current_sub_text.clear();
+                    stats.current_sub_ass.clear();
                     for t in &mut stats.subtitle_tracks {
                         t.is_selected = t.id == sid;
                     }
                 }
                 stats.selected_secondary_subtitle_track = sec_sid;
                 stats.current_chapter = get_int("chapter");
+
+                // Poll active subtitle line & ASS metadata every ~33ms (or on pause/file change)
+                if tick % 2 == 0 || path_changed || stats.is_paused {
+                    let sub_vis = get_bool("sub-visibility").unwrap_or(true);
+                    stats.subtitles_visible = sub_vis;
+                    if !stats.is_idle && !stats.file_path.is_empty() && sub_vis && stats.selected_subtitle_track > 0 {
+                        let new_sub = get_str("sub-text").unwrap_or_default();
+                        if new_sub.trim().is_empty() {
+                            if !stats.current_sub_text.is_empty() {
+                                stats.current_sub_text.clear();
+                            }
+                            if !stats.current_sub_ass.is_empty() {
+                                stats.current_sub_ass.clear();
+                            }
+                        } else {
+                            let changed = new_sub != stats.current_sub_text;
+                            if changed || stats.current_sub_ass.is_empty() {
+                                stats.current_sub_ass = get_str("sub-text-ass").unwrap_or_default();
+                            }
+                            if changed {
+                                stats.current_sub_text = new_sub;
+                            }
+                            if stats.sub_play_res == (0.0, 0.0) {
+                                stats.sub_play_res = get_str("sub-ass-extradata")
+                                    .map(|extradata| parse_ass_play_res(&extradata))
+                                    .unwrap_or((384.0, 288.0));
+                            }
+                        }
+                    } else {
+                        if !stats.current_sub_text.is_empty() {
+                            stats.current_sub_text.clear();
+                        }
+                        if !stats.current_sub_ass.is_empty() {
+                            stats.current_sub_ass.clear();
+                        }
+                    }
+                }
 
                 stats.display_fps = get_double("display-fps").unwrap_or(144.0);
                 stats.vsync_jitter = get_double("vsync-jitter").unwrap_or(0.002);
@@ -3270,6 +3318,46 @@ impl Drop for Player {
     }
 }
 
+/// Extract `(PlayResX, PlayResY)` from ASS/SSA extradata headers, defaulting
+/// per ASS spec (`384x288`, or 4:3 inferred when only one axis is specified).
+pub fn parse_ass_play_res(extradata: &str) -> (f32, f32) {
+    let mut play_res_x: Option<f32> = None;
+    let mut play_res_y: Option<f32> = None;
+
+    for raw_line in extradata.lines() {
+        let line = raw_line.trim();
+        if line.eq_ignore_ascii_case("[v4+ styles]")
+            || line.eq_ignore_ascii_case("[v4 styles]")
+            || line.eq_ignore_ascii_case("[events]")
+        {
+            break;
+        }
+        if let Some((key, val)) = line.split_once(':') {
+            let key = key.trim();
+            if key.eq_ignore_ascii_case("PlayResX") {
+                if let Ok(v) = val.trim().parse::<f32>() {
+                    if v > 0.0 {
+                        play_res_x = Some(v);
+                    }
+                }
+            } else if key.eq_ignore_ascii_case("PlayResY") {
+                if let Ok(v) = val.trim().parse::<f32>() {
+                    if v > 0.0 {
+                        play_res_y = Some(v);
+                    }
+                }
+            }
+        }
+    }
+
+    match (play_res_x, play_res_y) {
+        (Some(x), Some(y)) => (x, y),
+        (Some(x), None) => (x, (x * 3.0 / 4.0).round().max(1.0)),
+        (None, Some(y)) => ((y * 4.0 / 3.0).round().max(1.0), y),
+        (None, None) => (384.0, 288.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3336,5 +3424,13 @@ mod tests {
         assert_eq!(Player::resolve_hwdec_mode("nvdec", false), "nvdec-copy");
         assert_eq!(Player::resolve_hwdec_mode("nvdec", true), "nvdec");
         assert_eq!(Player::resolve_hwdec_mode("no", false), "no");
+    }
+
+    #[test]
+    fn parse_ass_play_res_extracts_script_dimensions_and_defaults() {
+        let header = "[Script Info]\nTitle: Ep 01\nPlayResX: 1920\nPlayResY: 1080\n[V4+ Styles]\n";
+        assert_eq!(parse_ass_play_res(header), (1920.0, 1080.0));
+        assert_eq!(parse_ass_play_res("PlayResY: 720\n"), (960.0, 720.0));
+        assert_eq!(parse_ass_play_res(""), (384.0, 288.0));
     }
 }

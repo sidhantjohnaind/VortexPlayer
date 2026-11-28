@@ -2921,7 +2921,9 @@ impl Player {
                         } else {
                             let changed = new_sub != stats.current_sub_text;
                             if changed || stats.current_sub_ass.is_empty() {
-                                stats.current_sub_ass = get_str("sub-text-ass").unwrap_or_default();
+                                stats.current_sub_ass = get_str("sub-text/ass")
+                                    .or_else(|| get_str("sub-text-ass"))
+                                    .unwrap_or_default();
                             }
                             if changed {
                                 stats.current_sub_text = new_sub;

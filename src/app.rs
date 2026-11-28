@@ -4500,7 +4500,7 @@ impl eframe::App for VortexApp {
                                                 if actions.toggle_hwdec {
                             let curr = self.config.hardware_decoding.clone();
                             let next_hw = if curr == "no" {
-                                "auto-safe".to_string()
+                                "auto-copy".to_string()
                             } else {
                                 "no".to_string()
                             };
@@ -4510,7 +4510,7 @@ impl eframe::App for VortexApp {
                                 player.set_hwdec(&next_hw);
                             }
                             let msg = if next_hw != "no" {
-                                "Hardware Decoding (H/W): Enabled (D3D11VA)"
+                                "Hardware Decoding (H/W): Enabled (GPU Copy)"
                             } else {
                                 "Hardware Decoding (S/W): Active (Software)"
                             };

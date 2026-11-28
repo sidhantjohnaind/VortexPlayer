@@ -1715,15 +1715,16 @@ impl VortexMenu {
             });
 
             submenu_item(ui, &skin, "⚡", "Hardware Acceleration", |ui| {
-                ui.set_min_width(240.0);
-                for &hw in &["auto-copy", "nvdec-copy", "d3d11va-copy", "nvdec", "d3d11va", "no"] {
-                    let is_sel = config.hardware_decoding == hw;
+                ui.set_min_width(290.0);
+                for &hw in &["auto-copy", "d3d11va-copy", "nvdec-copy", "nvdec", "d3d11va", "no"] {
+                    let is_sel = config.hardware_decoding == hw
+                        || (hw == "auto-copy" && config.hardware_decoding == "auto-safe");
                     let label = match hw {
-                        "auto-copy" => "Auto (GPU Copy • Anti-Freeze)",
-                        "nvdec-copy" => "NVIDIA NVDEC Copy",
-                        "d3d11va-copy" => "Direct3D 11 Copy",
-                        "nvdec" => "NVIDIA NVDEC Direct",
-                        "d3d11va" => "Direct3D 11 Direct",
+                        "auto-copy" => "Auto (GPU Copy • Recommended)",
+                        "d3d11va-copy" => "Direct3D 11 Copy (Optimal RAM)",
+                        "nvdec-copy" => "NVIDIA NVDEC Copy (CUDA)",
+                        "nvdec" => "NVIDIA NVDEC Direct (CUDA • Restart)",
+                        "d3d11va" => "Direct3D 11 (Uses Safe Copy)",
                         "no" => "Software (CPU)",
                         _ => hw,
                     };

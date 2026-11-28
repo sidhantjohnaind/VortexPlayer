@@ -20,12 +20,23 @@ const TRANSLATE_TARGETS: &[(&str, &str)] = &[
     ("ar", "AR • Arabic"),
 ];
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordDefinitionEntry {
+    pub pos: String,
+    pub meaning: String,
+    pub example: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct InlineTranslationState {
     pub active_key: Option<(String, String)>,
     pub is_loading: bool,
     pub translated_text: Option<String>,
     pub detected_source_lang: Option<String>,
+    pub phonetic: Option<String>,
+    pub definitions: Vec<WordDefinitionEntry>,
+    pub bilingual_terms: Vec<(String, Vec<String>)>,
+    pub synonyms: Vec<String>,
     pub error: Option<String>,
 }
 
@@ -474,6 +485,7 @@ pub struct SubtitleLookupDialog {
     pub hud_sub_zone: Option<Rect>,
     pub hud_pic_rect: Option<Rect>,
     pub selected_word: Option<String>,
+    pub hud_lookup_draft: String,
     pub target_language: String,
     pub translation_target_code: String,
     pub last_hud_rect: Option<Rect>,
@@ -500,6 +512,7 @@ impl Default for SubtitleLookupDialog {
             hud_sub_zone: None,
             hud_pic_rect: None,
             selected_word: None,
+            hud_lookup_draft: String::new(),
             target_language: "English".to_string(),
             translation_target_code: "en".to_string(),
             last_hud_rect: None,
@@ -1044,6 +1057,7 @@ impl SubtitleLookupDialog {
         self.hud_pic_rect = Some(pic_rect);
         self.hud_sub_zone = Some(sub_zone);
         self.selected_word = None;
+        self.hud_lookup_draft.clear();
         if was_playing {
             self.was_playing_before_hud = true;
         }
@@ -1055,6 +1069,7 @@ impl SubtitleLookupDialog {
     pub fn close_hud(&mut self) {
         self.hud_open = false;
         self.selected_word = None;
+        self.hud_lookup_draft.clear();
         self.last_hud_rect = None;
         if self.was_playing_before_hud {
             self.should_resume = true;
@@ -1071,7 +1086,7 @@ impl SubtitleLookupDialog {
         }
     }
 
-    /// Spawn a background inline translation lookup for the active sentence or word.
+    /// Spawn a background inline translation & dictionary definition lookup for the active sentence or word.
     pub fn request_inline_translation(&self, ctx: &egui::Context, query: &str) {
         let trimmed = query.trim();
         if trimmed.is_empty() {
@@ -1081,33 +1096,55 @@ impl SubtitleLookupDialog {
         let key = (trimmed.to_string(), target.clone());
 
         if let Ok(mut st) = self.inline_translation_state.lock() {
-            if st.active_key.as_ref() == Some(&key) && (st.is_loading || st.translated_text.is_some()) {
+            if st.active_key.as_ref() == Some(&key)
+                && (st.is_loading || st.translated_text.is_some() || !st.definitions.is_empty())
+            {
                 return;
             }
             st.active_key = Some(key.clone());
             st.is_loading = true;
             st.translated_text = None;
             st.detected_source_lang = None;
+            st.phonetic = None;
+            st.definitions.clear();
+            st.bilingual_terms.clear();
+            st.synonyms.clear();
             st.error = None;
         }
 
         let state_arc = Arc::clone(&self.inline_translation_state);
         let egui_ctx = ctx.clone();
-        let url = format!(
-            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+        let tr_url = format!(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&dt=bd&dt=md&dt=ss&q={}",
             url_encode(&target),
             url_encode(trimmed),
         );
+        let is_single_ascii_word = !trimmed.contains(char::is_whitespace)
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '\'' || c == '-');
+        let dict_url = if is_single_ascii_word {
+            Some(format!(
+                "https://api.dictionaryapi.dev/api/v2/entries/en/{}",
+                url_encode(&trimmed.to_lowercase()),
+            ))
+        } else {
+            None
+        };
 
         std::thread::spawn(move || {
-            let result = fetch_google_translate_inline(&url);
+            let result = fetch_inline_lookup(&tr_url, dict_url.as_deref());
             if let Ok(mut st) = state_arc.lock() {
                 if st.active_key.as_ref() == Some(&key) {
                     st.is_loading = false;
                     match result {
-                        Ok((translated, detected)) => {
-                            st.translated_text = Some(translated);
-                            st.detected_source_lang = detected;
+                        Ok(parsed) => {
+                            st.translated_text = parsed.translated_text;
+                            st.detected_source_lang = parsed.detected_source_lang;
+                            st.phonetic = parsed.phonetic;
+                            st.definitions = parsed.definitions;
+                            st.bilingual_terms = parsed.bilingual_terms;
+                            st.synonyms = parsed.synonyms;
                             st.error = None;
                         }
                         Err(err) => {
@@ -1120,7 +1157,7 @@ impl SubtitleLookupDialog {
         });
     }
 
-    /// Render lightweight floating interactive lookup & translate HUD directly above the clicked subtitle
+    /// Render lightweight floating interactive lookup, definition & translate HUD above the clicked subtitle
     pub fn render_lightweight_hud(
         &mut self,
         ctx: &egui::Context,
@@ -1152,14 +1189,14 @@ impl SubtitleLookupDialog {
             )
         });
 
-        let hud_max_w = (pic_rect.width() - 24.0).clamp(320.0, 720.0);
+        let hud_max_w = (pic_rect.width() - 24.0).clamp(340.0, 740.0);
         let half_clamp = (hud_max_w * 0.5).min(pic_rect.width() * 0.48);
         let min_x = (pic_rect.min.x + half_clamp).min(pic_rect.center().x);
         let max_x = (pic_rect.max.x - half_clamp).max(pic_rect.center().x);
 
         // Place HUD directly above subtitle; if subtitle is near the very top (\an8), flip cleanly below it
         let space_above = sub_zone.min.y - pic_rect.min.y;
-        let (hud_pos, pivot) = if space_above >= 170.0 {
+        let (hud_pos, pivot) = if space_above >= 220.0 {
             (
                 Pos2::new(
                     sub_zone.center().x.clamp(min_x, max_x),
@@ -1179,36 +1216,30 @@ impl SubtitleLookupDialog {
 
         let skin = VortexTheme::current_skin();
         let mut should_close = false;
-        let mut next_translation_query: Option<String> = None;
+        let mut next_lookup_query: Option<String> = None;
 
-        // Live translation snapshot
+        // Live translation & definition snapshot
         let active_query = self.selected_word.as_deref().unwrap_or(&raw_clean).to_string();
-        let (tr_is_loading, tr_text, tr_src_lang, tr_err, needs_fetch) =
-            if let Ok(st) = self.inline_translation_state.lock() {
-                let matches_key = st.active_key.as_ref().map_or(false, |(q, l)| {
-                    q == &active_query && l == &self.translation_target_code
-                });
-                if matches_key {
-                    (
-                        st.is_loading,
-                        st.translated_text.clone(),
-                        st.detected_source_lang.clone(),
-                        st.error.clone(),
-                        false,
-                    )
-                } else {
-                    (false, None, None, None, true)
-                }
+        let (snapshot, needs_fetch) = if let Ok(st) = self.inline_translation_state.lock() {
+            let matches_key = st.active_key.as_ref().map_or(false, |(q, l)| {
+                q == &active_query && l == &self.translation_target_code
+            });
+            if matches_key {
+                (st.clone(), false)
             } else {
-                (false, None, None, None, false)
-            };
+                (InlineTranslationState::default(), true)
+            }
+        } else {
+            (InlineTranslationState::default(), false)
+        };
 
         if needs_fetch {
-            next_translation_query = Some(active_query.clone());
+            next_lookup_query = Some(active_query.clone());
         }
 
         let live_cue_clean = clean_subtitle_lines(&self.current_text, "").join(" ");
         let can_sync_live = !live_cue_clean.is_empty() && live_cue_clean != raw_clean;
+        let shift_down = ctx.input(|i| i.modifiers.shift);
 
         let area_resp = egui::Area::new(egui::Id::new("vortex_subtitle_lightweight_hover_hud"))
             .fixed_pos(hud_pos)
@@ -1216,14 +1247,14 @@ impl SubtitleLookupDialog {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(12, 16, 24, 242))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(85, 145, 225, 130)))
+                    .fill(Color32::from_rgba_unmultiplied(12, 16, 24, 244))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(85, 145, 225, 135)))
                     .corner_radius(CornerRadius::same(8))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 6],
                         blur: 18,
                         spread: 1,
-                        color: Color32::from_black_alpha(190),
+                        color: Color32::from_black_alpha(195),
                     })
                     .inner_margin(Margin::symmetric(12, 9))
                     .show(ui, |ui| {
@@ -1234,10 +1265,10 @@ impl SubtitleLookupDialog {
                             // ── Row 1: Header + Target Language + Controls ──
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-                                ui.label(RichText::new("💬 Subtitle Lookup & Translate").size(11.5).strong().color(skin.accent_primary));
+                                ui.label(RichText::new("💬 Subtitle Lookup, Define & Translate").size(11.5).strong().color(skin.accent_primary));
 
                                 if self.was_playing_before_hud {
-                                    ui.label(RichText::new("• ⏸ Auto-Paused").size(10.5).color(Color32::from_rgb(155, 185, 220)));
+                                    ui.label(RichText::new("• ⏸ Paused").size(10.5).color(Color32::from_rgb(155, 185, 220)));
                                 }
 
                                 if can_sync_live {
@@ -1250,7 +1281,8 @@ impl SubtitleLookupDialog {
                                     if ui.add(sync_btn).on_hover_text("Update to currently active subtitle line").clicked() {
                                         self.hud_text = self.current_text.clone();
                                         self.selected_word = None;
-                                        next_translation_query = Some(live_cue_clean.clone());
+                                        self.hud_lookup_draft.clear();
+                                        next_lookup_query = Some(live_cue_clean.clone());
                                     }
                                 }
 
@@ -1286,20 +1318,21 @@ impl SubtitleLookupDialog {
                                         .show_ui(ui, |ui| {
                                             for (code, label) in TRANSLATE_TARGETS {
                                                 if ui.selectable_value(&mut self.translation_target_code, (*code).to_string(), *label).changed() {
-                                                    next_translation_query = Some(active_query.clone());
+                                                    next_lookup_query = Some(active_query.clone());
                                                 }
                                             }
                                         });
                                 });
                             });
 
-                            // ── Row 2: Whole Sentence Strip & Whole Sentence Actions ──
+                            // ── Row 2: Full-Width Whole Sentence Strip & Actions ──
                             egui::Frame::new()
                                 .fill(Color32::from_rgba_unmultiplied(18, 24, 36, 220))
                                 .stroke(Stroke::new(1.0, Color32::from_rgb(38, 52, 74)))
                                 .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(8, 6))
+                                .inner_margin(Margin::symmetric(9, 7))
                                 .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
                                         ui.label(RichText::new(&raw_clean).size(13.0).color(Color32::WHITE));
@@ -1357,12 +1390,12 @@ impl SubtitleLookupDialog {
                                     });
                                 });
 
-                            // ── Row 3: Individual Clickable Word Chips ──
+                            // ── Row 3: Individual Clickable Word Chips + Custom Idiom Input ──
                             let words = tokenize_subtitle_words(&raw_clean);
                             if !words.is_empty() {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("Words (click any word to translate / search):")
+                                        RichText::new("Words (Click: Define & Translate • Shift+Click: Build Phrase):")
                                             .size(10.5)
                                             .color(skin.text_muted),
                                     );
@@ -1372,10 +1405,10 @@ impl SubtitleLookupDialog {
                                     for tok in &words {
                                         let is_sel = self.selected_word.as_deref() == Some(tok.clean.as_str());
                                         let word_btn = egui::Button::new(
-                                            RichText::new(&tok.display)
+                                            RichText::new(&tok.clean)
                                                 .size(12.5)
                                                 .strong()
-                                                .color(if is_sel { Color32::from_rgb(255, 255, 255) } else { Color32::from_rgb(228, 236, 248) }),
+                                                .color(if is_sel { Color32::WHITE } else { Color32::from_rgb(228, 236, 248) }),
                                         )
                                         .fill(if is_sel {
                                             Color32::from_rgb(40, 88, 165)
@@ -1393,25 +1426,37 @@ impl SubtitleLookupDialog {
                                         .corner_radius(CornerRadius::same(5));
 
                                         let resp = ui.add(word_btn).on_hover_text(format!(
-                                            "Click: Select & translate \"{}\"\nDouble-click: Search \"{}\"\nMiddle-click: Google Translate • Right-click: Copy",
-                                            tok.clean, tok.clean
+                                            "Click: Define & translate \"{}\"\nShift+Click: Append to phrase • Double-click: Search\nMiddle-click: Google Translate • Right-click: Copy",
+                                            tok.clean
                                         ));
 
                                         if resp.double_clicked() {
                                             self.selected_word = Some(tok.clean.clone());
+                                            self.hud_lookup_draft = tok.clean.clone();
                                             Self::open_web_search(&tok.clean, search_engine);
                                             *osd_msg = Some(format!("🔍 {}: \"{}\"", search_engine, tok.clean));
                                         } else if resp.clicked() {
-                                            if is_sel {
+                                            if shift_down {
+                                                let combined = match self.selected_word.as_deref() {
+                                                    Some(existing) if !existing.is_empty() => format!("{} {}", existing, tok.clean),
+                                                    _ => tok.clean.clone(),
+                                                };
+                                                self.selected_word = Some(combined.clone());
+                                                self.hud_lookup_draft = combined.clone();
+                                                next_lookup_query = Some(combined);
+                                            } else if is_sel {
                                                 self.selected_word = None;
-                                                next_translation_query = Some(raw_clean.clone());
+                                                self.hud_lookup_draft.clear();
+                                                next_lookup_query = Some(raw_clean.clone());
                                             } else {
                                                 self.selected_word = Some(tok.clean.clone());
-                                                next_translation_query = Some(tok.clean.clone());
+                                                self.hud_lookup_draft = tok.clean.clone();
+                                                next_lookup_query = Some(tok.clean.clone());
                                             }
                                         }
                                         if resp.middle_clicked() {
                                             self.selected_word = Some(tok.clean.clone());
+                                            self.hud_lookup_draft = tok.clean.clone();
                                             Self::open_google_translate_with_lang(&tok.clean, &self.translation_target_code);
                                             *osd_msg = Some(format!("🌐 Translate: \"{}\"", tok.clean));
                                         }
@@ -1423,39 +1468,51 @@ impl SubtitleLookupDialog {
                                 });
                             }
 
-                            // ── Row 4: Live Inline Translation & Selected-Word Action Bar ──
+                            // ── Row 4: Full-Width Definition, Translation & Word Actions Panel ──
                             let focus_word = self.selected_word.clone();
-                            let panel_title = if let Some(ref w) = focus_word {
-                                format!("Word: \"{}\"", w)
-                            } else {
-                                "Sentence Translation".to_string()
-                            };
-
                             egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(16, 30, 34, 215))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(38, 90, 78)))
+                                .fill(Color32::from_rgba_unmultiplied(16, 28, 34, 224))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(42, 92, 82)))
                                 .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(8, 6))
+                                .inner_margin(Margin::symmetric(9, 7))
                                 .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
 
+                                        // Panel header + custom word/phrase box
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(&panel_title)
-                                                    .size(11.0)
-                                                    .strong()
-                                                    .color(Color32::from_rgb(130, 225, 185)),
-                                            );
-                                            if let Some(ref src) = tr_src_lang {
+                                            if let Some(ref w) = focus_word {
                                                 ui.label(
-                                                    RichText::new(format!("({} → {})", src, self.translation_target_code))
-                                                        .size(10.0)
-                                                        .color(skin.text_muted),
+                                                    RichText::new(format!("📖 \"{}\"", w))
+                                                        .size(12.0)
+                                                        .strong()
+                                                        .color(Color32::from_rgb(135, 228, 192)),
                                                 );
+                                                if let Some(ref ph) = snapshot.phonetic {
+                                                    ui.label(RichText::new(ph).size(11.0).color(Color32::from_rgb(175, 200, 230)));
+                                                }
+                                                if let Some(ref src) = snapshot.detected_source_lang {
+                                                    ui.label(RichText::new(format!("({})", src)).size(10.0).color(skin.text_muted));
+                                                }
+                                            } else {
+                                                ui.label(
+                                                    RichText::new("🌐 Sentence Overview")
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(Color32::from_rgb(135, 228, 192)),
+                                                );
+                                                if let Some(ref src) = snapshot.detected_source_lang {
+                                                    ui.label(
+                                                        RichText::new(format!("({} → {})", src, self.translation_target_code))
+                                                            .size(10.0)
+                                                            .color(skin.text_muted),
+                                                    );
+                                                }
                                             }
-                                            if focus_word.is_some() {
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if focus_word.is_some() {
                                                     let clr = egui::Button::new(
                                                         RichText::new("↩ Sentence").size(10.0).color(skin.text_secondary)
                                                     )
@@ -1464,18 +1521,154 @@ impl SubtitleLookupDialog {
                                                     .corner_radius(CornerRadius::same(4));
                                                     if ui.add(clr).clicked() {
                                                         self.selected_word = None;
-                                                        next_translation_query = Some(raw_clean.clone());
+                                                        self.hud_lookup_draft.clear();
+                                                        next_lookup_query = Some(raw_clean.clone());
                                                     }
-                                                });
-                                            }
+                                                }
+
+                                                let go_btn = egui::Button::new(
+                                                    RichText::new("Go").size(10.0).color(Color32::from_rgb(140, 210, 255))
+                                                )
+                                                .fill(Color32::from_rgb(22, 38, 56))
+                                                .stroke(Stroke::new(1.0, Color32::from_rgb(48, 82, 120)))
+                                                .corner_radius(CornerRadius::same(4));
+                                                let go_clicked = ui.add(go_btn).clicked();
+
+                                                let edit_resp = ui.add(
+                                                    egui::TextEdit::singleline(&mut self.hud_lookup_draft)
+                                                        .desired_width(135.0)
+                                                        .hint_text("Type word/idiom...")
+                                                        .font(FontId::proportional(11.0)),
+                                                );
+                                                if go_clicked
+                                                    || (edit_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                                {
+                                                    let q = self.hud_lookup_draft.trim().to_string();
+                                                    if !q.is_empty() {
+                                                        self.selected_word = Some(q.clone());
+                                                        next_lookup_query = Some(q);
+                                                    }
+                                                }
+                                            });
                                         });
 
-                                        if tr_is_loading {
-                                            ui.label(RichText::new("⏳ Translating...").size(11.5).italics().color(skin.text_muted));
-                                        } else if let Some(ref translated) = tr_text {
-                                            ui.label(RichText::new(translated).size(12.5).color(Color32::from_rgb(215, 250, 232)));
-                                        } else if let Some(ref err) = tr_err {
-                                            ui.label(RichText::new(format!("Inline translate unavailable ({}). Use 🌐 browser button below.", err)).size(10.5).color(skin.text_muted));
+                                        if snapshot.is_loading {
+                                            ui.label(RichText::new("⏳ Fetching definition & translation...").size(11.5).italics().color(skin.text_muted));
+                                        } else {
+                                            // Translation line (skip redundant identical echo when source == target)
+                                            let is_same_lang = snapshot
+                                                .detected_source_lang
+                                                .as_deref()
+                                                .map_or(false, |s| s.eq_ignore_ascii_case(&self.translation_target_code))
+                                                || snapshot
+                                                    .translated_text
+                                                    .as_deref()
+                                                    .map_or(false, |t| t.trim().eq_ignore_ascii_case(active_query.trim()));
+
+                                            if focus_word.is_none() && is_same_lang {
+                                                let src_up = snapshot.detected_source_lang.as_deref().unwrap_or("same").to_uppercase();
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Subtitle is already in {} — click any word above for its Dictionary Definition & Synonyms, or switch 🌐 language to translate.",
+                                                        src_up
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(170, 200, 195)),
+                                                );
+                                            } else if let Some(ref translated) = snapshot.translated_text {
+                                                if !is_same_lang {
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.label(RichText::new("Translation:").size(11.0).strong().color(Color32::from_rgb(125, 225, 180)));
+                                                        ui.label(RichText::new(translated).size(12.5).color(Color32::from_rgb(222, 252, 236)));
+                                                    });
+                                                }
+                                            } else if let Some(ref err) = snapshot.error {
+                                                ui.label(
+                                                    RichText::new(format!("Inline lookup unavailable ({}). Use browser buttons below.", err))
+                                                        .size(10.5)
+                                                        .color(skin.text_muted),
+                                                );
+                                            }
+
+                                            // Definitions + Bilingual Meanings + Synonyms in compact scroll area when present
+                                            let has_dict_body = !snapshot.definitions.is_empty()
+                                                || !snapshot.bilingual_terms.is_empty()
+                                                || !snapshot.synonyms.is_empty();
+
+                                            if has_dict_body {
+                                                egui::ScrollArea::vertical()
+                                                    .id_salt("vortex_hud_def_scroll")
+                                                    .max_height(165.0)
+                                                    .auto_shrink([false, true])
+                                                    .show(ui, |ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+
+                                                            for (idx, def) in snapshot.definitions.iter().take(4).enumerate() {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 2.0);
+                                                                    ui.label(
+                                                                        RichText::new(format!("{}.", idx + 1))
+                                                                            .size(11.0)
+                                                                            .strong()
+                                                                            .color(Color32::from_rgb(140, 195, 245)),
+                                                                    );
+                                                                    if !def.pos.is_empty() {
+                                                                        ui.label(
+                                                                            RichText::new(format!("[{}]", def.pos))
+                                                                                .size(10.5)
+                                                                                .strong()
+                                                                                .color(Color32::from_rgb(255, 205, 115)),
+                                                                        );
+                                                                    }
+                                                                    ui.label(RichText::new(&def.meaning).size(11.8).color(Color32::from_rgb(235, 242, 250)));
+                                                                });
+                                                                if let Some(ref ex) = def.example {
+                                                                    ui.label(
+                                                                        RichText::new(format!("    \"{}\"", ex))
+                                                                            .size(10.8)
+                                                                            .italics()
+                                                                            .color(Color32::from_rgb(160, 178, 196)),
+                                                                    );
+                                                                }
+                                                            }
+
+                                                            if !snapshot.bilingual_terms.is_empty() {
+                                                                for (pos, terms) in snapshot.bilingual_terms.iter().take(3) {
+                                                                    let label_prefix = if pos.is_empty() {
+                                                                        "Meanings:".to_string()
+                                                                    } else {
+                                                                        format!("{}:", pos)
+                                                                    };
+                                                                    ui.horizontal_wrapped(|ui| {
+                                                                        ui.label(RichText::new(label_prefix).size(10.8).strong().color(Color32::from_rgb(135, 220, 185)));
+                                                                        ui.label(RichText::new(terms.join(", ")).size(11.2).color(Color32::from_rgb(215, 242, 228)));
+                                                                    });
+                                                                }
+                                                            }
+
+                                                            if !snapshot.synonyms.is_empty() {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                                                                    ui.label(RichText::new("Synonyms:").size(10.5).strong().color(Color32::from_rgb(165, 190, 220)));
+                                                                    for syn in snapshot.synonyms.iter().take(6) {
+                                                                        let syn_btn = egui::Button::new(
+                                                                            RichText::new(syn).size(10.5).color(Color32::from_rgb(195, 225, 255))
+                                                                        )
+                                                                        .fill(Color32::from_rgb(22, 34, 48))
+                                                                        .stroke(Stroke::new(1.0, Color32::from_rgb(48, 76, 110)))
+                                                                        .corner_radius(CornerRadius::same(4));
+                                                                        if ui.add(syn_btn).on_hover_text(format!("Look up synonym \"{}\"", syn)).clicked() {
+                                                                            self.selected_word = Some(syn.clone());
+                                                                            self.hud_lookup_draft = syn.clone();
+                                                                            next_lookup_query = Some(syn.clone());
+                                                                        }
+                                                                    }
+                                                                });
+                                                            }
+                                                        });
+                                                    });
+                                            }
                                         }
 
                                         if let Some(ref w) = focus_word {
@@ -1493,6 +1686,19 @@ impl SubtitleLookupDialog {
                                                 if ui.add(ws_btn).clicked() {
                                                     Self::open_web_search(w, search_engine);
                                                     *osd_msg = Some(format!("🔍 {}: \"{}\"", search_engine, w));
+                                                }
+
+                                                let def_btn = egui::Button::new(
+                                                    RichText::new(format!("📖 Define \"{}\"", w))
+                                                        .size(10.5)
+                                                        .color(Color32::from_rgb(255, 205, 125))
+                                                )
+                                                .fill(Color32::from_rgb(44, 34, 18))
+                                                .stroke(Stroke::new(1.0, Color32::from_rgb(115, 82, 38)))
+                                                .corner_radius(CornerRadius::same(4));
+                                                if ui.add(def_btn).on_hover_text("Open full web dictionary definition").clicked() {
+                                                    Self::open_google_search(&format!("define {}", w));
+                                                    *osd_msg = Some(format!("📖 Define: \"{}\"", w));
                                                 }
 
                                                 let wt_btn = egui::Button::new(
@@ -1536,7 +1742,7 @@ impl SubtitleLookupDialog {
                     });
             });
 
-        if let Some(q) = next_translation_query {
+        if let Some(q) = next_lookup_query {
             self.request_inline_translation(ctx, &q);
         }
 
@@ -1551,7 +1757,7 @@ impl SubtitleLookupDialog {
     }
 }
 
-fn fetch_google_translate_inline(url: &str) -> Result<(String, Option<String>), String> {
+fn fetch_inline_lookup(tr_url: &str, dict_url: Option<&str>) -> Result<InlineTranslationState, String> {
     let mut cmd = Command::new("powershell");
     #[cfg(windows)]
     {
@@ -1566,21 +1772,64 @@ fn fetch_google_translate_inline(url: &str) -> Result<(String, Option<String>), 
         "$req.UserAgent = 'Mozilla/5.0'; ",
         "$resp = $req.GetResponse(); ",
         "$sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8); ",
-        "Write-Output $sr.ReadToEnd(); ",
-        "$sr.Close(); $resp.Close()"
+        "$tr = ($sr.ReadToEnd() -replace '[\\r\\n]+', ' '); ",
+        "$sr.Close(); $resp.Close(); ",
+        "Write-Output $tr; ",
+        "if ($env:VP_DICT_URL) { ",
+        "  try { ",
+        "    $dr = [System.Net.HttpWebRequest]::Create($env:VP_DICT_URL); ",
+        "    $dr.Timeout = 4000; ",
+        "    $dr.UserAgent = 'Mozilla/5.0'; ",
+        "    $dresp = $dr.GetResponse(); ",
+        "    $dsr = New-Object System.IO.StreamReader($dresp.GetResponseStream(), [System.Text.Encoding]::UTF8); ",
+        "    Write-Output '---DICT_JSON---'; ",
+        "    Write-Output ($dsr.ReadToEnd() -replace '[\\r\\n]+', ' '); ",
+        "    $dsr.Close(); $dresp.Close(); ",
+        "  } catch {} ",
+        "}"
     );
-    let output = cmd
-        .args(["-NoProfile", "-Command", script])
-        .env("VP_TR_URL", url)
-        .output()
-        .map_err(|e| format!("spawn error: {}", e))?;
+    cmd.args(["-NoProfile", "-Command", script])
+        .env("VP_TR_URL", tr_url);
+    if let Some(d_url) = dict_url {
+        cmd.env("VP_DICT_URL", d_url);
+    }
 
+    let output = cmd.output().map_err(|e| format!("spawn error: {}", e))?;
     if !output.status.success() {
         return Err("request failed".to_string());
     }
     let body = String::from_utf8_lossy(&output.stdout);
+    let (tr_json, dict_json) = match body.split_once("---DICT_JSON---") {
+        Some((a, b)) => (a.trim(), Some(b.trim()).filter(|s| !s.is_empty())),
+        None => (body.trim(), None),
+    };
+    parse_inline_lookup_response(tr_json, dict_json)
+}
+
+fn push_unique_def(out: &mut Vec<WordDefinitionEntry>, pos: String, meaning: &str, example: Option<String>) {
+    let clean = meaning.trim();
+    if clean.is_empty() {
+        return;
+    }
+    if out.iter().any(|d| d.meaning.eq_ignore_ascii_case(clean)) {
+        return;
+    }
+    out.push(WordDefinitionEntry {
+        pos,
+        meaning: clean.to_string(),
+        example: example.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()),
+    });
+}
+
+/// Parse combined Google Translate (`dt=t&dt=bd&dt=md&dt=ss`) and optional
+/// Free Dictionary API JSON responses into structured translation + definition data.
+pub fn parse_inline_lookup_response(tr_json: &str, dict_json: Option<&str>) -> Result<InlineTranslationState, String> {
     let parsed: serde_json::Value =
-        serde_json::from_str(body.trim()).map_err(|_| "invalid response".to_string())?;
+        serde_json::from_str(tr_json.trim()).map_err(|_| "invalid response".to_string())?;
+
+    let mut out = InlineTranslationState::default();
+
+    // 1. Translation chunks (index 0)
     let mut combined = String::new();
     if let Some(sentences) = parsed.get(0).and_then(|v| v.as_array()) {
         for seg in sentences {
@@ -1589,11 +1838,117 @@ fn fetch_google_translate_inline(url: &str) -> Result<(String, Option<String>), 
             }
         }
     }
-    if combined.trim().is_empty() {
-        return Err("empty translation".to_string());
+    let tr_trimmed = combined.trim();
+    if !tr_trimmed.is_empty() {
+        out.translated_text = Some(tr_trimmed.to_string());
     }
-    let detected = parsed.get(2).and_then(|v| v.as_str()).map(|s| s.to_string());
-    Ok((combined.trim().to_string(), detected))
+    out.detected_source_lang = parsed.get(2).and_then(|v| v.as_str()).map(|s| s.to_string());
+
+    // 2. Bilingual dictionary terms (index 1: [[pos, [term, ...]], ...])
+    if let Some(bd_groups) = parsed.get(1).and_then(|v| v.as_array()) {
+        for grp in bd_groups {
+            let pos = grp.get(0).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let terms: Vec<String> = grp
+                .get(1)
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .take(5)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !terms.is_empty() {
+                out.bilingual_terms.push((pos, terms));
+            }
+        }
+    }
+
+    // 3. Free Dictionary API (IPA phonetic + crisp English meanings + examples + synonyms)
+    if let Some(d_raw) = dict_json {
+        if let Ok(d_val) = serde_json::from_str::<serde_json::Value>(d_raw.trim()) {
+            if let Some(entry) = d_val.as_array().and_then(|arr| arr.first()) {
+                out.phonetic = entry
+                    .get("phonetic")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        entry
+                            .get("phonetics")
+                            .and_then(|v| v.as_array())
+                            .and_then(|arr| {
+                                arr.iter()
+                                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                                    .map(str::trim)
+                                    .find(|s| !s.is_empty())
+                                    .map(|s| s.to_string())
+                            })
+                    });
+
+                if let Some(meanings) = entry.get("meanings").and_then(|v| v.as_array()) {
+                    for m in meanings {
+                        let pos = m.get("partOfSpeech").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                        if let Some(defs) = m.get("definitions").and_then(|v| v.as_array()) {
+                            for d in defs.iter().take(2) {
+                                if let Some(text) = d.get("definition").and_then(|v| v.as_str()) {
+                                    let ex = d.get("example").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                    push_unique_def(&mut out.definitions, pos.clone(), text, ex);
+                                }
+                            }
+                        }
+                        if let Some(syns) = m.get("synonyms").and_then(|v| v.as_array()) {
+                            for s in syns.iter().filter_map(|v| v.as_str()) {
+                                let st = s.trim().to_string();
+                                if !st.is_empty() && !out.synonyms.contains(&st) && out.synonyms.len() < 8 {
+                                    out.synonyms.push(st);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Google monolingual definitions (index 12: [[pos, [[meaning, id, example], ...]], ...])
+    if let Some(md_groups) = parsed.get(12).and_then(|v| v.as_array()) {
+        for grp in md_groups {
+            let pos = grp.get(0).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if let Some(defs) = grp.get(1).and_then(|v| v.as_array()) {
+                for d in defs.iter().take(2) {
+                    if let Some(text) = d.get(0).and_then(|v| v.as_str()) {
+                        let ex = d.get(2).and_then(|v| v.as_str()).map(|s| s.to_string());
+                        push_unique_def(&mut out.definitions, pos.clone(), text, ex);
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Google synonyms (index 11: [[pos, [[[syn, ...], ...]], ...]])
+    if let Some(ss_groups) = parsed.get(11).and_then(|v| v.as_array()) {
+        for grp in ss_groups {
+            if let Some(clusters) = grp.get(1).and_then(|v| v.as_array()) {
+                for cluster in clusters {
+                    if let Some(syn_arr) = cluster.get(0).and_then(|v| v.as_array()) {
+                        for s in syn_arr.iter().filter_map(|v| v.as_str()) {
+                            let st = s.trim().to_string();
+                            if !st.is_empty() && !out.synonyms.contains(&st) && out.synonyms.len() < 8 {
+                                out.synonyms.push(st);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if out.translated_text.is_none() && out.definitions.is_empty() {
+        return Err("empty response".to_string());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1712,5 +2067,38 @@ mod tests {
         let pos_r = pos_opt.expect("positioned subtitle rect should exist");
         assert!((pos_r.center().x - 320.0).abs() < 25.0);
         assert!((pos_r.center().y - (32.0 + 180.0)).abs() < 25.0);
+    }
+
+    #[test]
+    fn parse_inline_lookup_response_merges_definitions_phonetic_bilingual_and_synonyms() {
+        let tr = r#"[
+            [["awful","awful",null,null,5]],
+            [["adjective",["भयानक","डरावना"],[],"awful",3]],
+            "en",
+            null,null,null,1,[],[],[],null,
+            [["adjective",[[["terrible","dreadful"],"m1"]],"awful",3]],
+            [["adjective",[["very bad or unpleasant.","m1","awful weather"]],"awful",3]]
+        ]"#;
+        let dict = r#"[{
+            "word": "awful",
+            "phonetic": "/ˈɔːfəl/",
+            "meanings": [{
+                "partOfSpeech": "adjective",
+                "definitions": [{"definition": "Exceedingly great.", "example": "an awful lot"}],
+                "synonyms": ["appalling"]
+            }]
+        }]"#;
+
+        let res = parse_inline_lookup_response(tr, Some(dict)).expect("should parse");
+        assert_eq!(res.translated_text.as_deref(), Some("awful"));
+        assert_eq!(res.detected_source_lang.as_deref(), Some("en"));
+        assert_eq!(res.phonetic.as_deref(), Some("/ˈɔːfəl/"));
+        assert_eq!(res.definitions.len(), 2);
+        assert_eq!(res.definitions[0].meaning, "Exceedingly great.");
+        assert_eq!(res.definitions[1].meaning, "very bad or unpleasant.");
+        assert_eq!(res.definitions[1].example.as_deref(), Some("awful weather"));
+        assert_eq!(res.bilingual_terms[0].0, "adjective");
+        assert!(res.synonyms.contains(&"appalling".to_string()));
+        assert!(res.synonyms.contains(&"terrible".to_string()));
     }
 }

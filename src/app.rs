@@ -1052,6 +1052,7 @@ impl VortexApp {
             // ── Escape: Close Dialogs / Popups / Exit Fullscreen ───────────────
             if input.key_pressed(egui::Key::Escape) {
                 let had_dialog = self.has_open_dialog()
+                    || self.subtitle_lookup.hud_open
                     || self.show_main_menu
                     || self.show_speed_popup
                     || self.show_audio_channels_popup;
@@ -1080,6 +1081,9 @@ impl VortexApp {
                 self.network_browser.is_open = false;
                 self.gif_maker.is_open = false;
                 self.device_capture.is_open = false;
+                if self.subtitle_lookup.hud_open {
+                    self.subtitle_lookup.close_hud();
+                }
                 self.subtitle_lookup.is_open = false;
                 self.record_dialog.is_open = false;
                 self.contact_sheet_dialog.is_open = false;
@@ -4237,7 +4241,7 @@ impl eframe::App for VortexApp {
             }
 
             // In fullscreen, hide cursor when idle over the video with no bars, dialogs, or menus open
-            if is_fullscreen_active && is_idle && !in_top_hover && !in_bottom_hover && !show_top && !show_bottom && !self.has_open_dialog() && !self.show_main_menu && !popups_open {
+            if is_fullscreen_active && is_idle && !in_top_hover && !in_bottom_hover && !show_top && !show_bottom && !self.has_open_dialog() && !self.subtitle_lookup.hud_open && !self.show_main_menu && !popups_open {
                 ctx.set_cursor_icon(egui::CursorIcon::None);
             }
 
@@ -4756,11 +4760,89 @@ impl eframe::App for VortexApp {
                 } else {
                     false
                 };
+                let pointer_in_hud = self.subtitle_lookup.hud_open
+                    && pointer_pos.map_or(false, |p| {
+                        self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(p))
+                    });
                 let in_ui_overlay = over_bars
+                    || pointer_in_hud
                     || self.has_open_dialog()
                     || self.show_main_menu
                     || self.show_speed_popup
                     || self.show_audio_channels_popup;
+
+                // Locate rendered subtitle position on canvas when subtitle click search is active
+                let (sub_pic_rect, sub_zone_opt) = if !stats.is_idle
+                    && !stats.file_path.is_empty()
+                    && !is_song_playback
+                    && stats.subtitles_visible
+                    && self.config.subtitle_click_search
+                    && !stats.current_sub_text.trim().is_empty()
+                {
+                    crate::ui::subtitle_lookup_dialog::locate_subtitle_rect(
+                        Some(ui.ctx()),
+                        &crate::ui::subtitle_lookup_dialog::SubtitleLocateParams {
+                            video_rect,
+                            video_width: stats.video_width,
+                            video_height: stats.video_height,
+                            aspect_ratio: &stats.aspect_ratio,
+                            sub_text: &stats.current_sub_text,
+                            sub_ass: &stats.current_sub_ass,
+                            sub_play_res: stats.sub_play_res,
+                            config: &self.config,
+                        },
+                    )
+                } else {
+                    (
+                        crate::ui::subtitle_lookup_dialog::compute_picture_rect(
+                            video_rect,
+                            stats.video_width,
+                            stats.video_height,
+                            &stats.aspect_ratio,
+                        ),
+                        None,
+                    )
+                };
+
+                let sub_zone_hovered = !in_ui_overlay
+                    && sub_zone_opt.zip(pointer_pos).map_or(false, |(sz, p)| sz.contains(p));
+
+                if sub_zone_hovered {
+                    if let Some(sz) = sub_zone_opt {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        let p = ui.painter();
+                        p.rect_filled(
+                            sz,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_unmultiplied(65, 145, 255, 28),
+                        );
+                        p.rect_stroke(
+                            sz,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 140)),
+                            egui::StrokeKind::Inside,
+                        );
+                        if !self.subtitle_lookup.hud_open {
+                            let hint_pos = Pos2::new(sz.center().x, (sz.min.y - 6.0).max(video_rect.min.y + 16.0));
+                            p.text(
+                                hint_pos,
+                                Align2::CENTER_BOTTOM,
+                                "🔍 Click subtitle to search / translate words or sentence",
+                                FontId::proportional(10.5),
+                                Color32::from_rgba_unmultiplied(175, 220, 255, 220),
+                            );
+                        }
+                    }
+                } else if self.subtitle_lookup.hud_open {
+                    if let Some(active_sz) = self.subtitle_lookup.hud_sub_zone {
+                        ui.painter().rect_stroke(
+                            active_sz,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(100, 185, 255, 95)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
 
                 // Double-click gestures (Toggle Play / Pause)
                 let pointer_dbl = ui.input(|i| {
@@ -4768,7 +4850,7 @@ impl eframe::App for VortexApp {
                             && i.pointer.hover_pos().map_or(false, |p| effective_rect.contains(p))
                     });
 
-                    if !in_ui_overlay && (response.double_clicked() || pointer_dbl) {
+                    if !in_ui_overlay && !sub_zone_hovered && (response.double_clicked() || pointer_dbl) {
                         match self.config.double_click_action {
                             DoubleClickAction::ToggleFullscreen => {
                                 self.toggle_fullscreen(ui.ctx());
@@ -4788,11 +4870,38 @@ impl eframe::App for VortexApp {
                             if let Some(target) = self.get_idle_play_target() {
                                 file_to_open = Some(target);
                             }
+                        } else if !stats.file_path.is_empty() {
+                            let click_pos = ui.input(|i| {
+                                i.pointer.interact_pos()
+                                    .or_else(|| i.pointer.hover_pos())
+                                    .or_else(|| i.pointer.latest_pos())
+                            });
+                            if self.config.subtitle_click_search
+                                && sub_zone_opt.zip(click_pos).map_or(false, |(sz, p)| sz.contains(p))
+                            {
+                                if let Some(sz) = sub_zone_opt {
+                                    let was_playing = !stats.is_paused;
+                                    self.subtitle_lookup.open_hud_for_sub(
+                                        ui.ctx(),
+                                        &stats.current_sub_text,
+                                        sub_pic_rect,
+                                        sz,
+                                        was_playing,
+                                    );
+                                    if was_playing {
+                                        if let Ok(ref player) = self.player {
+                                            player.pause();
+                                        }
+                                    }
+                                }
+                            } else if self.subtitle_lookup.hud_open {
+                                self.subtitle_lookup.close_hud();
+                            }
                         }
                     }
 
                     // Window dragging by dragging video canvas (smooth moving in borderless windowed mode)
-                    if !in_ui_overlay && !self.is_fullscreen && !self.is_vr_360 && !is_window_maximized_or_workarea(self.parent_hwnd, ui.ctx()) && response.drag_started() {
+                    if !in_ui_overlay && !sub_zone_hovered && !self.is_fullscreen && !self.is_vr_360 && !is_window_maximized_or_workarea(self.parent_hwnd, ui.ctx()) && response.drag_started() {
                         #[cfg(windows)]
                         if self.parent_hwnd != 0 {
                             use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
@@ -5521,7 +5630,9 @@ impl eframe::App for VortexApp {
                             let is_over_bottom_bar = show_bottom_menu && pos.y >= screen_h - bottom_bar_zone;
                             let is_over_top_bar = show_top_menu && pos.y <= 38.0;
                             let is_over_docked_pl = is_docked_pl && pos.x >= pl_x;
-                            let is_over_popups = self.active_popup_rects.iter().any(|r| r.contains(pos));
+                            let is_over_popups = self.active_popup_rects.iter().any(|r| r.contains(pos))
+                                || (self.subtitle_lookup.hud_open
+                                    && self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(pos)));
                             let is_over_dialog = self.has_open_dialog() || self.show_speed_popup || self.show_audio_channels_popup;
                             let is_in_video_rect = effective_rect.contains(pos);
 
@@ -5686,7 +5797,13 @@ impl eframe::App for VortexApp {
         }
 
         // Live sync active subtitle line for search and lookup
-        if !stats.current_sub_text.is_empty() {
+        if stats.is_idle || stats.file_path.is_empty() {
+            if self.subtitle_lookup.hud_open {
+                self.subtitle_lookup.hud_open = false;
+                self.subtitle_lookup.was_playing_before_hud = false;
+                self.subtitle_lookup.last_hud_rect = None;
+            }
+        } else if !stats.current_sub_text.is_empty() {
             self.subtitle_lookup.current_text = stats.current_sub_text.clone();
             self.subtitle_explorer.record_live_cue(stats.time_pos, &stats.current_sub_text);
         }
@@ -5741,6 +5858,18 @@ impl eframe::App for VortexApp {
         }
         if let Some(r) = self.subtitle_lookup.render(&ctx, &self.config.subtitle_search_engine) {
             self.active_popup_rects.push(r);
+        }
+        let mut hud_osd_msg: Option<String> = None;
+        if let Some(r) = self.subtitle_lookup.render_lightweight_hud(&ctx, &self.config.subtitle_search_engine, &mut hud_osd_msg) {
+            self.active_popup_rects.push(r);
+        }
+        if let Some(msg) = hud_osd_msg {
+            self.osd.show(msg, 2000);
+        }
+        if self.subtitle_lookup.take_should_resume() {
+            if let Ok(ref p) = self.player {
+                p.play();
+            }
         }
         if let Some(sub_res) = self.subtitle_lookup.take_pending_download() {
             let sanitized_name: String = sub_res.release_name
@@ -7590,6 +7719,7 @@ impl eframe::App for VortexApp {
             || self.gif_maker.is_open
             || self.device_capture.is_open
             || self.subtitle_lookup.is_open
+            || self.subtitle_lookup.hud_open
             || self.shader_studio.is_open
             || self.broadcast_dialog.is_open
             || self.channel_matrix_dialog.is_open

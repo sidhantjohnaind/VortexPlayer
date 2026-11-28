@@ -577,20 +577,20 @@ impl PreferencesDialog {
                                         .stroke(Stroke::new(1.0, Color32::from_rgb(45, 60, 95)))
                                         .corner_radius(CornerRadius::same(4))
                                 );
-                                if prof_high.on_hover_text("D3D11VA hardware acceleration, 800MB buffer, debanding, sharp scaling").clicked() {
-                                    config.hardware_decoding = "d3d11va".to_string();
-                                    config.cache_demuxer_sec = 60.0;
-                                    config.cache_demuxer_mb = 800;
+                                if prof_high.on_hover_text("D3D11VA hardware acceleration, 64MB buffer, debanding, sharp scaling").clicked() {
+                                    config.hardware_decoding = "d3d11va-copy".to_string();
+                                    config.cache_demuxer_sec = 20.0;
+                                    config.cache_demuxer_mb = 64;
                                     config.video_deband = true;
                                     config.video_sharpen = 0.4;
                                     config.video_sync_mode = "display-resample".to_string();
                                     config.framedrop_mode = "vo".to_string();
                                     if let Some(p) = player {
-                                        p.set_hwdec("d3d11va");
+                                        p.set_hwdec("d3d11va-copy");
                                         p.set_property_string("deband", "yes");
                                     }
                                     let _ = config.save();
-                                    self.feedback_message = "🚀 Dedicated GPU Profile Applied (D3D11VA • 800MB Cache • Deband On)".to_string();
+                                    self.feedback_message = "🚀 Dedicated GPU Profile Applied (D3D11VA • 64MB Cache • Deband On)".to_string();
                                     self.save_feedback_time = ui.ctx().input(|i| i.time);
                                 }
 
@@ -600,16 +600,16 @@ impl PreferencesDialog {
                                         .stroke(Stroke::new(1.0, Color32::from_rgb(35, 75, 50)))
                                         .corner_radius(CornerRadius::same(4))
                                 );
-                                if prof_batt.on_hover_text("Low power consumption, auto-safe hwdec, 128MB cache, minimal CPU/GPU drain").clicked() {
-                                    config.hardware_decoding = "auto-safe".to_string();
-                                    config.cache_demuxer_sec = 15.0;
-                                    config.cache_demuxer_mb = 128;
+                                if prof_batt.on_hover_text("Low power consumption, auto-copy hwdec, 24MB cache, minimal CPU/GPU drain").clicked() {
+                                    config.hardware_decoding = "auto-copy".to_string();
+                                    config.cache_demuxer_sec = 8.0;
+                                    config.cache_demuxer_mb = 24;
                                     config.video_deband = false;
                                     config.video_sharpen = 0.0;
                                     config.video_sync_mode = "audio".to_string();
                                     config.framedrop_mode = "nonref".to_string();
                                     if let Some(p) = player {
-                                        p.set_hwdec("auto-safe");
+                                        p.set_hwdec("auto-copy");
                                         p.set_property_string("deband", "no");
                                     }
                                     let _ = config.save();

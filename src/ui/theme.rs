@@ -374,4 +374,121 @@ impl VortexTheme {
             );
         });
     }
+
+    /// Build lean base font definitions without loading 18+ MB CJK TTC packs until CJK glyphs are needed.
+    fn build_base_fonts() -> egui::FontDefinitions {
+        let mut fonts = egui::FontDefinitions::default();
+
+        fonts.font_data.insert(
+            "inter_medium".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/fonts/Inter-Medium.ttf"
+            ))),
+        );
+        fonts.font_data.insert(
+            "inter_regular".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/fonts/Inter-Regular.ttf"
+            ))),
+        );
+        if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            prop.insert(0, "inter_medium".to_owned());
+            prop.insert(1, "inter_regular".to_owned());
+        }
+
+        let latin_candidates = [
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+        ];
+        for path in latin_candidates {
+            if let Ok(data) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "primary_ui_font".to_owned(),
+                    std::sync::Arc::new(egui::FontData::from_owned(data)),
+                );
+                if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    prop.push("primary_ui_font".to_owned());
+                }
+                break;
+            }
+        }
+
+        // Load only lightweight UI icon & symbol fallbacks (skip multi-MB legacy/historic scripts).
+        let symbol_candidates = [
+            "C:\\Windows\\Fonts\\segmdl2.ttf",
+            "C:\\Windows\\Fonts\\seguisym.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ];
+        for path in symbol_candidates {
+            if let Ok(data) = std::fs::read(path) {
+                let font_name = format!(
+                    "ui_symbol_{}",
+                    std::path::Path::new(path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("font")
+                );
+                fonts.font_data.insert(
+                    font_name.clone(),
+                    std::sync::Arc::new(egui::FontData::from_owned(data)),
+                );
+                if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    prop.push(font_name.clone());
+                }
+                if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    mono.push(font_name);
+                }
+            }
+        }
+
+        fonts
+    }
+
+    pub fn setup_unicode_fonts(ctx: &egui::Context) {
+        ctx.set_fonts(Self::build_base_fonts());
+    }
+
+    /// Lazily load CJK fallback font (~19MB) only if CJK/Kana/Hangul characters actually appear.
+    pub fn ensure_cjk_fonts_for_text(ctx: &egui::Context, text: &str) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CJK_LOADED: AtomicBool = AtomicBool::new(false);
+        if CJK_LOADED.load(Ordering::Relaxed) || !text.chars().any(|c| c >= '\u{2E80}') {
+            return;
+        }
+        if CJK_LOADED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut fonts = Self::build_base_fonts();
+        let cjk_candidates = [
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\msyh.ttf",
+            "C:\\Windows\\Fonts\\malgun.ttf",
+            "C:\\Windows\\Fonts\\msgothic.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        ];
+        for path in cjk_candidates {
+            if let Ok(data) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "unicode_cjk_fallback".to_owned(),
+                    std::sync::Arc::new(egui::FontData::from_owned(data)),
+                );
+                if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    prop.push("unicode_cjk_fallback".to_owned());
+                }
+                if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    mono.push("unicode_cjk_fallback".to_owned());
+                }
+                ctx.set_fonts(fonts);
+                break;
+            }
+        }
+    }
 }

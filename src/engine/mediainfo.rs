@@ -164,8 +164,8 @@ pub fn get_mediainfo_text(file_path: &str, stats: &MediaStats) -> String {
             // Store in cache
             {
                 let mut cache = get_cache().lock().unwrap_or_else(|e| e.into_inner());
-                // Cap cache to 50 items to avoid unbounded memory growth
-                if cache.len() > 50 {
+                // Cap cache to 12 items to avoid unbounded memory growth
+                if cache.len() > 12 {
                     cache.clear();
                 }
                 cache.insert(file_path_owned.clone(), final_output);

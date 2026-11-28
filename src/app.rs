@@ -348,7 +348,13 @@ impl VortexApp {
 
         let playlist = Arc::new(Mutex::new(Playlist::new()));
         let bookmark_mgr = BookmarkManager::new();
-        let player = match Player::new().map(Arc::new) {
+        let player = match Player::new_with_options(
+            &config.hardware_decoding,
+            config.cache_demuxer_mb,
+            config.cache_demuxer_sec,
+        )
+        .map(Arc::new)
+        {
             Ok(p) => {
                 crate::log_step("6b. Player::new succeeded");
                 p.set_volume(config.volume);
@@ -889,6 +895,7 @@ impl VortexApp {
             if let Ok(mut surface) = self.video_surface.lock() {
                 surface.has_rendered_any_frame = false;
             }
+            self.seek_preview.retain_file(&path);
 
             // Asynchronously dispatch blocking mpv file loading to a background worker
             // so the main UI thread never hitches, freezes or stutters
@@ -4696,36 +4703,49 @@ impl eframe::App for VortexApp {
                 let response = ui.allocate_rect(effective_rect, Sense::click_and_drag());
                 self.last_video_rect = video_rect;
 
+                // Lazily load CJK font only when filenames/titles actually contain CJK characters
+                crate::ui::theme::VortexTheme::ensure_cjk_fonts_for_text(&ctx, &stats.file_path);
+                if !stats.title.is_empty() {
+                    crate::ui::theme::VortexTheme::ensure_cjk_fonts_for_text(&ctx, &stats.title);
+                }
+
                 // Render video into OpenGL framebuffer via mpv_render_context
                 // Panels use Order::Foreground so they paint ON TOP of this
-                if !is_song_playback {
-                    if let Ok(ref player) = self.player {
-                        let player_clone = Arc::clone(player);
-                        let surface_clone = Arc::clone(&self.video_surface);
-                        let egui_ctx = ui.ctx().clone();
-                        let video_rect_px = video_rect;
-                        let callback = egui_glow::CallbackFn::new(move |info, painter| {
-                            let _ = player_clone.ensure_render_context(&egui_ctx);
-                            let ppp = info.pixels_per_point;
-                            let x0 = (video_rect_px.min.x * ppp).round() as i32;
-                            let y0 = (video_rect_px.min.y * ppp).round() as i32;
-                            let x1 = (video_rect_px.max.x * ppp).round() as i32;
-                            let y1 = (video_rect_px.max.y * ppp).round() as i32;
-                            let w = (x1 - x0).max(1);
-                            let h = (y1 - y0).max(1);
-                            let fb_h = info.screen_size_px[1] as i32;
-                            let dst_x = x0;
-                            let dst_y = fb_h - y1; // GL framebuffer origin is bottom-left
-                            let gl = painter.gl();
+                let should_render_video = !is_song_playback && !stats.is_idle && !stats.file_path.is_empty();
+                if let Ok(ref player) = self.player {
+                    let player_clone = Arc::clone(player);
+                    let surface_clone = Arc::clone(&self.video_surface);
+                    let egui_ctx = ui.ctx().clone();
+                    let video_rect_px = video_rect;
+                    let callback = egui_glow::CallbackFn::new(move |info, painter| {
+                        let gl = painter.gl();
+                        if !should_render_video {
                             if let Ok(mut surface) = surface_clone.lock() {
-                                surface.render_video(gl.as_ref(), &player_clone, w, h, dst_x, dst_y);
+                                if surface.fbo.is_some() {
+                                    surface.destroy(gl.as_ref());
+                                }
                             }
-                        });
-                        ui.painter().add(egui::PaintCallback {
-                            rect: video_rect,
-                            callback: Arc::new(callback),
-                        });
-                    }
+                            return;
+                        }
+                        let _ = player_clone.ensure_render_context(&egui_ctx);
+                        let ppp = info.pixels_per_point;
+                        let x0 = (video_rect_px.min.x * ppp).round() as i32;
+                        let y0 = (video_rect_px.min.y * ppp).round() as i32;
+                        let x1 = (video_rect_px.max.x * ppp).round() as i32;
+                        let y1 = (video_rect_px.max.y * ppp).round() as i32;
+                        let w = (x1 - x0).max(1);
+                        let h = (y1 - y0).max(1);
+                        let fb_h = info.screen_size_px[1] as i32;
+                        let dst_x = x0;
+                        let dst_y = fb_h - y1; // GL framebuffer origin is bottom-left
+                        if let Ok(mut surface) = surface_clone.lock() {
+                            surface.render_video(gl.as_ref(), &player_clone, w, h, dst_x, dst_y);
+                        }
+                    });
+                    ui.painter().add(egui::PaintCallback {
+                        rect: video_rect,
+                        callback: Arc::new(callback),
+                    });
                 }
 
                 let pointer_pos = ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));

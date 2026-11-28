@@ -432,6 +432,7 @@ pub struct Player {
     ctx: *mut c_void,
     render_context: Arc<Mutex<Option<*mut c_void>>>,
     update_callback_ctx: Mutex<Option<*mut c_void>>,
+    cuda_interop_enabled: bool,
     pub stats: Arc<Mutex<MediaStats>>,
     is_running: Arc<AtomicBool>,
     pub audio_bus: crate::engine::AudioAnalysisBus,
@@ -449,12 +450,49 @@ unsafe impl Send for Player {}
 unsafe impl Sync for Player {}
 
 impl Player {
+    pub fn resolve_hwdec_mode(mode: &str, allow_cuda_interop: bool) -> String {
+        #[cfg(windows)]
+        {
+            match mode {
+                // Desktop OpenGL (WGL) cannot create native d3d11va zero-copy interop
+                // without ANGLE; passing "d3d11va" fails with "Could not create device"
+                // and falls back to multi-thread CPU decoding.
+                "auto" | "auto-safe" | "auto-copy" => "d3d11va-copy,dxva2-copy".to_string(),
+                "d3d11va" => "d3d11va-copy".to_string(),
+                "nvdec" if !allow_cuda_interop => "nvdec-copy".to_string(),
+                other => other.to_string(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = allow_cuda_interop;
+            match mode {
+                "auto" => "auto-safe".to_string(),
+                other => other.to_string(),
+            }
+        }
+    }
+
     pub fn new() -> Result<Self, String> {
+        Self::new_with_options("auto-copy", 32, 10.0)
+    }
+
+    pub fn new_with_options(
+        hardware_decoding: &str,
+        cache_demuxer_mb: u32,
+        cache_demuxer_sec: f64,
+    ) -> Result<Self, String> {
         let ffi = MpvFfi::load()?;
         let ctx = unsafe { (ffi.mpv_create)() };
         if ctx.is_null() {
             return Err("Failed to create mpv context".to_string());
         }
+
+        // Only initialize CUDA/OpenGL interop when user explicitly chose direct "nvdec".
+        // Otherwise libmpv_render eagerly creates a CUDA + Vulkan context (~245 MB RAM)
+        // on every launch even for d3d11va-copy or idle playback.
+        let use_cuda_interop = hardware_decoding == "nvdec";
+        let resolved_hwdec = Self::resolve_hwdec_mode(hardware_decoding, use_cuda_interop);
 
         // Configure default options for optimal performance, AV1/HEVC decoding, and HDR
         let mpv_log = std::env::temp_dir().join("vortex_mpv.log");
@@ -463,7 +501,13 @@ impl Player {
         Self::set_opt_str(&ffi, ctx, "keep-open", "yes");
         Self::set_opt_str(&ffi, ctx, "idle", "yes");
         Self::set_opt_str(&ffi, ctx, "ytdl", "no"); // Faster startup for local files
-        Self::set_opt_str(&ffi, ctx, "hwdec", "auto-safe"); // Direct GPU hardware decoding without CPU PCIe copy overhead
+        Self::set_opt_str(
+            &ffi,
+            ctx,
+            "gpu-hwdec-interop",
+            if use_cuda_interop { "cuda" } else { "no" },
+        );
+        Self::set_opt_str(&ffi, ctx, "hwdec", &resolved_hwdec);
         Self::set_opt_str(&ffi, ctx, "vo", "libmpv");
 
         let shader_cache = dirs::data_local_dir()
@@ -500,18 +544,29 @@ impl Player {
         Self::set_opt_str(&ffi, ctx, "video-pan-y", "0");
         Self::set_opt_str(&ffi, ctx, "video-zoom", "0");
 
-        // Ultra High-Performance Demuxer Caching & Instant Jitter-Free Playback
-        Self::set_opt_str(&ffi, ctx, "demuxer-lavf-buffersize", "1048576"); // 1MB I/O buffer for network shares & disk
-        Self::set_opt_str(&ffi, ctx, "demuxer-max-bytes", "256M");
-        Self::set_opt_str(&ffi, ctx, "demuxer-max-back-bytes", "64M");
-        Self::set_opt_str(&ffi, ctx, "demuxer-readahead-secs", "20");
+        // Lean Demuxer Caching: fast startup & seeking without buffering hundreds of MB in RAM
+        let eff_mb = if cache_demuxer_mb == 150 {
+            32
+        } else {
+            cache_demuxer_mb.clamp(8, 2048)
+        };
+        let eff_back_mb = (eff_mb / 4).clamp(4, 32);
+        let eff_secs = if cache_demuxer_mb == 150 && (cache_demuxer_sec - 30.0).abs() < 0.01 {
+            10.0
+        } else {
+            cache_demuxer_sec.clamp(3.0, 180.0)
+        };
+        Self::set_opt_str(&ffi, ctx, "demuxer-lavf-buffersize", "262144");
+        Self::set_opt_str(&ffi, ctx, "demuxer-max-bytes", &format!("{}M", eff_mb));
+        Self::set_opt_str(&ffi, ctx, "demuxer-max-back-bytes", &format!("{}M", eff_back_mb));
+        Self::set_opt_str(&ffi, ctx, "demuxer-readahead-secs", &format!("{:.0}", eff_secs));
         Self::set_opt_str(&ffi, ctx, "demuxer-hysteresis-secs", "2");
         Self::set_opt_str(&ffi, ctx, "cache", "yes");
         Self::set_opt_str(&ffi, ctx, "cache-pause", "yes");
         Self::set_opt_str(&ffi, ctx, "cache-pause-initial", "no"); // Prevent artificial pause stall at startup
         Self::set_opt_str(&ffi, ctx, "cache-pause-wait", "0.2");
         Self::set_opt_str(&ffi, ctx, "audio-buffer", "0.2"); // Prevent WASAPI audio underruns on start
-        Self::set_opt_str(&ffi, ctx, "vd-lavc-threads", "0"); // Auto multi-threaded CPU video decoding
+        Self::set_opt_str(&ffi, ctx, "vd-lavc-threads", "4"); // Bounded SW fallback threads to prevent 16-thread frame buffer bloat
         Self::set_opt_str(&ffi, ctx, "hr-seek", "default");
         Self::set_opt_str(&ffi, ctx, "hr-seek-framedrop", "yes"); // Allow decoder to drop pre-target frames on seek for instant resume
         Self::set_opt_str(&ffi, ctx, "video-sync", "audio");
@@ -703,6 +758,7 @@ impl Player {
             ctx,
             render_context,
             update_callback_ctx,
+            cuda_interop_enabled: use_cuda_interop,
             stats,
             is_running,
             audio_bus,
@@ -1276,11 +1332,8 @@ impl Player {
     }
 
     pub fn set_hwdec(&self, mode: &str) {
-        let safe_mode = match mode {
-            "auto" => "auto-safe",
-            other => other,
-        };
-        self.set_property_string("hwdec", safe_mode);
+        let safe_mode = Self::resolve_hwdec_mode(mode, self.cuda_interop_enabled);
+        self.set_property_string("hwdec", &safe_mode);
     }
 
     pub fn set_framedrop(&self, mode: &str) {
@@ -3272,5 +3325,16 @@ mod tests {
     fn normalize_media_path_buf_roundtrips_short_path() {
         let p = PathBuf::from(r"C:\Videos\movie.mkv");
         assert_eq!(normalize_media_path_buf(p.clone()), p);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_hwdec_mode_routes_wgl_incompatible_direct_modes_to_copy() {
+        assert_eq!(Player::resolve_hwdec_mode("d3d11va", false), "d3d11va-copy");
+        assert_eq!(Player::resolve_hwdec_mode("auto-safe", false), "d3d11va-copy,dxva2-copy");
+        assert_eq!(Player::resolve_hwdec_mode("auto-copy", false), "d3d11va-copy,dxva2-copy");
+        assert_eq!(Player::resolve_hwdec_mode("nvdec", false), "nvdec-copy");
+        assert_eq!(Player::resolve_hwdec_mode("nvdec", true), "nvdec");
+        assert_eq!(Player::resolve_hwdec_mode("no", false), "no");
     }
 }

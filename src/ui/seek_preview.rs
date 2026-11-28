@@ -153,6 +153,13 @@ impl SeekPreviewEngine {
         Self::default()
     }
 
+    /// Drop cached thumbnails for previously played files to free VRAM/RAM immediately.
+    pub fn retain_file(&mut self, current: &Path) {
+        self.textures.retain(|k, _| k.0 == current);
+        self.recent_keys.retain(|k| k.0 == current);
+        self.failed_keys.retain(|k, _| k.0 == current);
+    }
+
     /// Process received decoded thumbnails from background workers and register GPU textures
     pub fn pump(&mut self, ctx: &Context) {
         let mut got_any = false;
@@ -172,8 +179,8 @@ impl SeekPreviewEngine {
                         self.recent_keys.push_back(key.clone());
                         self.textures.insert(key, tex);
 
-                        // Evict oldest if exceeding 200 textures
-                        while self.recent_keys.len() > 200 {
+                        // Evict oldest if exceeding 48 textures (~7 MB)
+                        while self.recent_keys.len() > 48 {
                             if let Some(old_key) = self.recent_keys.pop_front() {
                                 self.textures.remove(&old_key);
                             }

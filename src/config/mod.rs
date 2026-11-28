@@ -1075,16 +1075,19 @@ pub fn matches_skip_keyword(title: &str, keyword: &str) -> bool {
             let before_ok = if actual_pos == 0 {
                 true
             } else {
-                let prev_char = lower[..actual_pos].chars().next_back().unwrap();
-                !prev_char.is_alphabetic()
+                lower[..actual_pos]
+                    .chars()
+                    .next_back()
+                    .map_or(true, |c| !c.is_alphabetic())
             };
 
             let after_ok = if end_pos >= lower.len() {
                 true
             } else {
-                let next_char = lower[end_pos..].chars().next().unwrap();
-                // Allow digits immediately following (e.g. "OP1", "ED2") or non-alphanumeric
-                !next_char.is_alphabetic()
+                lower[end_pos..]
+                    .chars()
+                    .next()
+                    .map_or(true, |c| !c.is_alphabetic())
             };
 
             if before_ok && after_ok {

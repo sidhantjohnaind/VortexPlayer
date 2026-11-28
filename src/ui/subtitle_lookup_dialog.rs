@@ -91,13 +91,14 @@ impl SubtitleLookupDialog {
         }
         #[cfg(windows)]
         {
-            let escaped = clean.replace('"', "\\\"");
-            let script = format!(
-                r#"Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; $synth.Speak("{}");"#,
-                escaped
-            );
             let _ = crate::platform::silent_command("powershell")
-                .args(&["-NoProfile", "-Command", &script])
+                .args(&[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "param($text) Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; $synth.Speak($text)",
+                    clean,
+                ])
                 .spawn();
         }
         #[cfg(target_os = "macos")]
@@ -215,7 +216,7 @@ impl SubtitleLookupDialog {
         let mut close_requested = false;
         let mut trigger_search = false;
 
-        crate::ui::native_window::show_native_window(
+        let window_rect = crate::ui::native_window::show_native_window(
             ctx,
             "vortex_subtitle_lookup_window",
             "",
@@ -568,7 +569,7 @@ impl SubtitleLookupDialog {
             self.is_open = open_flag;
         }
 
-        None
+        window_rect
     }
 
     /// Render lightweight floating hover HUD card directly above the subtitle

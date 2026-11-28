@@ -122,7 +122,7 @@ pub fn parse_subtitles_from_content(content: &str) -> Vec<(f64, f64, String)> {
                         cur_text.clear();
                     }
                     in_cue = false;
-                } else if !trimmed.chars().all(|c| c.is_ascii_digit()) {
+                } else {
                     cur_text.push(trimmed.to_string());
                 }
             }
@@ -213,14 +213,17 @@ mod tests {
 
     #[test]
     fn test_parse_srt() {
-        let sample = "1\n00:00:10,500 --> 00:00:13,000\nHello, world!\n\n2\n00:00:15,000 --> 00:00:18,500\nSecond dialogue line\n";
+        let sample = "1\n00:00:10,500 --> 00:00:13,000\nHello, world!\n\n2\n00:00:15,000 --> 00:00:18,500\nSecond dialogue line\n\n3\n00:00:20,000 --> 00:00:22,000\n1984\n";
         let lines = parse_subtitles_from_content(sample);
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].0, 10.5);
         assert_eq!(lines[0].1, 13.0);
         assert_eq!(lines[0].2, "Hello, world!");
         assert_eq!(lines[1].0, 15.0);
         assert_eq!(lines[1].2, "Second dialogue line");
+        assert_eq!(lines[2].0, 20.0);
+        assert_eq!(lines[2].1, 22.0);
+        assert_eq!(lines[2].2, "1984");
     }
 
     #[test]

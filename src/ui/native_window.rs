@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Rect, Stroke, Ui, Vec2};
 
 /// Render a popup dialog as a sleek in-app floating window.
 pub fn show_native_window(
@@ -9,9 +9,9 @@ pub fn show_native_window(
     scroll: bool,
     open: &mut bool,
     mut contents: impl FnMut(&mut Ui),
-) {
+) -> Option<Rect> {
     if !*open {
-        return;
+        return None;
     }
 
     let has_title_bar = !title.is_empty();
@@ -48,5 +48,5 @@ pub fn show_native_window(
 
     window.show(ctx, |ui| {
         contents(ui);
-    });
+    }).map(|resp| resp.response.rect)
 }

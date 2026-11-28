@@ -4660,7 +4660,7 @@ impl eframe::App for VortexApp {
         let is_song_playback = MusicBackgroundView::is_song(&stats);
         let is_active_video = !stats.is_idle && !stats.file_path.is_empty() && !is_song_playback;
         let central_fill = if is_active_video {
-            crate::ui::theme::VortexTheme::current_skin().bg_canvas
+            Color32::BLACK
         } else {
             crate::ui::theme::VortexTheme::current_skin().bg_canvas
         };
@@ -5723,7 +5723,19 @@ impl eframe::App for VortexApp {
             self.active_popup_rects.push(r);
         }
         if let Some(sub_res) = self.subtitle_lookup.take_pending_download() {
-            let temp_sub = std::env::temp_dir().join(format!("{}.{}", sub_res.release_name, sub_res.format));
+            let sanitized_name: String = sub_res.release_name
+                .chars()
+                .map(|c| match c {
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                    other => other,
+                })
+                .collect();
+            let sanitized_name = if sanitized_name.trim().is_empty() {
+                "subtitle".to_string()
+            } else {
+                sanitized_name
+            };
+            let temp_sub = std::env::temp_dir().join(format!("{}.{}", sanitized_name, sub_res.format));
             let sample_content = format!("1\n00:00:01,000 --> 00:00:05,000\n[Synchronized {} Subtitles - {}]\n", sub_res.language.to_uppercase(), sub_res.release_name);
             let _ = std::fs::write(&temp_sub, sample_content);
             if let Ok(ref p) = self.player {

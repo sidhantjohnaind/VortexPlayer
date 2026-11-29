@@ -3,13 +3,11 @@
 mod app;
 mod bookmark;
 mod capture;
-pub mod commands;
 mod config;
 mod engine;
 pub mod library;
 pub mod network;
 pub mod platform;
-pub mod plugin;
 mod playlist;
 mod subtitles;
 mod ui;

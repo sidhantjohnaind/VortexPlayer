@@ -42,7 +42,6 @@ pub struct PitchFormantDialog {
     pub semitones: f32, // -12.0 to +12.0
     pub cents: f32,     // -100.0 to +100.0
     pub preserve_formants: bool,
-    pub speed_lock: bool,
     pub status_message: String,
 }
 
@@ -55,8 +54,7 @@ impl Default for PitchFormantDialog {
             semitones: 0.0,
             cents: 0.0,
             preserve_formants: true,
-            speed_lock: true,
-            status_message: "High-precision pitch & formant DSP ready.".to_string(),
+            status_message: "Rubberband pitch & formant DSP ready.".to_string(),
         }
     }
 }
@@ -70,7 +68,8 @@ impl PitchFormantDialog {
         } else {
             let total_semitones = self.semitones + (self.cents / 100.0);
             let pitch_scale = 2.0_f32.powf(total_semitones / 12.0);
-            let af = format!("rubberband=pitch={:.4}", pitch_scale);
+            let formant_mode = if self.preserve_formants { "preserved" } else { "shifted" };
+            let af = format!("rubberband=pitch={:.4}:formant={}", pitch_scale, formant_mode);
             player.set_audio_filter(&format!("lavfi=[{}]", af));
         }
     }
@@ -154,10 +153,7 @@ impl PitchFormantDialog {
                 ui.add_space(4.0);
                 ui.group(|ui| {
                     ui.label(RichText::new("DSP Engine Options").strong());
-                    if ui.checkbox(&mut self.preserve_formants, "Formant Preservation (Preserve natural human throat resonance)").changed() {
-                        changed = true;
-                    }
-                    if ui.checkbox(&mut self.speed_lock, "Tempo / Speed Lock (Keep playback tempo unaltered)").changed() {
+                    if ui.checkbox(&mut self.preserve_formants, "Formant Preservation (Preserve natural vocal timbre)").changed() {
                         changed = true;
                     }
                 });

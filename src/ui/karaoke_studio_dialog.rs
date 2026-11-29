@@ -172,7 +172,7 @@ impl KaraokeStudioDialog {
 
         if self.pitch_semitones.abs() > 0.05 {
             let scale = (2.0f64).powf(self.pitch_semitones / 12.0);
-            filters.push(format!("rubberband=pitch-scale={:.4}", scale));
+            filters.push(format!("rubberband=pitch={:.4}:formant=preserved", scale));
         }
 
         if self.vocal_remover {

@@ -42,11 +42,7 @@ pub struct LoudnessRadarDialog {
     pub standard: LoudnessStandard,
     pub target_lufs: f32,
     pub max_true_peak_db: f32, // -1.0 dBTP
-    pub momentary_lufs: f32,
-    pub short_term_lufs: f32,
-    pub integrated_lufs: f32,
     pub loudness_range_lu: f32,
-    pub true_peak_db: f32,
     pub status_message: String,
 }
 
@@ -58,11 +54,7 @@ impl Default for LoudnessRadarDialog {
             standard: LoudnessStandard::Spotify,
             target_lufs: -14.0,
             max_true_peak_db: -1.0,
-            momentary_lufs: -16.4,
-            short_term_lufs: -15.1,
-            integrated_lufs: -14.2,
             loudness_range_lu: 8.5,
-            true_peak_db: -0.8,
             status_message: "EBU R128 / ITU-R BS.1770 loudness normalizer ready.".to_string(),
         }
     }
@@ -133,23 +125,19 @@ impl LoudnessRadarDialog {
 
                 ui.add_space(4.0);
                 ui.group(|ui| {
-                    ui.label(RichText::new("Live LUFS Loudness Telemetry").strong());
-                    ui.columns(4, |cols| {
+                    ui.label(RichText::new("Active Broadcast Target Spec").strong());
+                    ui.columns(3, |cols| {
                         cols[0].group(|ui| {
-                            ui.label(RichText::new("Momentary (M)").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1} LUFS", self.momentary_lufs)).strong().size(15.0).color(Color32::from_rgb(100, 200, 255)));
+                            ui.label(RichText::new("Target (I)").small().color(Color32::GRAY));
+                            ui.label(RichText::new(format!("{:.1} LUFS", self.target_lufs)).strong().size(15.0).color(Color32::from_rgb(100, 200, 255)));
                         });
                         cols[1].group(|ui| {
-                            ui.label(RichText::new("Short-Term (S)").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1} LUFS", self.short_term_lufs)).strong().size(15.0).color(Color32::from_rgb(140, 220, 180)));
+                            ui.label(RichText::new("Max True Peak (TP)").small().color(Color32::GRAY));
+                            ui.label(RichText::new(format!("{:.1} dBTP", self.max_true_peak_db)).strong().size(15.0).color(Color32::from_rgb(255, 120, 120)));
                         });
                         cols[2].group(|ui| {
-                            ui.label(RichText::new("Integrated (I)").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1} LUFS", self.integrated_lufs)).strong().size(15.0).color(Color32::from_rgb(255, 200, 100)));
-                        });
-                        cols[3].group(|ui| {
-                            ui.label(RichText::new("True Peak (TP)").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1} dBTP", self.true_peak_db)).strong().size(15.0).color(Color32::from_rgb(255, 120, 120)));
+                            ui.label(RichText::new("Loudness Range (LRA)").small().color(Color32::GRAY));
+                            ui.label(RichText::new(format!("{:.1} LU", self.loudness_range_lu)).strong().size(15.0).color(Color32::from_rgb(255, 200, 100)));
                         });
                     });
                 });

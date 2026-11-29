@@ -20,7 +20,6 @@ pub struct SubtitleCue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubtitleStudioTab {
     TimelineEditor,
-    TranslationEngine,
     TtsVoiceReader,
 }
 
@@ -33,12 +32,6 @@ pub struct SubtitleStudioDialog {
     pub search_query: String,
     pub export_path: Option<PathBuf>,
 
-    // Translation settings
-    pub translation_provider: String,
-    pub translation_api_key: String,
-    pub target_language: String,
-    pub auto_translate_dual: bool,
-
     // TTS Subtitle Reader
     pub tts_enabled: bool,
     pub tts_rate: i32,
@@ -49,39 +42,14 @@ pub struct SubtitleStudioDialog {
 
 impl Default for SubtitleStudioDialog {
     fn default() -> Self {
-        let sample_cues = vec![
-            SubtitleCue {
-                id: 1,
-                start_time: 0.0,
-                end_time: 3.5,
-                text: "Welcome to VortexPlayer — High Performance Media Experience".to_string(),
-            },
-            SubtitleCue {
-                id: 2,
-                start_time: 4.0,
-                end_time: 8.2,
-                text: "Studio-grade D3D11 rendering with native HDR10 passthrough.".to_string(),
-            },
-            SubtitleCue {
-                id: 3,
-                start_time: 8.8,
-                end_time: 14.0,
-                text: "Full Vortex feature parity with memory-safe Rust foundation.".to_string(),
-            },
-        ];
-
         Self {
             is_open: false,
             active_tab: SubtitleStudioTab::TimelineEditor,
-            cues: sample_cues,
+            cues: Vec::new(),
             selected_cue_idx: None,
             shift_ms: 0,
             search_query: String::new(),
             export_path: None,
-            translation_provider: "DeepL API".to_string(),
-            translation_api_key: String::new(),
-            target_language: "English (en)".to_string(),
-            auto_translate_dual: false,
             tts_enabled: false,
             tts_rate: 0,
             tts_volume: 100,
@@ -123,7 +91,7 @@ impl SubtitleStudioDialog {
                     // Header Bar
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Subtitle Studio & AI Translation Engine")
+                            RichText::new("Subtitle Timeline Editor & TTS Reader")
                                 .strong()
                                 .size(15.0)
                                 .color(Color32::from_rgb(255, 215, 100)),
@@ -131,7 +99,6 @@ impl SubtitleStudioDialog {
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.selectable_value(&mut self.active_tab, SubtitleStudioTab::TtsVoiceReader, "🗣️ TTS Reader");
-                            ui.selectable_value(&mut self.active_tab, SubtitleStudioTab::TranslationEngine, "🌐 Live Translation");
                             ui.selectable_value(&mut self.active_tab, SubtitleStudioTab::TimelineEditor, "⏱️ Timeline Editor");
                         });
                     });
@@ -141,9 +108,6 @@ impl SubtitleStudioDialog {
                     match self.active_tab {
                         SubtitleStudioTab::TimelineEditor => {
                             self.render_timeline_editor(ui, player);
-                        }
-                        SubtitleStudioTab::TranslationEngine => {
-                            self.render_translation_engine(ui);
                         }
                         SubtitleStudioTab::TtsVoiceReader => {
                             self.render_tts_reader(ui);
@@ -222,6 +186,27 @@ impl SubtitleStudioDialog {
                         let _ = fs::write(&path, srt_content);
                     }
                 }
+                if ui.button("📂 Load Subtitle").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
+                        .pick_file()
+                    {
+                        if let Ok(raw) = fs::read_to_string(&path) {
+                            let parsed = crate::subtitles::parse_subtitles_from_content(&raw);
+                            self.cues = parsed
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (s, e, text))| SubtitleCue {
+                                    id: i + 1,
+                                    start_time: s,
+                                    end_time: e,
+                                    text,
+                                })
+                                .collect();
+                            self.selected_cue_idx = None;
+                        }
+                    }
+                }
             });
         });
 
@@ -276,54 +261,6 @@ impl SubtitleStudioDialog {
                 }
 
             });
-    }
-
-    fn render_translation_engine(&mut self, ui: &mut egui::Ui) {
-        ui.group(|ui| {
-            ui.label(RichText::new("Multi-Engine AI Machine Translation").strong().color(Color32::from_rgb(120, 200, 255)));
-            ui.label(
-                RichText::new("Connect external neural translation engines to automatically translate foreign subtitle lines in real time.")
-                    .small()
-                    .color(Color32::from_rgb(160, 160, 170)),
-            );
-            ui.add_space(8.0);
-
-            ui.horizontal(|ui| {
-                ui.label("Translation Engine:");
-                egui::ComboBox::from_id_salt("trans_engine_combo")
-                    .selected_text(&self.translation_provider)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.translation_provider, "DeepL API".to_string(), "DeepL Pro / Free API");
-                        ui.selectable_value(&mut self.translation_provider, "Google Cloud Translation".to_string(), "Google Cloud Translation v3");
-                        ui.selectable_value(&mut self.translation_provider, "Microsoft Bing Translator".to_string(), "Microsoft Bing Cognitive Services");
-                        ui.selectable_value(&mut self.translation_provider, "LibreTranslate (Self-Hosted)".to_string(), "LibreTranslate (Local / Open-Source)");
-                        ui.selectable_value(&mut self.translation_provider, "Baidu Translate".to_string(), "Baidu Translate API");
-                    });
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("API Secret Key:");
-                ui.add(egui::TextEdit::singleline(&mut self.translation_api_key).password(true).desired_width(260.0));
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Target Language:");
-                egui::ComboBox::from_id_salt("trans_target_lang")
-                    .selected_text(&self.target_language)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.target_language, "English (en)".to_string(), "English (en)");
-                        ui.selectable_value(&mut self.target_language, "Spanish (es)".to_string(), "Spanish (es)");
-                        ui.selectable_value(&mut self.target_language, "French (fr)".to_string(), "French (fr)");
-                        ui.selectable_value(&mut self.target_language, "German (de)".to_string(), "German (de)");
-                        ui.selectable_value(&mut self.target_language, "Japanese (ja)".to_string(), "Japanese (ja)");
-                        ui.selectable_value(&mut self.target_language, "Korean (ko)".to_string(), "Korean (ko)");
-                        ui.selectable_value(&mut self.target_language, "Chinese Simplified (zh-CN)".to_string(), "Chinese (zh-CN)");
-                    });
-            });
-
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.auto_translate_dual, "Display translated text as secondary dual subtitle overlay");
-        });
     }
 
     fn render_tts_reader(&mut self, ui: &mut egui::Ui) {

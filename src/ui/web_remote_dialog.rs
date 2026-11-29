@@ -1,31 +1,20 @@
-//! web_remote_dialog.rs — Local Wi-Fi Mobile Phone Web Remote Control Studio
+//! web_remote_dialog.rs — Local Wi-Fi Mobile Phone Web Remote Control Info & Preview
 
 #![allow(dead_code)]
 
-use eframe::egui::{self, Color32, ProgressBar, RichText, Vec2};
+use crate::engine::web_remote::{current_bound_port, detect_local_ip};
+use eframe::egui::{self, Color32, ProgressBar, RichText};
 
 pub struct WebRemoteDialog {
     pub is_open: bool,
-    pub is_running: bool,
-    pub server_port: u16,
-    pub local_ip: String,
-    pub require_pin: bool,
-    pub pin_code: String,
-    pub connected_clients_count: usize,
-    pub status_message: String,
+    pub cached_lan_ip: Option<String>,
 }
 
 impl Default for WebRemoteDialog {
     fn default() -> Self {
         Self {
             is_open: false,
-            is_running: true,
-            server_port: 8989,
-            local_ip: "192.168.1.105".to_string(),
-            require_pin: false,
-            pin_code: "4829".to_string(),
-            connected_clients_count: 1,
-            status_message: "HTTP/WebSocket Web Remote server listening on port 8989.".to_string(),
+            cached_lan_ip: None,
         }
     }
 }
@@ -35,8 +24,12 @@ impl WebRemoteDialog {
         Self::default()
     }
 
-    pub fn get_remote_url(&self) -> String {
-        format!("http://{}:{}", self.local_ip, self.server_port)
+    pub fn get_remote_url(&mut self) -> Option<String> {
+        let port = current_bound_port()?;
+        let ip = self.cached_lan_ip.get_or_insert_with(|| {
+            detect_local_ip().unwrap_or_else(|| "127.0.0.1".to_string())
+        });
+        Some(format!("http://{}:{}", ip, port))
     }
 
     pub fn render(&mut self, ctx: &egui::Context, player: &crate::engine::Player, stats: &crate::engine::MediaStats) {
@@ -48,88 +41,76 @@ impl WebRemoteDialog {
         crate::ui::native_window::show_native_window(
             ctx,
             "vortex_web_remote_dialog_window",
-            "📱 Mobile Web Remote Control Studio",
-            eframe::egui::Vec2::new(720.0, 520.0),
+            "📱 Mobile Web Remote Control",
+            eframe::egui::Vec2::new(660.0, 440.0),
             true,
             &mut open,
             |ui| {
                 ui.vertical(|ui| {
-                    // Header Bar
+                    let bound_port = current_bound_port();
+                    let remote_url = self.get_remote_url();
+
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Couch Mobile Phone Wi-Fi Web Remote")
+                            RichText::new("Built-In LAN HTTP Web Remote")
                                 .strong()
                                 .size(15.0)
                                 .color(Color32::from_rgb(60, 220, 160)),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.is_running {
-                                ui.label(RichText::new("● SERVER ACTIVE").color(Color32::from_rgb(60, 220, 100)).strong());
+                            if let Some(port) = bound_port {
+                                ui.label(
+                                    RichText::new(format!("● LISTENING ON PORT {}", port))
+                                        .color(Color32::from_rgb(60, 220, 100))
+                                        .strong(),
+                                );
                             } else {
-                                ui.label(RichText::new("● SERVER STOPPED").color(Color32::GRAY).strong());
+                                ui.label(RichText::new("● UNAVAILABLE").color(Color32::GRAY).strong());
                             }
                         });
                     });
 
                     ui.separator();
 
-                    // Connection URL & QR Box
                     ui.group(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("📱 Connect from Phone:").strong());
-                            let url_text = self.get_remote_url();
-                            ui.label(RichText::new(&url_text).strong().size(15.0).color(Color32::from_rgb(255, 210, 90)));
-
-                            if ui.button("📋 Copy URL").clicked() {
-                                ui.ctx().copy_text(url_text.clone());
-                            }
-                        });
-
-                        ui.label(
-                            RichText::new("Open this URL on your iPhone, Android, or iPad browser to control playback wirelessly from your couch.")
-                                .small()
-                                .color(Color32::GRAY),
-                        );
-                    });
-
-                    ui.add_space(6.0);
-
-                    // Server Configuration
-                    ui.group(|ui| {
-                        ui.label(RichText::new("Server Settings & Security").strong());
-                        ui.horizontal(|ui| {
-                            ui.label("Port:");
-                            ui.add(egui::DragValue::new(&mut self.server_port).range(1024..=65535));
-
-                            ui.add_space(10.0);
-                            ui.checkbox(&mut self.require_pin, "Require Security PIN");
-                            if self.require_pin {
-                                ui.label("PIN:");
-                                ui.add(egui::TextEdit::singleline(&mut self.pin_code).desired_width(60.0));
-                            }
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(format!("Connected Devices: {}", self.connected_clients_count)).color(Color32::from_rgb(140, 200, 255)));
+                        if let (Some(port), Some(lan_url)) = (bound_port, remote_url) {
+                            let local_url = format!("http://localhost:{}", port);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("📱 Phone / Tablet URL (Same Wi-Fi):").strong());
+                                ui.label(RichText::new(&lan_url).strong().size(14.5).color(Color32::from_rgb(255, 210, 90)));
+                                if ui.button("📋 Copy").clicked() {
+                                    ui.ctx().copy_text(lan_url.clone());
+                                }
+                                if ui.button("🌐 Open in Browser").clicked() {
+                                    crate::ui::subtitle_lookup_dialog::SubtitleLookupDialog::open_url(&local_url);
+                                }
                             });
-                        });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("Local loopback: {}  •  Same-subnet HTTP origin validation enabled", local_url)).small().color(Color32::GRAY));
+                            });
+                        } else {
+                            ui.label(RichText::new("Web Remote HTTP listener could not bind a local TCP port.").color(Color32::from_rgb(255, 160, 100)));
+                        }
                     });
 
                     ui.add_space(8.0);
 
-                    // Interactive Mobile Remote UI Simulator
                     ui.group(|ui| {
-                        ui.label(RichText::new("Live Mobile Remote Controller:").strong());
+                        ui.label(RichText::new("Quick Remote Controller:").strong());
                         egui::Frame::new()
                             .fill(crate::ui::theme::VortexTheme::current_skin().bg_panel)
                             .inner_margin(egui::Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.vertical_centered(|ui| {
-                                    // Title banner
                                     let filename = if stats.file_path.is_empty() {
                                         "No Media Loaded".to_string()
                                     } else {
-                                        std::path::Path::new(&stats.file_path).file_name().and_then(|n| n.to_str()).unwrap_or(&stats.file_path).to_string()
+                                        std::path::Path::new(&stats.file_path)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or(&stats.file_path)
+                                            .to_string()
                                     };
                                     ui.label(RichText::new(filename).strong().color(Color32::WHITE));
 
@@ -137,12 +118,15 @@ impl WebRemoteDialog {
                                     let dur_str = crate::bookmark::format_time(stats.duration);
                                     ui.label(RichText::new(format!("{} / {}", pos_str, dur_str)).small().color(Color32::GRAY));
 
-                                    let pct = if stats.duration > 0.0 { (stats.time_pos / stats.duration) as f32 } else { 0.0 };
+                                    let pct = if stats.duration > 0.0 {
+                                        (stats.time_pos / stats.duration) as f32
+                                    } else {
+                                        0.0
+                                    };
                                     ui.add(ProgressBar::new(pct));
 
                                     ui.add_space(6.0);
 
-                                    // Key buttons on mobile remote
                                     ui.horizontal(|ui| {
                                         if ui.button("⏪ -10s").clicked() {
                                             player.seek_relative(-10.0);
@@ -171,15 +155,8 @@ impl WebRemoteDialog {
                             });
                     });
 
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(&self.status_message).small().color(Color32::from_rgb(140, 190, 220)));
-
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button(if self.is_running { "⏹ Stop Server" } else { "▶ Start Server" }).clicked() {
-                            self.is_running = !self.is_running;
-                        }
-
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Close").clicked() {
                                 self.is_open = false;
@@ -187,7 +164,7 @@ impl WebRemoteDialog {
                         });
                     });
                 });
-        },
+            },
         );
 
         self.is_open = open;

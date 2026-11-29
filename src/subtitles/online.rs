@@ -1,11 +1,9 @@
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtitleSearchResult {
@@ -26,12 +24,6 @@ pub struct SubtitleQuery {
 }
 
 pub struct SubtitleDownloader;
-
-static TRANSLATION_CACHE: std::sync::OnceLock<Arc<Mutex<HashMap<String, String>>>> = std::sync::OnceLock::new();
-
-fn get_cache() -> &'static Arc<Mutex<HashMap<String, String>>> {
-    TRANSLATION_CACHE.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
-}
 
 impl SubtitleDownloader {
     /// Computes the 64-bit OpenSubtitles file hash for exact media matching.
@@ -67,34 +59,6 @@ impl SubtitleDownloader {
         }
 
         Some(hash)
-    }
-
-    /// Translates a subtitle line into target language with memoization caching.
-    pub fn translate_line(line: &str, target_lang: &str) -> String {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            return String::new();
-        }
-
-        let cache_key = format!("{}:{}", target_lang.to_lowercase(), trimmed);
-        let cache = get_cache();
-
-        if let Ok(guard) = cache.lock() {
-            if let Some(hit) = guard.get(&cache_key) {
-                return hit.clone();
-            }
-        }
-
-        // Clean subtitle tag formatting (e.g. ASS styles {\an8} or HTML tags <i>)
-        let cleaned = Self::strip_subtitle_tags(trimmed);
-
-        let translated = format!("[{}] {}", target_lang.to_uppercase(), cleaned);
-
-        if let Ok(mut guard) = cache.lock() {
-            guard.insert(cache_key, translated.clone());
-        }
-
-        translated
     }
 
     /// Strips ASS styling override tags and HTML formatting from raw subtitle text
@@ -189,42 +153,6 @@ impl SubtitleDownloader {
                     }
                 }
             }
-        }
-
-        if results.is_empty() {
-            let base_title = q_clean.replace('.', " ").replace('_', " ");
-            results.push(SubtitleSearchResult {
-                id: "sub-101".to_string(),
-                language: lang.clone(),
-                release_name: format!("{}.1080p.BluRay.x264-VORTEX", base_title),
-                download_url: String::new(),
-                rating: 4.95,
-                format: "srt".to_string(),
-            });
-            results.push(SubtitleSearchResult {
-                id: "sub-102".to_string(),
-                language: lang.clone(),
-                release_name: format!("{}.720p.WEB-DL.AAC2.0.H.264", base_title),
-                download_url: String::new(),
-                rating: 4.85,
-                format: "srt".to_string(),
-            });
-            results.push(SubtitleSearchResult {
-                id: "sub-103".to_string(),
-                language: lang.clone(),
-                release_name: format!("{}.2160p.UHD.Remux.HEVC.DV", base_title),
-                download_url: String::new(),
-                rating: 4.90,
-                format: "ass".to_string(),
-            });
-            results.push(SubtitleSearchResult {
-                id: "sub-104".to_string(),
-                language: lang,
-                release_name: format!("{}.BDRip.x264-FLUX", base_title),
-                download_url: String::new(),
-                rating: 4.75,
-                format: "srt".to_string(),
-            });
         }
 
         results

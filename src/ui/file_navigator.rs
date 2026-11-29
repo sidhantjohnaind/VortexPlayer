@@ -24,11 +24,6 @@ impl FileNavigatorSidebar {
         Self::default()
     }
 
-    pub fn set_directory(&mut self, dir: &Path) {
-        self.current_dir = dir.to_path_buf();
-        self.refresh();
-    }
-
     pub fn refresh(&mut self) {
         self.files.clear();
         if let Ok(entries) = fs::read_dir(&self.current_dir) {

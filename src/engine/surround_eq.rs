@@ -130,10 +130,6 @@ impl Default for SurroundEqConfig {
 }
 
 impl SurroundEqConfig {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Build an FFmpeg audio filter string for mpv af property with per-channel equalizers.
     pub fn build_audio_filter_string(&self) -> String {
         if !self.enabled {

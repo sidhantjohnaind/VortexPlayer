@@ -31,10 +31,6 @@ impl SubtitleExplorerDialog {
         Self::default()
     }
 
-    pub fn toggle(&mut self) {
-        self.is_open = !self.is_open;
-    }
-
     /// Load parsed subtitle cues from an on-disk subtitle file (.srt, .vtt, .ass, .ssa, .smi)
     pub fn load_file(&mut self, path: &std::path::Path) -> bool {
         if let Ok(parsed) = crate::subtitles::load_subtitles_from_file(path) {

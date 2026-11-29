@@ -2,11 +2,29 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use serde::{Deserialize, Serialize};
+
+static BOUND_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// Returns the TCP port the Web Remote HTTP server actually bound, or `None` if unavailable.
+pub fn current_bound_port() -> Option<u16> {
+    match BOUND_PORT.load(Ordering::Relaxed) {
+        0 => None,
+        port => Some(port),
+    }
+}
+
+/// Best-effort local LAN IPv4 address detection using an unconnected UDP socket bind/connect.
+pub fn detect_local_ip() -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let addr = sock.local_addr().ok()?;
+    Some(addr.ip().to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebPlayerStatus {
@@ -73,6 +91,7 @@ impl WebRemoteServer {
                 let addr = format!("0.0.0.0:{}", p);
                 if let Ok(listener) = TcpListener::bind(&addr) {
                     let _ = listener.set_nonblocking(true);
+                    BOUND_PORT.store(p, Ordering::Relaxed);
                     eprintln!("🌌 VortexPlayer Web Remote active at http://localhost:{}", p);
                     bound_listener = Some((listener, p));
                     break;

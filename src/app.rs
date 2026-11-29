@@ -18,23 +18,14 @@ pub struct VortexApp {
     smtc: crate::engine::SmtcEngine,
     shader_studio: ShaderStudioDialog,
     broadcast_dialog: BroadcastDialog,
-    is_motion_interpolated: bool,
 
     taskbar: TaskbarIntegration,
-    is_vr_360: bool,
-    is_seamless_stitch: bool,
     gif_maker: GifMakerDialog,
     device_capture: DeviceCaptureDialog,
     subtitle_lookup: SubtitleLookupDialog,
-    is_passthrough: bool,
 
     record_dialog: StreamRecordDialog,
     contact_sheet_dialog: ContactSheetDialog,
-    current_3d_mode: String,
-    secondary_sub_track: i64,
-    vr_yaw: f64,
-    vr_pitch: f64,
-    vr_zoom: f64,
 
     pub stereo_3d_dialog: Stereo3dDialog,
     pub karaoke_studio: KaraokeStudioDialog,
@@ -43,22 +34,9 @@ pub struct VortexApp {
     pub iptv_guide: IptvGuideDialog,
     pub logo_watermark: LogoWatermarkDialog,
     pub disc_nav: DiscNavigationDialog,
-    pub cd_ripper: CdRipperDialog,
-    pub bda_tuner: BdaTunerDialog,
-    pub bdj_dialog: BdjDialog,
-    pub vst_winamp: VstWinampDialog,
-    pub detached_windows: DetachedWindowsController,
-    pub discord_rpc: DiscordRpcDialog,
     pub web_remote: WebRemoteDialog,
-    pub scrobbler_dialog: ScrobblerDialog,
-    pub media_server: MediaServerDialog,
-    pub ambilight_dialog: AmbilightDialog,
-    pub cast_renderer: CastRendererDialog,
-    pub transcoder_dialog: TranscoderDialog,
     pub zoom_magnifier: ZoomMagnifierDialog,
     pub radio_directory: RadioDirectoryDialog,
-    pub video_puzzle: VideoPuzzleDialog,
-    pub vr_360_studio: Vr360StudioDialog,
     pub damaged_file_repair: DamagedFileRepairDialog,
     pub binaural_crossfeed: BinauralCrossfeedDialog,
     pub video_wall_matrix: VideoWallMatrixDialog,
@@ -67,22 +45,15 @@ pub struct VortexApp {
     pub video_crop: VideoCropDialog,
     pub goto_frame: GotoFrameDialog,
     pub playback_history: PlaybackHistoryDialog,
-    pub media_tag_editor: MediaTagEditorDialog,
     pub deinterlace_dialog: DeinterlaceDialog,
     pub ab_repeat_dialog: AbRepeatDialog,
     pub boss_key_dialog: BossKeyDialog,
     pub motion_interpolation: MotionInterpolationDialog,
     pub color_lut_dialog: ColorLutDialog,
-    pub subtitle_translator: SubtitleTranslatorDialog,
-    pub ai_subtitle: AiSubtitleDialog,
-    pub ai_upscaling: AiUpscalingDialog,
     pub ai_audio: AiAudioDialog,
     pub loudness_radar: LoudnessRadarDialog,
-    pub frame_dumper: FrameDumperDialog,
-    pub color_blindness: ColorBlindnessDialog,
     pub cinema_matte: CinemaMatteDialog,
     pub motion_vector_inspector: MotionVectorInspectorDialog,
-    pub rich_bookmark_notes: RichBookmarkNotesDialog,
     pub pitch_formant: PitchFormantDialog,
 
     player: Result<Arc<Player>, String>,
@@ -106,42 +77,25 @@ pub struct VortexApp {
     peq_dialog: ParametricEqDialog,
     library_view: LibraryView,
     library: crate::library::MediaLibrary,
-    display_sync: crate::engine::DisplaySyncManager,
     ipc_server: crate::engine::IpcServer,
     capture_dialog: CaptureDialog,
     capture_config: crate::capture::CaptureConfig,
     burst_engine: crate::capture::BurstCaptureEngine,
+    last_burst_capture_time: Option<std::time::Instant>,
     visualizer: VisualizerSuite,
     lyrics_overlay: LyricsOverlay,
     mediainfo_dialog: MediaInfoDialog,
     show_mediainfo_dialog: bool,
     network_browser: NetworkBrowserDialog,
-    split_compare: SplitCompareView,
-    gamepad: crate::engine::GamepadEngine,
     bookmark_studio: BookmarkStudioDialog,
     subtitle_explorer: SubtitleExplorerDialog,
-    settings_inspector: SettingsInspectorDialog,
-    input_editor: InputEditorDialog,
-    input_profiles: crate::config::InputProfileStore,
-    gesture_tracker: crate::config::MouseGestureTracker,
-    osd_config: crate::config::OsdConfig,
     file_navigator: FileNavigatorSidebar,
-    video_transform: crate::engine::VideoTransformState,
-    subtitle_controller: crate::subtitles::SubtitleController,
-    show_telemetry_hud: bool,
-    play_next_queue: crate::playlist::PlayNextQueue,
     sleep_timer: crate::engine::SleepTimerEngine,
     pip_mode: PipModeView,
     music_view: MusicBackgroundView,
-    crash_sentinel: crate::engine::CrashRecoverySentinel,
-    event_bus: crate::engine::ScriptEventBus,
     stream_url_dialog: StreamUrlDialog,
-    channel_matrix_dialog: ChannelMatrixDialog,
-    channel_matrix_config: ChannelMatrixConfig,
-    chain_editor: ChainEditorDialog,
-    video_chain: crate::engine::VideoFilterChain,
-    audio_chain: crate::engine::AudioDspChain,
     track_priority: crate::engine::TrackPriorityConfig,
+    last_priority_track_path: String,
     auto_skip_dialog: AutoSkipDialog,
     show_playlist: bool,
     show_control_panel: bool,
@@ -214,7 +168,6 @@ pub struct VortexApp {
     menu_opened_frame: u64,
     frame_counter: u64,
     last_viewport_size: Option<Vec2>,
-    is_resizing_window: bool,
     seek_preview: crate::ui::SeekPreviewEngine,
     pub drawer_tab: crate::ui::playlist_panel::DrawerTab,
     pub drawer_browser_dir: PathBuf,
@@ -393,23 +346,14 @@ impl VortexApp {
             smtc: crate::engine::SmtcEngine::new(),
             shader_studio: ShaderStudioDialog::new(),
             broadcast_dialog: BroadcastDialog::new(),
-            is_motion_interpolated: false,
 
             taskbar: TaskbarIntegration::new(),
-            is_vr_360: false,
-            is_seamless_stitch: true,
             gif_maker: GifMakerDialog::new(),
             device_capture: DeviceCaptureDialog::new(),
             subtitle_lookup: SubtitleLookupDialog::new(),
-            is_passthrough: false,
 
             record_dialog: StreamRecordDialog::new(),
             contact_sheet_dialog: ContactSheetDialog::new(),
-            current_3d_mode: "off".to_string(),
-            secondary_sub_track: 0,
-            vr_yaw: 0.0,
-            vr_pitch: 0.0,
-            vr_zoom: 0.0,
 
             stereo_3d_dialog: Stereo3dDialog::new(),
             karaoke_studio: KaraokeStudioDialog::new(),
@@ -418,22 +362,9 @@ impl VortexApp {
             iptv_guide: IptvGuideDialog::new(),
             logo_watermark: LogoWatermarkDialog::new(),
             disc_nav: DiscNavigationDialog::new(),
-            cd_ripper: CdRipperDialog::new(),
-            bda_tuner: BdaTunerDialog::new(),
-            bdj_dialog: BdjDialog::new(),
-            vst_winamp: VstWinampDialog::new(),
-            detached_windows: DetachedWindowsController::new(),
-            discord_rpc: DiscordRpcDialog::new(),
             web_remote: WebRemoteDialog::new(),
-            scrobbler_dialog: ScrobblerDialog::new(),
-            media_server: MediaServerDialog::new(),
-            ambilight_dialog: AmbilightDialog::new(),
-            cast_renderer: CastRendererDialog::new(),
-            transcoder_dialog: TranscoderDialog::new(),
             zoom_magnifier: ZoomMagnifierDialog::new(),
             radio_directory: RadioDirectoryDialog::new(),
-            video_puzzle: VideoPuzzleDialog::new(),
-            vr_360_studio: Vr360StudioDialog::new(),
             damaged_file_repair: DamagedFileRepairDialog::new(),
             binaural_crossfeed: BinauralCrossfeedDialog::new(),
             video_wall_matrix: VideoWallMatrixDialog::new(),
@@ -442,22 +373,15 @@ impl VortexApp {
             video_crop: VideoCropDialog::new(),
             goto_frame: GotoFrameDialog::new(),
             playback_history: PlaybackHistoryDialog::new(),
-            media_tag_editor: MediaTagEditorDialog::new(),
             deinterlace_dialog: DeinterlaceDialog::new(),
             ab_repeat_dialog: AbRepeatDialog::new(),
             boss_key_dialog: BossKeyDialog::new(),
             motion_interpolation: MotionInterpolationDialog::new(),
             color_lut_dialog: ColorLutDialog::new(),
-            subtitle_translator: SubtitleTranslatorDialog::new(),
-            ai_subtitle: AiSubtitleDialog::new(),
-            ai_upscaling: AiUpscalingDialog::new(),
             ai_audio: AiAudioDialog::new(),
             loudness_radar: LoudnessRadarDialog::new(),
-            frame_dumper: FrameDumperDialog::new(),
-            color_blindness: ColorBlindnessDialog::new(),
             cinema_matte: CinemaMatteDialog::new(),
             motion_vector_inspector: MotionVectorInspectorDialog::new(),
-            rich_bookmark_notes: RichBookmarkNotesDialog::new(),
             pitch_formant: PitchFormantDialog::new(),
 
             player,
@@ -480,7 +404,6 @@ impl VortexApp {
             peq_dialog: ParametricEqDialog::new(),
             library_view: LibraryView::new(),
             library: crate::library::MediaLibrary::new(),
-            display_sync: crate::engine::DisplaySyncManager::new(),
             ipc_server: crate::engine::IpcServer::start(),
             show_peq_dialog: false,
             show_jump_time_dialog: false,
@@ -495,37 +418,21 @@ impl VortexApp {
             capture_dialog: CaptureDialog::new(),
             capture_config: crate::capture::CaptureConfig::default(),
             burst_engine: crate::capture::BurstCaptureEngine::new(),
+            last_burst_capture_time: None,
             visualizer: VisualizerSuite::new(),
             lyrics_overlay: LyricsOverlay::new(),
             mediainfo_dialog: MediaInfoDialog::new(),
             show_mediainfo_dialog: false,
             network_browser: NetworkBrowserDialog::new(),
-            split_compare: SplitCompareView::new(),
-            gamepad: crate::engine::GamepadEngine::new(),
             bookmark_studio: BookmarkStudioDialog::new(),
             subtitle_explorer: SubtitleExplorerDialog::new(),
-            settings_inspector: SettingsInspectorDialog::new(),
-            input_editor: InputEditorDialog::new(),
-            input_profiles: crate::config::InputProfileStore::default(),
-            gesture_tracker: crate::config::MouseGestureTracker::default(),
-            osd_config: crate::config::OsdConfig::default(),
             file_navigator: FileNavigatorSidebar::new(),
-            video_transform: crate::engine::VideoTransformState::new(),
-            subtitle_controller: crate::subtitles::SubtitleController::new(),
-            show_telemetry_hud: false,
-            play_next_queue: crate::playlist::PlayNextQueue::new(),
             sleep_timer: crate::engine::SleepTimerEngine::new(),
             pip_mode: PipModeView::new(),
             music_view: MusicBackgroundView::new(),
-            crash_sentinel: crate::engine::CrashRecoverySentinel::new(),
-            event_bus: crate::engine::ScriptEventBus::new(),
             stream_url_dialog: StreamUrlDialog::new(),
-            channel_matrix_dialog: ChannelMatrixDialog::new(),
-            channel_matrix_config: ChannelMatrixConfig::default(),
-            chain_editor: ChainEditorDialog::new(),
-            video_chain: crate::engine::VideoFilterChain::default(),
-            audio_chain: crate::engine::AudioDspChain::default(),
             track_priority,
+            last_priority_track_path: String::new(),
             auto_skip_dialog: AutoSkipDialog::new(),
             show_playlist: false,
             show_control_panel: false,
@@ -581,7 +488,6 @@ impl VortexApp {
             menu_opened_frame: 0,
             frame_counter: 0,
             last_viewport_size: None,
-            is_resizing_window: false,
             seek_preview: crate::ui::SeekPreviewEngine::new(),
             drawer_tab: crate::ui::playlist_panel::DrawerTab::Playlist,
             drawer_browser_dir: dirs::video_dir().unwrap_or_else(|| PathBuf::from("C:\\")),
@@ -688,6 +594,14 @@ impl VortexApp {
             player.set_video_contrast(app.config.video_contrast - 100.0);
             player.set_video_saturation(app.config.video_saturation - 100.0);
             player.set_video_hue(app.config.video_hue);
+            player.set_video_gamma(app.config.video_gamma - 100.0);
+            player.set_hdr_tone_mapping(&app.config.hdr_tone_mapping);
+            player.set_hdr_compute_peak(app.config.hdr_compute_peak);
+            player.set_hdr_colorspace_hint(app.config.hdr_target_colorspace_hint);
+            player.set_dither_depth(&app.config.dither_depth);
+            player.set_gamut_mapping(&app.config.gamut_mapping_mode);
+            player.apply_shaders(&app.config.shaders);
+            player.set_audio_normalize(app.config.audio_normalize);
             if app.config.eq_enabled {
                 player.set_equalizer(true, &app.config.eq_bands);
             }
@@ -891,6 +805,7 @@ impl VortexApp {
                 self.pending_subtitle_track = None;
                 self.pending_subtitle_off = None;
             }
+            self.last_priority_track_path.clear();
 
             if let Ok(mut surface) = self.video_surface.lock() {
                 surface.has_rendered_any_frame = false;
@@ -1076,8 +991,6 @@ impl VortexApp {
                 self.show_audio_channels_popup = false;
                 self.bookmark_studio.is_open = false;
                 self.subtitle_explorer.is_open = false;
-                self.settings_inspector.is_open = false;
-                self.input_editor.is_open = false;
                 self.file_navigator.is_open = false;
                 self.network_browser.is_open = false;
                 self.gif_maker.is_open = false;
@@ -1089,7 +1002,6 @@ impl VortexApp {
                 self.record_dialog.is_open = false;
                 self.contact_sheet_dialog.is_open = false;
                 self.broadcast_dialog.is_open = false;
-                self.transcoder_dialog.is_open = false;
                 self.boss_key_dialog.is_open = false;
                 self.stereo_3d_dialog.is_open = false;
                 self.karaoke_studio.is_open = false;
@@ -1098,21 +1010,9 @@ impl VortexApp {
                 self.iptv_guide.is_open = false;
                 self.logo_watermark.is_open = false;
                 self.disc_nav.is_open = false;
-                self.cd_ripper.is_open = false;
-                self.bda_tuner.is_open = false;
-                self.bdj_dialog.is_open = false;
-                self.vst_winamp.is_open = false;
-                self.detached_windows.is_open = false;
-                self.discord_rpc.is_open = false;
                 self.web_remote.is_open = false;
-                self.scrobbler_dialog.is_open = false;
-                self.media_server.is_open = false;
-                self.ambilight_dialog.is_open = false;
-                self.cast_renderer.is_open = false;
                 self.zoom_magnifier.is_open = false;
                 self.radio_directory.is_open = false;
-                self.video_puzzle.is_open = false;
-                self.vr_360_studio.is_open = false;
                 self.damaged_file_repair.is_open = false;
                 self.show_debug_log_dialog = false;
                 if !self.stats_for_nerds.is_pinned {
@@ -1148,9 +1048,6 @@ impl VortexApp {
             }
             if input.key_pressed(egui::Key::F9) {
                 self.show_peq_dialog = !self.show_peq_dialog;
-            }
-            if input.key_pressed(egui::Key::F10) {
-                self.settings_inspector.is_open = !self.settings_inspector.is_open;
             }
             let is_fullscreen_key = !wants_kb && (
                 input.key_pressed(egui::Key::F11)
@@ -1204,12 +1101,6 @@ impl VortexApp {
             // ── Ctrl / Cmd Combinations ───────────────────────────────────────
             if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::P) && !input.modifiers.shift && !input.modifiers.alt {
                 toggle_playlist_unified_requested = true;
-            }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::K) && !input.modifiers.shift && !input.modifiers.alt {
-                self.input_editor.is_open = !self.input_editor.is_open;
-            }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::M) && !input.modifiers.shift && !input.modifiers.alt {
-                self.channel_matrix_dialog.is_open = !self.channel_matrix_dialog.is_open;
             }
             if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::T) && !input.modifiers.shift && !input.modifiers.alt {
                 self.stats_for_nerds.toggle();
@@ -1309,9 +1200,6 @@ impl VortexApp {
                 if input.key_pressed(egui::Key::Num7) {
                     self.show_surround_eq_dialog = !self.show_surround_eq_dialog;
                 }
-                if input.key_pressed(egui::Key::F) {
-                    self.chain_editor.is_open = !self.chain_editor.is_open;
-                }
                 if input.key_pressed(egui::Key::B) {
                     self.bookmark_studio.is_open = !self.bookmark_studio.is_open;
                 }
@@ -1341,9 +1229,6 @@ impl VortexApp {
                 }
                 if input.key_pressed(egui::Key::A) {
                     self.auto_skip_dialog.is_open = !self.auto_skip_dialog.is_open;
-                }
-                if input.key_pressed(egui::Key::D) {
-                    self.cd_ripper.is_open = !self.cd_ripper.is_open;
                 }
                 if input.key_pressed(egui::Key::T) {
                     self.color_lut_dialog.is_open = !self.color_lut_dialog.is_open;
@@ -1519,32 +1404,17 @@ impl VortexApp {
                 if input.key_pressed(egui::Key::C) {
                     center_window_requested = true;
                 }
-                if input.key_pressed(egui::Key::Num1) {
-                    self.vr_360_studio.is_open = !self.vr_360_studio.is_open;
-                }
                 if input.key_pressed(egui::Key::Num2) {
                     self.video_wall_matrix.is_open = !self.video_wall_matrix.is_open;
                 }
                 if input.key_pressed(egui::Key::Num3) {
                     self.stereo_3d_dialog.is_open = !self.stereo_3d_dialog.is_open;
                 }
-                if input.key_pressed(egui::Key::Num4) {
-                    self.ai_upscaling.is_open = !self.ai_upscaling.is_open;
-                }
-                if input.key_pressed(egui::Key::Num5) {
-                    self.frame_dumper.is_open = !self.frame_dumper.is_open;
-                }
                 if input.key_pressed(egui::Key::Num6) {
                     self.ai_audio.is_open = !self.ai_audio.is_open;
                 }
                 if input.key_pressed(egui::Key::Num7) {
                     self.loudness_radar.is_open = !self.loudness_radar.is_open;
-                }
-                if input.key_pressed(egui::Key::Num8) {
-                    self.rich_bookmark_notes.is_open = !self.rich_bookmark_notes.is_open;
-                }
-                if input.key_pressed(egui::Key::Num9) {
-                    self.color_blindness.is_open = !self.color_blindness.is_open;
                 }
                 if input.key_pressed(egui::Key::Num0) {
                     self.cinema_matte.is_open = !self.cinema_matte.is_open;
@@ -1558,41 +1428,14 @@ impl VortexApp {
                 if input.key_pressed(egui::Key::Y) {
                     self.playback_history.is_open = !self.playback_history.is_open;
                 }
-                if input.key_pressed(egui::Key::E) {
-                    self.media_tag_editor.is_open = !self.media_tag_editor.is_open;
-                }
-                if input.key_pressed(egui::Key::T) {
-                    self.bda_tuner.is_open = !self.bda_tuner.is_open;
-                }
-                if input.key_pressed(egui::Key::V) {
-                    self.vst_winamp.is_open = !self.vst_winamp.is_open;
-                }
-                if input.key_pressed(egui::Key::D) {
-                    self.detached_windows.is_open = !self.detached_windows.is_open;
-                }
-                if input.key_pressed(egui::Key::R) {
-                    self.discord_rpc.is_open = !self.discord_rpc.is_open;
-                }
                 if input.key_pressed(egui::Key::W) {
                     self.web_remote.is_open = !self.web_remote.is_open;
-                }
-                if input.key_pressed(egui::Key::S) {
-                    self.scrobbler_dialog.is_open = !self.scrobbler_dialog.is_open;
-                }
-                if input.key_pressed(egui::Key::L) {
-                    self.ambilight_dialog.is_open = !self.ambilight_dialog.is_open;
-                }
-                if input.key_pressed(egui::Key::C) {
-                    self.cast_renderer.is_open = !self.cast_renderer.is_open;
                 }
                 if input.key_pressed(egui::Key::M) {
                     self.zoom_magnifier.is_open = !self.zoom_magnifier.is_open;
                 }
                 if input.key_pressed(egui::Key::I) {
                     self.radio_directory.is_open = !self.radio_directory.is_open;
-                }
-                if input.key_pressed(egui::Key::Z) {
-                    self.video_puzzle.is_open = !self.video_puzzle.is_open;
                 }
                 if input.key_pressed(egui::Key::F) {
                     self.damaged_file_repair.is_open = !self.damaged_file_repair.is_open;
@@ -2565,8 +2408,6 @@ impl VortexApp {
             || self.show_jump_time_dialog
             || self.bookmark_studio.is_open
             || self.subtitle_explorer.is_open
-            || self.settings_inspector.is_open
-            || self.input_editor.is_open
             || self.file_navigator.is_open
             || self.network_browser.is_open
             || self.gif_maker.is_open
@@ -2582,26 +2423,12 @@ impl VortexApp {
             || self.iptv_guide.is_open
             || self.logo_watermark.is_open
             || self.disc_nav.is_open
-            || self.cd_ripper.is_open
-            || self.bda_tuner.is_open
-            || self.bdj_dialog.is_open
-            || self.vst_winamp.is_open
-            || self.detached_windows.is_open
-            || self.discord_rpc.is_open
             || self.web_remote.is_open
-            || self.scrobbler_dialog.is_open
-            || self.media_server.is_open
-            || self.ambilight_dialog.is_open
-            || self.cast_renderer.is_open
-            || self.transcoder_dialog.is_open
             || self.zoom_magnifier.is_open
             || self.radio_directory.is_open
-            || self.video_puzzle.is_open
-            || self.vr_360_studio.is_open
             || self.damaged_file_repair.is_open
             || self.boss_key_dialog.is_open
             || self.playback_history.is_open
-            || self.media_tag_editor.is_open
             || self.auto_skip_dialog.is_open
             || self.show_debug_log_dialog
             || (self.stats_for_nerds.is_open && !self.stats_for_nerds.is_pinned)
@@ -2616,10 +2443,7 @@ impl VortexApp {
             || self.show_jump_time_dialog
             || self.show_capture_dialog
             || self.show_peq_dialog
-            || self.chain_editor.is_open
-            || self.channel_matrix_dialog.is_open
             || self.auto_skip_dialog.is_open
-            || self.media_tag_editor.is_open
             || self.playback_history.is_open
             || self.damaged_file_repair.is_open
             || self.boss_key_dialog.is_open
@@ -4933,7 +4757,7 @@ impl eframe::App for VortexApp {
                     }
 
                     // Window dragging by dragging video canvas (smooth moving in borderless windowed mode)
-                    if !in_ui_overlay && !sub_zone_hovered && !self.is_fullscreen && !self.is_vr_360 && !is_window_maximized_or_workarea(self.parent_hwnd, ui.ctx()) && response.drag_started() {
+                    if !in_ui_overlay && !sub_zone_hovered && !self.is_fullscreen && !is_window_maximized_or_workarea(self.parent_hwnd, ui.ctx()) && response.drag_started() {
                         #[cfg(windows)]
                         if self.parent_hwnd != 0 {
                             use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
@@ -4944,17 +4768,6 @@ impl eframe::App for VortexApp {
                             }
                         }
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-
-                    // 360 VR Drag Navigation
-                    if !in_ui_overlay && self.is_vr_360 && response.dragged() {
-                        let delta = ui.input(|i| i.pointer.delta());
-                        self.vr_yaw += (delta.x as f64) * 0.004;
-                        self.vr_pitch = (self.vr_pitch + (delta.y as f64) * 0.004).clamp(-1.5, 1.5);
-                        if let Ok(ref player) = self.player {
-                            player.set_video_pan_x(self.vr_yaw);
-                            player.set_video_pan_y(self.vr_pitch);
-                        }
                     }
 
                     // Middle-click action configured via Preferences
@@ -4998,12 +4811,7 @@ impl eframe::App for VortexApp {
                     });
 
                     if !stats.is_idle && !stats.file_path.is_empty() && !in_ui_overlay && response.hovered() && scroll_delta.abs() > 0.1 {
-                        if self.is_vr_360 {
-                            self.vr_zoom = (self.vr_zoom + (scroll_delta as f64) * 0.05).clamp(-2.0, 3.0);
-                            if let Ok(ref player) = self.player {
-                                player.set_video_zoom(self.vr_zoom);
-                            }
-                        } else if let Ok(ref player) = self.player {
+                        if let Ok(ref player) = self.player {
                             match self.config.mouse_wheel_action.as_str() {
                                 "Seek" => {
                                     let delta_seek = if scroll_delta > 0.0 { 5.0 } else { -5.0 };
@@ -5414,8 +5222,8 @@ impl eframe::App for VortexApp {
                         is_song_playback,
                     );
 
-                    // A-B Split-Screen Video Comparison
-                    self.split_compare.render(ui, rect);
+                    // Cinema Screen Matte / Ambient Curtains
+                    self.cinema_matte.render_curtains(ui, rect);
 
                     // Modern UX 1: Hold-to-2x Speed Floating HUD Pill
                     if self.speed_hold_active {
@@ -5853,16 +5661,6 @@ impl eframe::App for VortexApp {
             }
         }
 
-        if self.settings_inspector.is_open {
-            if let Some(r) = self.settings_inspector.render(&ctx) {
-                self.active_popup_rects.push(r);
-            }
-        }
-
-        if self.input_editor.is_open {
-            self.input_editor.render(&ctx, &mut self.input_profiles);
-        }
-
         if self.file_navigator.is_open {
             self.file_navigator.render(&ctx, &mut file_to_open);
         }
@@ -5936,29 +5734,20 @@ impl eframe::App for VortexApp {
             }
         }
         if let Some(sub_res) = self.subtitle_lookup.take_pending_download() {
-            let sanitized_name: String = sub_res.release_name
-                .chars()
-                .map(|c| match c {
-                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-                    other => other,
-                })
-                .collect();
-            let sanitized_name = if sanitized_name.trim().is_empty() {
-                "subtitle".to_string()
+            let url = if sub_res.download_url.starts_with("http://") || sub_res.download_url.starts_with("https://") {
+                sub_res.download_url.clone()
             } else {
-                sanitized_name
+                let encoded = crate::ui::subtitle_lookup_dialog::url_encode(&sub_res.release_name);
+                format!("https://www.opensubtitles.com/en/search-all/q-{}", encoded)
             };
-            let temp_sub = std::env::temp_dir().join(format!("{}.{}", sanitized_name, sub_res.format));
-            let sample_content = format!("1\n00:00:01,000 --> 00:00:05,000\n[Synchronized {} Subtitles - {}]\n", sub_res.language.to_uppercase(), sub_res.release_name);
-            let _ = std::fs::write(&temp_sub, sample_content);
-            if let Ok(ref p) = self.player {
-                p.load_external_subtitle(&temp_sub.to_string_lossy());
-            }
-            self.subtitle_explorer.load_file(&temp_sub);
-            self.osd.show(format!("Applied Subtitle: {}", sub_res.release_name), 2500);
+            crate::ui::subtitle_lookup_dialog::SubtitleLookupDialog::open_url(&url);
+            self.osd.show(
+                format!("Opened OpenSubtitles for \"{}\" in browser", sub_res.release_name),
+                3000,
+            );
         }
 
-                if let Ok(ref player) = self.player {
+        if let Ok(ref player) = self.player {
             self.shader_studio.render(&ctx, player);
             self.stereo_3d_dialog.render(&ctx, player);
             self.karaoke_studio.render(&ctx, player);
@@ -5967,70 +5756,34 @@ impl eframe::App for VortexApp {
             self.iptv_guide.render(&ctx, player);
             self.logo_watermark.render(&ctx, player);
             self.disc_nav.render(&ctx, player);
-            self.cd_ripper.render(&ctx, player);
-            self.bda_tuner.render(&ctx, player);
-            self.bdj_dialog.render(&ctx, player);
-            self.vst_winamp.render(&ctx, player);
             self.web_remote.render(&ctx, player, &stats);
-            self.media_server.render(&ctx, player);
-            self.cast_renderer.render(&ctx, player, &stats);
             self.zoom_magnifier.render(&ctx, player);
             self.radio_directory.render(&ctx, player);
-            self.video_puzzle.render(&ctx, player);
-            self.vr_360_studio.render(&ctx, player);
             self.damaged_file_repair.render(&ctx, player, &stats);
             self.binaural_crossfeed.render(&ctx, player);
             self.video_wall_matrix.render(&ctx, player);
             self.chapter_marker_dialog.render(&ctx, player, &stats, &mut self.config);
             self.audio_compressor.render(&ctx, player);
-            self.video_crop.render(&ctx, player);
+            self.video_crop.render(&ctx, player, stats.video_width, stats.video_height);
             self.goto_frame.render(&ctx, player, &stats);
             self.deinterlace_dialog.render(&ctx, player);
             self.ab_repeat_dialog.render(&ctx, player, &stats);
             self.motion_interpolation.render(&ctx, player, &stats);
             self.color_lut_dialog.render(&ctx, player);
-            self.ai_upscaling.render(&ctx, player, &stats);
             self.ai_audio.render(&ctx, player);
             self.loudness_radar.render(&ctx, player);
-            self.frame_dumper.render(&ctx, player, &stats);
-            self.color_blindness.render(&ctx, player);
             self.motion_vector_inspector.render(&ctx, player, &stats);
-            self.rich_bookmark_notes.render(&ctx, player, &stats);
             self.pitch_formant.render(&ctx, player);
         }
 
         self.boss_key_dialog.render(&ctx);
-        self.subtitle_translator.render(&ctx, &stats);
-        self.ai_subtitle.render(&ctx, &stats);
         self.cinema_matte.render(&ctx);
 
-        self.detached_windows.render(&ctx);
-
-
-
-        self.discord_rpc.render(&ctx, &stats);
-        self.scrobbler_dialog.render(&ctx);
-        self.ambilight_dialog.render(&ctx);
-        self.transcoder_dialog.render(&ctx, &stats);
         if let Some(r) = self.playback_history.render(&ctx, &mut file_to_open) {
             self.active_popup_rects.push(r);
         }
-        if let Some(r) = self.media_tag_editor.render(&ctx, &stats) {
-            self.active_popup_rects.push(r);
-        }
-
-
-
-
-
 
         self.broadcast_dialog.render(&ctx, &stats);
-        self.channel_matrix_dialog.render(&ctx, &mut self.channel_matrix_config);
-        if self.channel_matrix_dialog.open_surround_eq {
-            self.channel_matrix_dialog.open_surround_eq = false;
-            self.show_surround_eq_dialog = true;
-        }
-        self.chain_editor.render(&ctx, &mut self.video_chain, &mut self.audio_chain);
         if let Some(r) = self.auto_skip_dialog.render(
             &ctx,
             &mut self.bookmark_mgr,
@@ -6041,11 +5794,6 @@ impl eframe::App for VortexApp {
             stats.duration,
         ) {
             self.active_popup_rects.push(r);
-        }
-
-        if self.show_telemetry_hud {
-            self.stats_for_nerds.is_open = true;
-            self.show_telemetry_hud = false;
         }
 
         if self.show_debug_log_dialog {
@@ -6528,53 +6276,9 @@ impl eframe::App for VortexApp {
                             self.show_main_menu = false;
                             self.disc_nav.is_open = true;
                         }
-                        if menu_actions.toggle_cd_ripper {
-                            self.show_main_menu = false;
-                            self.cd_ripper.is_open = true;
-                        }
-                        if menu_actions.toggle_bda_tuner {
-                            self.show_main_menu = false;
-                            self.bda_tuner.is_open = true;
-                        }
-                        if menu_actions.toggle_bdj_studio {
-                            self.show_main_menu = false;
-                            self.bdj_dialog.is_open = true;
-                        }
-                        if menu_actions.toggle_vst_winamp {
-                            self.show_main_menu = false;
-                            self.vst_winamp.is_open = true;
-                        }
-                        if menu_actions.toggle_detached_windows {
-                            self.show_main_menu = false;
-                            self.detached_windows.is_open = true;
-                        }
-                        if menu_actions.toggle_discord_rpc {
-                            self.show_main_menu = false;
-                            self.discord_rpc.is_open = true;
-                        }
                         if menu_actions.toggle_web_remote {
                             self.show_main_menu = false;
                             self.web_remote.is_open = true;
-                        }
-                        if menu_actions.toggle_scrobbler {
-                            self.show_main_menu = false;
-                            self.scrobbler_dialog.is_open = true;
-                        }
-                        if menu_actions.toggle_media_server {
-                            self.show_main_menu = false;
-                            self.media_server.is_open = true;
-                        }
-                        if menu_actions.toggle_ambilight {
-                            self.show_main_menu = false;
-                            self.ambilight_dialog.is_open = true;
-                        }
-                        if menu_actions.toggle_cast_renderer {
-                            self.show_main_menu = false;
-                            self.cast_renderer.is_open = true;
-                        }
-                        if menu_actions.toggle_transcoder {
-                            self.show_main_menu = false;
-                            self.transcoder_dialog.is_open = true;
                         }
                         if menu_actions.toggle_zoom_magnifier {
                             self.show_main_menu = false;
@@ -6583,14 +6287,6 @@ impl eframe::App for VortexApp {
                         if menu_actions.toggle_radio_directory {
                             self.show_main_menu = false;
                             self.radio_directory.is_open = true;
-                        }
-                        if menu_actions.toggle_video_puzzle {
-                            self.show_main_menu = false;
-                            self.video_puzzle.is_open = true;
-                        }
-                        if menu_actions.toggle_vr_360 {
-                            self.show_main_menu = false;
-                            self.vr_360_studio.is_open = true;
                         }
                         if menu_actions.toggle_damaged_file_repair {
                             self.show_main_menu = false;
@@ -6634,11 +6330,6 @@ impl eframe::App for VortexApp {
                             self.playback_history.is_open = true;
                             ctx.request_repaint();
                         }
-                        if menu_actions.toggle_media_tag_editor {
-                            self.show_main_menu = false;
-                            self.media_tag_editor.is_open = true;
-                            ctx.request_repaint();
-                        }
                         if menu_actions.close_file {
                             self.show_main_menu = false;
                             menu_close_file = true;
@@ -6666,18 +6357,6 @@ impl eframe::App for VortexApp {
                             self.show_main_menu = false;
                             self.color_lut_dialog.is_open = true;
                         }
-                        if menu_actions.toggle_subtitle_translator {
-                            self.show_main_menu = false;
-                            self.subtitle_translator.is_open = true;
-                        }
-                        if menu_actions.toggle_ai_subtitle {
-                            self.show_main_menu = false;
-                            self.ai_subtitle.is_open = true;
-                        }
-                        if menu_actions.toggle_ai_upscaling {
-                            self.show_main_menu = false;
-                            self.ai_upscaling.is_open = true;
-                        }
                         if menu_actions.toggle_ai_audio {
                             self.show_main_menu = false;
                             self.ai_audio.is_open = true;
@@ -6685,14 +6364,6 @@ impl eframe::App for VortexApp {
                         if menu_actions.toggle_loudness_radar {
                             self.show_main_menu = false;
                             self.loudness_radar.is_open = true;
-                        }
-                        if menu_actions.toggle_frame_dumper {
-                            self.show_main_menu = false;
-                            self.frame_dumper.is_open = true;
-                        }
-                        if menu_actions.toggle_color_blindness {
-                            self.show_main_menu = false;
-                            self.color_blindness.is_open = true;
                         }
                         if menu_actions.toggle_cinema_matte {
                             self.show_main_menu = false;
@@ -6702,13 +6373,13 @@ impl eframe::App for VortexApp {
                             self.show_main_menu = false;
                             self.motion_vector_inspector.is_open = true;
                         }
-                        if menu_actions.toggle_rich_bookmark_notes {
-                            self.show_main_menu = false;
-                            self.rich_bookmark_notes.is_open = true;
-                        }
                         if menu_actions.toggle_pitch_formant {
                             self.show_main_menu = false;
                             self.pitch_formant.is_open = true;
+                        }
+                        if menu_actions.toggle_peq {
+                            self.show_main_menu = false;
+                            self.show_peq_dialog = !self.show_peq_dialog;
                         }
                         if menu_actions.show_about {
                             self.show_main_menu = false;
@@ -6810,10 +6481,6 @@ impl eframe::App for VortexApp {
                         if menu_actions.toggle_surround_eq {
                             self.show_main_menu = false;
                             self.show_surround_eq_dialog = !self.show_surround_eq_dialog;
-                        }
-                        if menu_actions.toggle_telemetry_hud {
-                            self.show_main_menu = false;
-                            self.stats_for_nerds.toggle();
                         }
                         if menu_actions.toggle_debug_log {
                             self.show_main_menu = false;
@@ -7345,7 +7012,42 @@ impl eframe::App for VortexApp {
                 ) {
                     self.active_popup_rects.push(r);
                 }
+                if self.capture_dialog.open_contact_sheet {
+                    self.capture_dialog.open_contact_sheet = false;
+                    self.show_capture_dialog = false;
+                    self.contact_sheet_dialog.is_open = true;
+                }
             }
+        }
+
+        if self.burst_engine.is_running {
+            if stats.is_idle || stats.is_paused {
+                self.last_burst_capture_time = None;
+            } else if let Ok(ref player) = self.player {
+                let interval = std::time::Duration::from_secs_f64(self.capture_config.burst_interval_secs.max(0.5));
+                let due = self.last_burst_capture_time
+                    .map_or(true, |last| last.elapsed() >= interval);
+                if due {
+                    let _ = std::fs::create_dir_all(&self.capture_config.output_dir);
+                    let ext = match self.capture_config.format {
+                        crate::capture::CaptureFormat::Png => "png",
+                        crate::capture::CaptureFormat::Jpeg => "jpg",
+                        crate::capture::CaptureFormat::WebP => "webp",
+                    };
+                    let idx = self.burst_engine.frame_counter + 1;
+                    let filename = format!("Burst_{}_{:04}.{}", chrono::Utc::now().format("%Y%m%d_%H%M%S"), idx, ext);
+                    let out_path = self.capture_config.output_dir.join(filename);
+                    player.take_screenshot(&out_path);
+                    self.burst_engine.frame_counter = idx;
+                    self.last_burst_capture_time = Some(std::time::Instant::now());
+                    if idx >= self.capture_config.burst_count as u64 {
+                        self.burst_engine.is_running = false;
+                        self.toast.success(format!("Burst capture finished ({} frames)", idx));
+                    }
+                }
+            }
+        } else {
+            self.last_burst_capture_time = None;
         }
 
         if self.show_stream_url_dialog {
@@ -7665,6 +7367,32 @@ impl eframe::App for VortexApp {
                     self.pending_subtitle_off = None;
                 }
             }
+
+            // Apply smart track priority selection once when a file has no explicit per-file track override
+            if !stats.file_path.is_empty()
+                && self.last_priority_track_path != stats.file_path
+                && (!stats.audio_tracks.is_empty() || !stats.subtitle_tracks.is_empty())
+            {
+                self.last_priority_track_path = stats.file_path.clone();
+                let pfc = self.config.get_per_file(&stats.file_path);
+                let has_saved_audio = pfc.and_then(|p| p.audio_track_id).is_some();
+                let has_saved_sub = pfc.map_or(false, |p| p.subtitle_track_id.is_some() || p.subtitles_disabled == Some(true));
+                self.track_priority = crate::engine::TrackPriorityConfig::from_config(&self.config);
+                if !has_saved_audio {
+                    if let Some(best_aid) = self.track_priority.select_best_audio_track(&stats.audio_tracks) {
+                        if best_aid != stats.selected_audio_track {
+                            player.set_audio_track(best_aid);
+                        }
+                    }
+                }
+                if !has_saved_sub {
+                    if let Some(best_sid) = self.track_priority.select_best_subtitle_track(&stats.subtitle_tracks) {
+                        if best_sid != stats.selected_subtitle_track {
+                            player.set_subtitle_track(best_sid);
+                        }
+                    }
+                }
+            }
         }
 
         // =========================================================================
@@ -7715,7 +7443,6 @@ impl eframe::App for VortexApp {
             || self.show_bookmark_overlay
             || self.show_peq_dialog
             || self.show_library_view
-            || self.show_telemetry_hud
             || self.show_jump_time_dialog
             || self.stereo_3d_dialog.is_open
             || self.karaoke_studio.is_open
@@ -7724,22 +7451,9 @@ impl eframe::App for VortexApp {
             || self.iptv_guide.is_open
             || self.logo_watermark.is_open
             || self.disc_nav.is_open
-            || self.cd_ripper.is_open
-            || self.bda_tuner.is_open
-            || self.bdj_dialog.is_open
-            || self.vst_winamp.is_open
-            || self.detached_windows.is_open
-            || self.discord_rpc.is_open
             || self.web_remote.is_open
-            || self.scrobbler_dialog.is_open
-            || self.media_server.is_open
-            || self.ambilight_dialog.is_open
-            || self.cast_renderer.is_open
-            || self.transcoder_dialog.is_open
             || self.zoom_magnifier.is_open
             || self.radio_directory.is_open
-            || self.video_puzzle.is_open
-            || self.vr_360_studio.is_open
             || self.damaged_file_repair.is_open
             || self.binaural_crossfeed.is_open
             || self.video_wall_matrix.is_open
@@ -7748,34 +7462,18 @@ impl eframe::App for VortexApp {
             || self.video_crop.is_open
             || self.goto_frame.is_open
             || self.playback_history.is_open
-            || self.media_tag_editor.is_open
             || self.deinterlace_dialog.is_open
             || self.ab_repeat_dialog.is_open
             || self.boss_key_dialog.is_open
             || self.motion_interpolation.is_open
             || self.color_lut_dialog.is_open
-            || self.subtitle_translator.is_open
-            || self.ai_subtitle.is_open
-            || self.ai_upscaling.is_open
             || self.ai_audio.is_open
             || self.loudness_radar.is_open
-            || self.frame_dumper.is_open
-            || self.color_blindness.is_open
             || self.cinema_matte.is_open
             || self.motion_vector_inspector.is_open
-            || self.rich_bookmark_notes.is_open
             || self.pitch_formant.is_open
             || self.bookmark_studio.is_open
-
-
-
-
-
-
-
             || self.subtitle_explorer.is_open
-            || self.settings_inspector.is_open
-            || self.input_editor.is_open
             || self.file_navigator.is_open
             || self.network_browser.is_open
             || self.record_dialog.is_open
@@ -7786,8 +7484,6 @@ impl eframe::App for VortexApp {
             || self.subtitle_lookup.hud_open
             || self.shader_studio.is_open
             || self.broadcast_dialog.is_open
-            || self.channel_matrix_dialog.is_open
-            || self.chain_editor.is_open
             || self.auto_skip_dialog.is_open;
 
         // ── Ultra Low-Power Vortex-Grade Frame Pacing & Wattage Management ──
@@ -8638,78 +8334,6 @@ fn enable_native_borderless_resizing(parent_hwnd: isize) {
 
 #[cfg(not(windows))]
 fn enable_native_borderless_resizing(_parent_hwnd: isize) {}
-
-#[cfg(windows)]
-fn create_native_hicon() -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HICON> {
-    use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-    const ICON_BYTES: &[u8] = include_bytes!("../assets/icon.png");
-    if let Ok(img) = image::load_from_memory(ICON_BYTES) {
-        let rgba = img.to_rgba8();
-        let (width, height) = rgba.dimensions();
-        let raw = rgba.as_raw();
-
-        unsafe {
-            let bi = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width as i32,
-                biHeight: -(height as i32), // Top-down DIB
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                biSizeImage: 0,
-                biXPelsPerMeter: 0,
-                biYPelsPerMeter: 0,
-                biClrUsed: 0,
-                biClrImportant: 0,
-            };
-
-            let hdc = GetDC(0 as _);
-            let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-            let hbm_color = CreateDIBSection(
-                hdc,
-                &bi as *const _ as *const BITMAPINFO,
-                DIB_RGB_COLORS,
-                &mut bits,
-                0 as _,
-                0,
-            );
-
-            if !bits.is_null() && !hbm_color.is_null() {
-                let total_pixels = (width * height) as usize;
-                let dst = std::slice::from_raw_parts_mut(bits as *mut u8, total_pixels * 4);
-                for i in 0..total_pixels {
-                    let src_idx = i * 4;
-                    dst[src_idx] = raw[src_idx + 2];     // Blue
-                    dst[src_idx + 1] = raw[src_idx + 1]; // Green
-                    dst[src_idx + 2] = raw[src_idx];     // Red
-                    dst[src_idx + 3] = raw[src_idx + 3]; // Alpha
-                }
-            }
-
-            let hbm_mask = CreateCompatibleBitmap(hdc, width as i32, height as i32);
-            ReleaseDC(0 as _, hdc);
-
-            let mut ii = ICONINFO {
-                fIcon: 1,
-                xHotspot: 0,
-                yHotspot: 0,
-                hbmMask: hbm_mask,
-                hbmColor: hbm_color,
-            };
-
-            let h_icon = CreateIconIndirect(&mut ii);
-            if !hbm_color.is_null() { DeleteObject(hbm_color as _); }
-            if !hbm_mask.is_null() { DeleteObject(hbm_mask as _); }
-
-            if !h_icon.is_null() {
-                return Some(h_icon);
-            }
-        }
-    }
-    None
-}
 
 /// Whether the requested media has demonstrably started playing.
 ///

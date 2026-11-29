@@ -5,14 +5,12 @@ use std::path::PathBuf;
 
 pub struct LibraryView {
     pub search_query: String,
-    pub selected_tab: String,
 }
 
 impl Default for LibraryView {
     fn default() -> Self {
         Self {
             search_query: String::new(),
-            selected_tab: "All Media".to_string(),
         }
     }
 }

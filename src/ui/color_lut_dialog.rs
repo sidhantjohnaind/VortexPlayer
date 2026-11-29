@@ -8,13 +8,6 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LutPreset {
     None,
-    Technicolor,
-    FilmNoir,
-    WarmVintage,
-    TealOrange,
-    BleachBypass,
-    HdrToSdrBt709,
-    Rec2020ToDciP3,
     Custom,
 }
 
@@ -22,13 +15,6 @@ impl LutPreset {
     pub fn display_name(&self) -> &'static str {
         match self {
             LutPreset::None => "None (Pass-through)",
-            LutPreset::Technicolor => "🎞️ Technicolor 3-Strip Classic",
-            LutPreset::FilmNoir => "🎬 Film Noir High Contrast Monochrome",
-            LutPreset::WarmVintage => "🌅 Warm Vintage Kodak Gold",
-            LutPreset::TealOrange => "🏖️ Hollywood Teal & Orange Blockbuster",
-            LutPreset::BleachBypass => "⚔️ Silver Retention / Bleach Bypass",
-            LutPreset::HdrToSdrBt709 => "📺 HDR10 BT.2020 → SDR BT.709 Tone Map",
-            LutPreset::Rec2020ToDciP3 => "🎨 Rec.2020 → DCI-P3 Cinema Gamut Clamp",
             LutPreset::Custom => "📁 Custom .cube / .3dl LUT File",
         }
     }
@@ -39,7 +25,6 @@ pub struct ColorLutDialog {
     pub is_active: bool,
     pub preset: LutPreset,
     pub custom_lut_path: Option<PathBuf>,
-    pub lut_strength: f32, // 0.0 to 1.0
     pub gamut_mapping: String,
     pub status_message: String,
 }
@@ -51,9 +36,8 @@ impl Default for ColorLutDialog {
             is_active: false,
             preset: LutPreset::None,
             custom_lut_path: None,
-            lut_strength: 1.0,
             gamut_mapping: "auto".to_string(),
-            status_message: "3D LUT studio ready. Load custom .cube files or select cinematographic presets.".to_string(),
+            status_message: "3D LUT studio ready. Load a custom .cube or .3dl LUT file.".to_string(),
         }
     }
 }
@@ -95,28 +79,6 @@ impl ColorLutDialog {
 
                 ui.group(|ui| {
                     if ui.checkbox(&mut self.is_active, "🎨 Enable 3D LUT Color Grading").changed() { changed = true; }
-                    ui.horizontal(|ui| {
-                        ui.label("LUT Preset:");
-                        egui::ComboBox::from_id_salt("lut_preset_combo")
-                            .selected_text(self.preset.display_name())
-                            .show_ui(ui, |ui| {
-                                for p in [
-                                    LutPreset::None,
-                                    LutPreset::Technicolor,
-                                    LutPreset::FilmNoir,
-                                    LutPreset::WarmVintage,
-                                    LutPreset::TealOrange,
-                                    LutPreset::BleachBypass,
-                                    LutPreset::HdrToSdrBt709,
-                                    LutPreset::Rec2020ToDciP3,
-                                    LutPreset::Custom,
-                                ] {
-                                    if ui.selectable_value(&mut self.preset, p, p.display_name()).clicked() {
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
                 });
 
                 ui.add_space(4.0);
@@ -129,15 +91,17 @@ impl ColorLutDialog {
                             if let Some(file) = rfd::FileDialog::new().add_filter("3D LUT Files", &["cube", "3dl"]).pick_file() {
                                 self.custom_lut_path = Some(file);
                                 self.preset = LutPreset::Custom;
+                                self.is_active = true;
                                 changed = true;
                             }
                         }
+                        if self.custom_lut_path.is_some() && ui.button("Clear").clicked() {
+                            self.custom_lut_path = None;
+                            self.preset = LutPreset::None;
+                            self.is_active = false;
+                            changed = true;
+                        }
                     });
-
-                    ui.add_space(4.0);
-                    if ui.add(Slider::new(&mut self.lut_strength, 0.0..=1.0).text("LUT Intensity / Blend Strength")).changed() {
-                        changed = true;
-                    }
                 });
 
                 ui.add_space(4.0);

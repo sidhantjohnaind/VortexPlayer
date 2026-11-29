@@ -82,7 +82,7 @@ impl Default for RadioDirectoryDialog {
             selected_genre: "All Genres",
             stations: sample_stations,
             selected_station_idx: Some(0),
-            status_message: "Over 10,000+ Icecast & Shoutcast radio stations available.".to_string(),
+            status_message: "7 curated Icecast & HLS internet radio stations ready.".to_string(),
         }
     }
 }

@@ -82,6 +82,15 @@ impl StreamUrlDialog {
                     if ui.button(RichText::new("▶ Play Stream").strong().color(VortexTheme::current_skin().accent_primary)).clicked() {
                         let trimmed = self.url.trim();
                         if !trimmed.is_empty() {
+                            if !self.ytdl_format.trim().is_empty() {
+                                player.set_property_string("ytdl-format", self.ytdl_format.trim());
+                            }
+                            if !self.user_agent.trim().is_empty() {
+                                player.set_property_string("user-agent", self.user_agent.trim());
+                            }
+                            if !self.referer.trim().is_empty() {
+                                player.set_property_string("referrer", self.referer.trim());
+                            }
                             player.load_file(trimmed);
                             should_close = true;
                         }

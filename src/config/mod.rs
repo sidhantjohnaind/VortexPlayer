@@ -1,26 +1,7 @@
 #![allow(unused_imports)]
 
-pub mod associations;
-pub mod gestures;
-pub mod osd_config;
-
-pub use gestures::{GestureBinding, GestureDirection, MouseGestureTracker};
-pub use osd_config::{OsdConfig, OsdPosition};
-pub mod bindings;
-pub mod input_profiles;
-
-pub use bindings::{GamepadTriggerButton, InputTrigger, MouseTriggerType, TriggerBinding};
-pub use input_profiles::{InputProfileStore, InputProfileType, ProfileBindingSet};
-pub mod hierarchy;
-pub use hierarchy::{LayeredConfigState, ResolvedSetting, SettingSource};
-pub mod commands;
-pub mod keymap;
-pub mod mouse;
 pub mod per_file;
 
-pub use commands::PlayerCommand;
-pub use keymap::{KeyBinding, KeymapConfig};
-pub use mouse::{MouseAction, MouseConfig};
 pub use per_file::{PerItemMemoryStore, PerItemProfile};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -95,25 +76,6 @@ impl ThemeMode {
             Self::GruvboxDark => "Gruvbox Dark (Retro Charcoal & Orange)",
             Self::MonokaiPro => "Monokai Pro (Obsidian & Vivid Gold)",
             Self::Synthwave84 => "Synthwave '84 (Outrun Cyber & Neon Pink)",
-        }
-    }
-
-    pub fn description(&self) -> &'static str {
-        match self {
-            Self::VortexClassic => "Deep carbon black canvas with radiant gold accents — the signature Vortex look.",
-            Self::OnyxDiamond => "Pitch black optimized for OLED displays with vibrant emerald diamond accents.",
-            Self::MidnightNavy => "Dark abyssal ocean blue paired with glowing sapphire blue indicators.",
-            Self::CyberpunkNeon => "High-contrast dark violet with glowing neon rose magenta elements.",
-            Self::TitaniumSilver => "Precision-machined dark gunmetal titanium with crisp ice blue highlights.",
-            Self::EmeraldForest => "Tactical dark foliage and jade green canvas with luminous mint accents.",
-            Self::CrimsonRuby => "Dramatic dark burgundy wine with intense ruby flame highlights.",
-            Self::NordicFrost => "Arctic dark slate and navy with ultra-clean ice crystal accents.",
-            Self::SolarizedDark => "Scientifically tuned deep teal background with warm solar amber accents.",
-            Self::Dracula => "Beloved dark fantasy gothic purple with electric lilac and pink highlights.",
-            Self::TokyoNight => "Stormy twilight Tokyo skyline with vibrant electric cyan and neon blue.",
-            Self::GruvboxDark => "Warm retro earthy groove with matte charcoal and bright autumnal orange.",
-            Self::MonokaiPro => "Refined obsidian charcoal canvas with brilliant electric gold and magenta.",
-            Self::Synthwave84 => "80s retro outrun aesthetics with sunset neon pink and cyan laser glow.",
         }
     }
 
@@ -950,27 +912,6 @@ impl AppConfig {
         let unix_key = base.replace('\\', "/");
         let min_thresh = self.smart_resume_min_sec.max(2.0);
         if time <= min_thresh {
-            self.resume_timestamps.remove(&win_key);
-            self.resume_timestamps.remove(&unix_key);
-            self.resume_timestamps.remove(&base);
-        } else {
-            self.resume_timestamps.insert(base, time);
-            self.resume_timestamps.insert(unix_key, time);
-            self.resume_timestamps.insert(win_key, time);
-        }
-    }
-
-    /// Same as [`AppConfig::save_resume_time`] but also drops the position when
-    /// the playhead is inside the credits tail of the file.
-    ///
-    /// Like `save_resume_time` this does not touch the disk.
-    pub fn save_smart_resume_time(&mut self, path: &str, time: f64, duration: f64) {
-        let base = crate::engine::player::canonical_media_key(path);
-        let win_key = base.replace('/', "\\");
-        let unix_key = base.replace('\\', "/");
-        let min_thresh = self.smart_resume_min_sec.max(2.0);
-        let is_credits = duration > 0.0 && (time / duration * 100.0) >= self.smart_resume_max_percent;
-        if time <= min_thresh || is_credits {
             self.resume_timestamps.remove(&win_key);
             self.resume_timestamps.remove(&unix_key);
             self.resume_timestamps.remove(&base);

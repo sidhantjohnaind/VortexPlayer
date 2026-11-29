@@ -12,16 +12,12 @@ use eframe::egui::{
 pub struct AudioMeterWidget;
 
 impl AudioMeterWidget {
-    /// Render the dual-stage (Input & Output) Audio Levels panel
+    /// Render the dual-stage (Input & Output) Audio Levels panel (read-only telemetry).
     pub fn render_dual_stage_panel(
         ui: &mut egui::Ui,
         meter_state: &mut MultiChannelAudioMeterState,
         stats: &MediaStats,
-        on_solo_toggle: impl FnMut(usize, bool),
-        on_mute_toggle: impl FnMut(usize, bool),
     ) {
-        let mut on_solo = on_solo_toggle;
-        let mut on_mute = on_mute_toggle;
 
         let _num_ch = meter_state.layout.channel_count();
         let layout_str = match meter_state.layout {
@@ -76,8 +72,6 @@ impl AudioMeterWidget {
                     ui,
                     &mut meter_state.input_channels,
                     "input",
-                    &mut on_solo,
-                    &mut on_mute,
                 );
             });
 
@@ -102,8 +96,6 @@ impl AudioMeterWidget {
                     ui,
                     &mut meter_state.output_channels,
                     "output",
-                    &mut on_solo,
-                    &mut on_mute,
                 );
             });
 
@@ -140,8 +132,6 @@ impl AudioMeterWidget {
         ui: &mut egui::Ui,
         channels: &mut [ChannelMeterData],
         id_prefix: &str,
-        on_solo: &mut impl FnMut(usize, bool),
-        on_mute: &mut impl FnMut(usize, bool),
     ) {
         let num_ch = channels.len();
         if num_ch == 0 {
@@ -254,29 +244,14 @@ impl AudioMeterWidget {
                 speaker_col,
             );
 
-            // ── G. Channel Interaction: Click to Solo, Right-Click Context ────
+            // ── G. Channel Interaction: Hover Telemetry & Clip Reset ────
             let interact_id = ui.id().with(format!("ch_meter_{}_{}", id_prefix, i));
             let ch_interact_rect = Rect::from_min_max(bar_rect.min, Pos2::new(bar_rect.right(), total_rect.bottom()));
             let resp = ui.interact(ch_interact_rect, interact_id, Sense::click());
 
-            // Left-Click: Toggle Solo
-            if resp.clicked() {
-                ch.is_solo = !ch.is_solo;
-                on_solo(i, ch.is_solo);
-            }
-
-            // Right-Click context menu
             resp.context_menu(|ui| {
                 ui.label(RichText::new(format!("Channel: {}", ch.speaker.full_name())).strong());
                 ui.separator();
-                if ui.checkbox(&mut ch.is_solo, "Solo Channel").clicked() {
-                    on_solo(i, ch.is_solo);
-                    ui.close();
-                }
-                if ui.checkbox(&mut ch.is_muted, "Mute Channel").clicked() {
-                    on_mute(i, ch.is_muted);
-                    ui.close();
-                }
                 if ui.button("Reset Clip Indicator").clicked() {
                     ch.is_clipped = false;
                     ui.close();
@@ -284,20 +259,12 @@ impl AudioMeterWidget {
             });
 
             if resp.hovered() {
-                let status = if ch.is_solo {
-                    "[SOLO]"
-                } else if ch.is_muted {
-                    "[MUTED]"
-                } else {
-                    ""
-                };
                 resp.on_hover_text(format!(
-                    "{} ({})\nPeak: {:+.1} dBFS\nRMS: {:+.1} dBFS\nClick to Solo • Right-Click for Options {}",
+                    "{} ({})\nPeak: {:+.1} dBFS\nRMS: {:+.1} dBFS",
                     ch.speaker.full_name(),
                     ch.speaker.short_name(),
                     ch.peak_db,
                     ch.rms_db,
-                    status
                 ));
             }
         }

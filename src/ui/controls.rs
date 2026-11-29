@@ -61,6 +61,7 @@ pub struct ControlBarActions {
     pub toggle_wasapi_exclusive: bool,
     pub toggle_lyrics: bool,
     pub toggle_lyrics_expanded: bool,
+    pub toggle_word_lookup: bool,
 }
 
 impl ControlBar {
@@ -128,6 +129,7 @@ impl ControlBar {
             toggle_wasapi_exclusive: false,
             toggle_lyrics: false,
             toggle_lyrics_expanded: false,
+            toggle_word_lookup: false,
         };
 
         let mut hovered_tooltip: Option<(Rect, String)> = None;
@@ -1388,6 +1390,19 @@ impl ControlBar {
                 p.text(r.center(), Align2::CENTER_CENTER, "🎙", FontId::proportional(11.5), c);
             }) {
                 actions.toggle_lyrics = true;
+            }
+
+            let has_sub_line = !stats.current_sub_text.trim().is_empty();
+            let sub_tip = if has_sub_line {
+                "Define & Translate Active Subtitle (Shift+W)"
+            } else {
+                "Subtitle Lookup & Dictionary (Shift+W / Click Subtitle Word)"
+            };
+            if make_right_tile("tile_word_lookup", 26.0, sub_tip, &|p, r, c| {
+                let col = if has_sub_line { skin.accent_primary } else { c };
+                p.text(r.center(), Align2::CENTER_CENTER, "Aa", FontId::proportional(11.5), col);
+            }) {
+                actions.toggle_word_lookup = true;
             }
         }
 

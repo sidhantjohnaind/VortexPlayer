@@ -1029,6 +1029,7 @@ impl VortexApp {
         let mut center_window_requested = false;
         let mut snap_aspect_ratio_requested = false;
         let mut do_skip_intro_key = false;
+        let mut toggle_word_hud_key = false;
         let mut toggle_playlist_unified_requested = false;
         let mut do_close_file = false;
         let mut ripple_seek_trigger: Option<(bool, f64)> = None;
@@ -1629,6 +1630,9 @@ impl VortexApp {
                 if input.key_pressed(egui::Key::A) {
                     snap_aspect_ratio_requested = true;
                 }
+                if input.key_pressed(egui::Key::W) && !stats.is_idle && !stats.file_path.is_empty() {
+                    toggle_word_hud_key = true;
+                }
                 if input.key_pressed(egui::Key::C) {
                     let is_crop = player.toggle_crop_fill();
                     self.config.aspect_ratio = if is_crop { "crop_fill".to_string() } else { "auto".to_string() };
@@ -2038,6 +2042,9 @@ impl VortexApp {
         }
         if snap_aspect_ratio_requested {
             self.snap_window_to_video_aspect_ratio(ctx);
+        }
+        if toggle_word_hud_key {
+            self.toggle_subtitle_word_hud(ctx, stats, false);
         }
 
         if let Some(path) = open_file_path {
@@ -2493,6 +2500,52 @@ impl VortexApp {
             }
         }
         None
+    }
+
+    /// Toggle the floating subtitle lookup HUD for the active subtitle cue (pausing playback if playing).
+    fn toggle_subtitle_word_hud(&mut self, ctx: &egui::Context, stats: &MediaStats, open_studio_if_empty: bool) {
+        if self.subtitle_lookup.hud_open {
+            self.subtitle_lookup.close_hud();
+            return;
+        }
+        let cue = if !stats.current_sub_text.trim().is_empty() {
+            stats.current_sub_text.clone()
+        } else {
+            self.subtitle_lookup.current_text.clone()
+        };
+        if !cue.trim().is_empty() {
+            let loc = crate::ui::subtitle_lookup_dialog::locate_subtitle_words(
+                Some(ctx),
+                &crate::ui::subtitle_lookup_dialog::SubtitleLocateParams {
+                    video_rect: self.last_video_rect,
+                    video_width: stats.video_width,
+                    video_height: stats.video_height,
+                    aspect_ratio: &stats.aspect_ratio,
+                    sub_text: &cue,
+                    sub_ass: &stats.current_sub_ass,
+                    sub_play_res: stats.sub_play_res,
+                    config: &self.config,
+                },
+            );
+            let sz = loc.sub_zone.unwrap_or_else(|| {
+                Rect::from_center_size(
+                    Pos2::new(loc.pic_rect.center().x, loc.pic_rect.max.y - 60.0),
+                    Vec2::new(320.0, 44.0),
+                )
+            });
+            let was_playing = !stats.is_paused;
+            self.subtitle_lookup.open_hud_for_sub(ctx, &cue, loc.pic_rect, sz, None, was_playing);
+            if was_playing {
+                if let Ok(ref player) = self.player {
+                    player.pause();
+                }
+            }
+        } else if open_studio_if_empty {
+            self.subtitle_lookup.is_open = true;
+            self.subtitle_lookup.active_tab = crate::ui::subtitle_lookup_dialog::SubtitleLookupTab::WordLookup;
+        } else {
+            self.osd.show("No active subtitle line to look up".to_string(), 1400);
+        }
     }
 
     pub fn has_open_dialog(&self) -> bool {
@@ -4578,6 +4631,9 @@ impl eframe::App for VortexApp {
                             let state = if self.lyrics_overlay.is_expanded { "Expanded" } else { "Mini" };
                             self.osd.show(format!("Lyrics Studio: {}", state), 1500);
                         }
+                        if actions.toggle_word_lookup {
+                            self.toggle_subtitle_word_hud(&ctx, &stats, true);
+                        }
                         if actions.cycle_repeat {
                             let mode = self.playlist.lock().unwrap().cycle_repeat_mode();
                             self.config.playlist_repeat_mode = match mode {
@@ -4771,15 +4827,15 @@ impl eframe::App for VortexApp {
                     || self.show_speed_popup
                     || self.show_audio_channels_popup;
 
-                // Locate rendered subtitle position on canvas when subtitle click search is active
-                let (sub_pic_rect, sub_zone_opt) = if !stats.is_idle
+                // Locate active subtitle & per-word hit boxes when subtitle click search is enabled
+                let sub_loc = if !stats.is_idle
                     && !stats.file_path.is_empty()
                     && !is_song_playback
                     && stats.subtitles_visible
                     && self.config.subtitle_click_search
                     && !stats.current_sub_text.trim().is_empty()
                 {
-                    crate::ui::subtitle_lookup_dialog::locate_subtitle_rect(
+                    crate::ui::subtitle_lookup_dialog::locate_subtitle_words(
                         Some(ui.ctx()),
                         &crate::ui::subtitle_lookup_dialog::SubtitleLocateParams {
                             video_rect,
@@ -4793,54 +4849,85 @@ impl eframe::App for VortexApp {
                         },
                     )
                 } else {
-                    (
-                        crate::ui::subtitle_lookup_dialog::compute_picture_rect(
+                    crate::ui::subtitle_lookup_dialog::SubtitleLocateResult {
+                        pic_rect: crate::ui::subtitle_lookup_dialog::compute_picture_rect(
                             video_rect,
                             stats.video_width,
                             stats.video_height,
                             &stats.aspect_ratio,
                         ),
-                        None,
-                    )
+                        sub_zone: None,
+                        word_hits: Vec::new(),
+                    }
                 };
+                let sub_pic_rect = sub_loc.pic_rect;
+                let sub_zone_opt = sub_loc.sub_zone;
 
+                let hovered_word = if !in_ui_overlay {
+                    pointer_pos.and_then(|p| {
+                        crate::ui::subtitle_lookup_dialog::find_hovered_word(&sub_loc.word_hits, p)
+                    })
+                } else {
+                    None
+                };
                 let sub_zone_hovered = !in_ui_overlay
-                    && sub_zone_opt.zip(pointer_pos).map_or(false, |(sz, p)| sz.contains(p));
+                    && (hovered_word.is_some()
+                        || sub_zone_opt.zip(pointer_pos).map_or(false, |(sz, p)| sz.contains(p)));
 
-                if sub_zone_hovered {
-                    if let Some(sz) = sub_zone_opt {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        let p = ui.painter();
+                let skin = crate::ui::theme::VortexTheme::current_skin();
+                if let Some(w_hit) = hovered_word {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    let p = ui.painter();
+                    // Subtle frosted tint + sleek cinema underline ONLY under the hovered word (no wireframe box)
+                    let word_pill = w_hit.rect.expand2(Vec2::new(4.0, 1.5));
+                    p.rect_filled(
+                        word_pill,
+                        CornerRadius::same(4),
+                        Color32::from_rgba_unmultiplied(12, 14, 20, 95),
+                    );
+                    let uy = w_hit.rect.max.y + 1.5;
+                    p.line_segment(
+                        [Pos2::new(w_hit.rect.min.x, uy), Pos2::new(w_hit.rect.max.x, uy)],
+                        Stroke::new(3.0, Color32::from_black_alpha(180)),
+                    );
+                    p.line_segment(
+                        [Pos2::new(w_hit.rect.min.x, uy), Pos2::new(w_hit.rect.max.x, uy)],
+                        Stroke::new(1.8, skin.accent_primary),
+                    );
+
+                    if !self.subtitle_lookup.hud_open {
+                        // Compact dark frosted word pill tucked above ONLY the hovered word
+                        let label_txt = format!("Aa  {}", w_hit.clean);
+                        let galley = p.layout_no_wrap(label_txt, FontId::proportional(11.0), skin.text_primary);
+                        let badge_sz = galley.size() + Vec2::new(14.0, 6.0);
+                        let cx = w_hit.rect.center().x.clamp(
+                            video_rect.min.x + badge_sz.x * 0.5 + 8.0,
+                            (video_rect.max.x - badge_sz.x * 0.5 - 8.0).max(video_rect.min.x + badge_sz.x * 0.5 + 8.0),
+                        );
+                        let by = (w_hit.rect.min.y - 6.0 - badge_sz.y * 0.5).max(video_rect.min.y + badge_sz.y * 0.5 + 8.0);
+                        let badge_rect = Rect::from_center_size(Pos2::new(cx, by), badge_sz);
                         p.rect_filled(
-                            sz,
-                            CornerRadius::same(6),
-                            Color32::from_rgba_unmultiplied(65, 145, 255, 28),
+                            badge_rect,
+                            CornerRadius::same(5),
+                            Color32::from_rgba_unmultiplied(skin.bg_panel.r(), skin.bg_panel.g(), skin.bg_panel.b(), 230),
                         );
-                        p.rect_stroke(
-                            sz,
-                            CornerRadius::same(6),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 140)),
-                            egui::StrokeKind::Inside,
-                        );
-                        if !self.subtitle_lookup.hud_open {
-                            let hint_pos = Pos2::new(sz.center().x, (sz.min.y - 6.0).max(video_rect.min.y + 16.0));
-                            p.text(
-                                hint_pos,
-                                Align2::CENTER_BOTTOM,
-                                "🔍 Click subtitle to search / translate words or sentence",
-                                FontId::proportional(10.5),
-                                Color32::from_rgba_unmultiplied(175, 220, 255, 220),
+                        p.rect_stroke(badge_rect, CornerRadius::same(5), Stroke::new(1.0, skin.border_light), egui::StrokeKind::Inside);
+                        p.galley(badge_rect.min + Vec2::new(7.0, 3.0), galley, skin.text_primary);
+                    }
+                } else if sub_zone_hovered {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+
+                // Underline currently selected word silently while HUD is open
+                if self.subtitle_lookup.hud_open {
+                    if let Some(ref sel_w) = self.subtitle_lookup.selected_word {
+                        if let Some(sel_hit) = sub_loc.word_hits.iter().find(|h| h.clean == *sel_w) {
+                            let uy = sel_hit.rect.max.y + 1.5;
+                            ui.painter().line_segment(
+                                [Pos2::new(sel_hit.rect.min.x, uy), Pos2::new(sel_hit.rect.max.x, uy)],
+                                Stroke::new(2.0, skin.accent_primary),
                             );
                         }
-                    }
-                } else if self.subtitle_lookup.hud_open {
-                    if let Some(active_sz) = self.subtitle_lookup.hud_sub_zone {
-                        ui.painter().rect_stroke(
-                            active_sz,
-                            CornerRadius::same(6),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(100, 185, 255, 95)),
-                            egui::StrokeKind::Inside,
-                        );
                     }
                 }
 
@@ -4876,9 +4963,14 @@ impl eframe::App for VortexApp {
                                     .or_else(|| i.pointer.hover_pos())
                                     .or_else(|| i.pointer.latest_pos())
                             });
-                            if self.config.subtitle_click_search
-                                && sub_zone_opt.zip(click_pos).map_or(false, |(sz, p)| sz.contains(p))
-                            {
+                            let clicked_word = click_pos.and_then(|p| {
+                                crate::ui::subtitle_lookup_dialog::find_hovered_word(&sub_loc.word_hits, p)
+                                    .map(|h| h.clean.clone())
+                            });
+                            let hit_sub = self.config.subtitle_click_search
+                                && (clicked_word.is_some()
+                                    || sub_zone_opt.zip(click_pos).map_or(false, |(sz, p)| sz.contains(p)));
+                            if hit_sub {
                                 if let Some(sz) = sub_zone_opt {
                                     let was_playing = !stats.is_paused;
                                     self.subtitle_lookup.open_hud_for_sub(
@@ -4886,6 +4978,7 @@ impl eframe::App for VortexApp {
                                         &stats.current_sub_text,
                                         sub_pic_rect,
                                         sz,
+                                        clicked_word.as_deref(),
                                         was_playing,
                                     );
                                     if was_playing {

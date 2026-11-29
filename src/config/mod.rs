@@ -443,6 +443,20 @@ pub struct AppConfig {
     pub auto_hide_controls_windowed: bool,
     #[serde(default = "default_ui_scale")]
     pub ui_scale_override: f32,
+
+    // Single-Instance, System Tray & Custom Keybindings
+    #[serde(default = "default_true")]
+    pub single_instance: bool,
+    #[serde(default)]
+    pub single_instance_enqueue: bool,
+    #[serde(default = "default_true")]
+    pub system_tray_enabled: bool,
+    #[serde(default)]
+    pub minimize_to_tray_on_close: bool,
+    #[serde(default)]
+    pub ytdl_sponsorblock_enabled: bool,
+    #[serde(default)]
+    pub custom_keybindings: std::collections::HashMap<String, String>,
 }
 
 
@@ -728,6 +742,13 @@ impl Default for AppConfig {
             smart_resume_max_percent: 95.0,
             auto_hide_controls_windowed: false,
             ui_scale_override: 1.0,
+
+            single_instance: true,
+            single_instance_enqueue: false,
+            system_tray_enabled: true,
+            minimize_to_tray_on_close: false,
+            ytdl_sponsorblock_enabled: false,
+            custom_keybindings: std::collections::HashMap::new(),
         }
     }
 }
@@ -1102,5 +1123,17 @@ mod tests {
         assert!(!config.matches_skip_chapter("Speed"));
         assert!(!config.matches_skip_chapter("United"));
         assert!(!config.matches_skip_chapter("Act I: Arrival on Arrakis"));
+    }
+
+    #[test]
+    fn test_legacy_config_defaults_desktop_fields() {
+        let cfg = AppConfig::from_json_str(r#"{"volume": 75.0}"#).expect("legacy json should parse");
+        assert_eq!(cfg.volume, 75.0);
+        assert!(cfg.single_instance);
+        assert!(!cfg.single_instance_enqueue);
+        assert!(cfg.system_tray_enabled);
+        assert!(!cfg.minimize_to_tray_on_close);
+        assert!(!cfg.ytdl_sponsorblock_enabled);
+        assert!(cfg.custom_keybindings.is_empty());
     }
 }

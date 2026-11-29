@@ -2,7 +2,7 @@
 pub mod queue;
 pub use queue::{PlayNextQueue, SequenceDetector};
 pub mod smart;
-pub use smart::{SmartPlaylist, SmartRule};
+pub use smart::{SmartPlaylist, SmartPreset, SmartRule};
 
 pub mod dpl;
 pub mod m3u;
@@ -55,6 +55,7 @@ pub enum PlaylistTab {
     Albums,
     History,
     Favorites,
+    Smart,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,6 +70,8 @@ pub struct Playlist {
     pub search_query: String,
     pub favorites: Vec<PathBuf>,
     pub history: Vec<PathBuf>,
+    pub play_next_queue: PlayNextQueue,
+    pub smart_preset: SmartPreset,
 }
 
 impl Playlist {
@@ -93,6 +96,25 @@ impl Playlist {
         self.current_index = None;
         self.shuffle_indices.clear();
         self.shuffle_pos = 0;
+        self.play_next_queue.queue.clear();
+    }
+
+    pub fn move_item(&mut self, from: usize, to: usize) {
+        if from >= self.items.len() || to >= self.items.len() || from == to {
+            return;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        if let Some(curr) = self.current_index {
+            if curr == from {
+                self.current_index = Some(to);
+            } else if from < curr && curr <= to {
+                self.current_index = Some(curr - 1);
+            } else if to <= curr && curr < from {
+                self.current_index = Some(curr + 1);
+            }
+        }
+        self.rebuild_shuffle();
     }
 
     pub fn add_item(&mut self, path: PathBuf) -> usize {
@@ -254,6 +276,17 @@ impl Playlist {
     }
 
     pub fn next(&mut self) -> Option<PathBuf> {
+        if let Some(queued) = self.play_next_queue.pop_next() {
+            let key = crate::engine::player::canonical_media_key(&queued.to_string_lossy());
+            if let Some(idx) = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == key
+            }) {
+                self.current_index = Some(idx);
+            }
+            self.add_to_history(&queued);
+            return Some(queued);
+        }
+
         if self.items.is_empty() {
             return None;
         }
@@ -727,4 +760,27 @@ fn probe_ogg_duration(path: &Path) -> Option<f64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_item_preserves_active_index_and_play_next_takes_priority() {
+        let mut pl = Playlist::new();
+        let p0 = PathBuf::from("C:/media/01.mkv");
+        let p1 = PathBuf::from("C:/media/02.mkv");
+        let p2 = PathBuf::from("C:/media/03.mkv");
+        pl.add_items(vec![p0.clone(), p1.clone(), p2.clone()]);
+        pl.current_index = Some(0);
+
+        pl.move_item(2, 0);
+        assert_eq!(pl.items[0].path, p2);
+        assert_eq!(pl.current_index, Some(1)); // p0 shifted right to index 1
+
+        pl.play_next_queue.push_next(p2.clone());
+        assert_eq!(pl.next(), Some(p2.clone()));
+        assert_eq!(pl.current_index, Some(0));
+    }
 }

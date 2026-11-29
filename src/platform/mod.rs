@@ -4,9 +4,12 @@ pub mod windows;
 #[cfg(windows)]
 pub use windows::{
     apply_border_suppression, apply_fullscreen_border_suppression, attach_subclass, build_button_icons,
-    get_system_refresh_rate, install_startup_cbt_hook, is_native_fullscreen, is_taskbar_autohide, mark_fullscreen_window,
-    set_native_fullscreen_state, set_window_corner_style, uninstall_startup_cbt_hook, GlobalHotkeyEvent, GlobalHotkeyManager,
-    TaskbarProgressState, WindowsTaskbarAdapter,
+    get_system_refresh_rate, hide_window_to_tray, init_tray, install_startup_cbt_hook, is_hidden_in_tray,
+    is_native_fullscreen, is_taskbar_autohide, mark_fullscreen_window, open_windows_default_apps, poll_tray_commands,
+    register_file_associations, remove_tray, restore_window_from_tray, set_native_fullscreen_state, set_tray_enabled,
+    set_window_corner_style, uninstall_startup_cbt_hook, unregister_file_associations, update_tray_tooltip,
+    AssocCategory, GlobalHotkeyEvent, GlobalHotkeyManager, TaskbarProgressState, TrayCommand, WindowsTaskbarAdapter,
+    AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS, VIDEO_EXTENSIONS,
 };
 
 #[cfg(not(windows))]

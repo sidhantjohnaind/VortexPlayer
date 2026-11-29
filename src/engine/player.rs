@@ -891,6 +891,8 @@ impl Player {
         self.set_property_string("video-align-y", "0");
         let path_or_url = normalize_media_path(path_or_url);
         let path_or_url = path_or_url.as_str();
+        let is_web_url = path_or_url.starts_with("http://") || path_or_url.starts_with("https://");
+        self.set_property_string("ytdl", if is_web_url { "yes" } else { "no" });
         if let Some(pos) = start_pos.filter(|&p| p > 0.0) {
             let start_opt = format!("start={:.2}", pos);
             self.command(&["loadfile", path_or_url, "replace", "-1", &start_opt]);
@@ -1814,6 +1816,37 @@ impl Player {
         self.command(&["sub-add", path, "select"]);
     }
 
+    pub fn load_external_audio(&self, path: &str) {
+        let normalized = normalize_media_path(path);
+        self.command(&["audio-add", &normalized, "select"]);
+    }
+
+    pub fn set_replaygain(&self, mode: &str, preamp_db: f64) {
+        let m = if mode.trim().is_empty() { "no" } else { mode.trim() };
+        self.set_property_string("replaygain", m);
+        self.set_property_double("replaygain-preamp", preamp_db);
+    }
+
+    pub fn apply_ytdl_options(&self, config: &crate::config::AppConfig) {
+        if !config.ytdl_format.trim().is_empty() {
+            self.set_property_string("ytdl-format", config.ytdl_format.trim());
+        }
+        if !config.http_proxy.trim().is_empty() {
+            self.set_property_string("http-proxy", config.http_proxy.trim());
+        } else {
+            self.set_property_string("http-proxy", "");
+        }
+        let mut raw_opts: Vec<String> = Vec::new();
+        let cookies = config.ytdl_cookies_file.trim();
+        if !cookies.is_empty() {
+            raw_opts.push(format!("cookies={}", cookies));
+        }
+        if config.ytdl_sponsorblock_enabled {
+            raw_opts.push("sponsorblock-mark=all".to_string());
+        }
+        self.set_property_string("ytdl-raw-options", &raw_opts.join(","));
+    }
+
     pub fn set_audio_delay(&self, delay_secs: f64) {
         if let Ok(mut stats) = self.stats.lock() {
             stats.audio_delay = delay_secs;
@@ -2074,7 +2107,6 @@ impl Player {
             self.set_property_string("secondary-sid", "no");
         } else {
             self.set_property_i64("secondary-sid", track_id);
-            self.set_property_string("secondary-sub-pos", "10");
         }
     }
 

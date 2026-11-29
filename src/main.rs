@@ -77,27 +77,62 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     log_step(&format!("2a. args = {:?}", args));
 
-    // Check for CLI flags
-    if args.len() > 1 {
-        let first_arg = &args[1];
-        if first_arg == "-v" || first_arg == "--version" {
-            println!("VortexPlayer - egui v{} (Rust Edition)", env!("CARGO_PKG_VERSION"));
-            return;
-        }
-        if first_arg == "-h" || first_arg == "--help" {
-            println!("VortexPlayer - High Quality Modern Rust Media Player");
-            println!("Usage:");
-            println!("  vortexplayer [options] [file_or_url]");
-            println!("Options:");
-            println!("  -v, --version    Show version info");
-            println!("  -h, --help       Show help information");
-            return;
+    let mut force_new_instance = false;
+    let mut force_enqueue = false;
+    let mut positional_args: Vec<String> = Vec::new();
+
+    for arg in args.iter().skip(1) {
+        match arg.as_str() {
+            "-v" | "--version" => {
+                println!("VortexPlayer - egui v{} (Rust Edition)", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "-h" | "--help" => {
+                println!("VortexPlayer - High Quality Modern Rust Media Player");
+                println!("Usage:");
+                println!("  vortexplayer [options] [file_or_url...]");
+                println!("Options:");
+                println!("  --new-instance   Always open a separate player window");
+                println!("  --enqueue        Append opened files to the running instance playlist");
+                println!("  -v, --version    Show version info");
+                println!("  -h, --help       Show help information");
+                return;
+            }
+            "--new-instance" => force_new_instance = true,
+            "--enqueue" => force_enqueue = true,
+            _ if !arg.starts_with('-') => positional_args.push(arg.clone()),
+            _ => {}
         }
     }
 
     log_step("3. loading config");
     let config = AppConfig::load();
     log_step("3a. config loaded");
+
+    if config.single_instance && !force_new_instance {
+        let forwarded: Vec<String> = positional_args
+            .iter()
+            .map(|raw| {
+                let p = PathBuf::from(raw);
+                if p.exists() {
+                    std::fs::canonicalize(&p)
+                        .map(|c| c.to_string_lossy().to_string())
+                        .unwrap_or_else(|_| raw.clone())
+                } else {
+                    raw.clone()
+                }
+            })
+            .collect();
+        if crate::engine::IpcServer::try_forward_files_to_running(
+            &forwarded,
+            force_enqueue || config.single_instance_enqueue,
+        ) {
+            log_step("3a-ipc. Forwarded launch arguments to running instance; exiting.");
+            return;
+        }
+    }
+
+    let is_primary_instance = !force_new_instance && !crate::engine::IpcServer::is_primary_instance_active();
 
     // Copy libmpv-2.dll next to exe on Windows if needed
     #[cfg(windows)]
@@ -192,11 +227,7 @@ fn main() {
         ..Default::default()
     };
 
-    let initial_file = if args.len() > 1 && !args[1].starts_with('-') {
-        Some(PathBuf::from(&args[1]))
-    } else {
-        None
-    };
+    let initial_files: Vec<PathBuf> = positional_args.into_iter().map(PathBuf::from).collect();
 
     log_step("3b. preparing options");
 
@@ -227,7 +258,7 @@ fn main() {
             }
             setup_unicode_fonts(&cc.egui_ctx);
             log_step("6. setup_unicode_fonts done");
-            let app = VortexApp::new(cc, initial_file);
+            let app = VortexApp::new(cc, initial_files, is_primary_instance);
             log_step("7. VortexApp::new returned successfully");
             Ok(Box::new(app))
         }),

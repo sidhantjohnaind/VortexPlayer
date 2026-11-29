@@ -55,6 +55,8 @@ pub struct VortexApp {
     pub cinema_matte: CinemaMatteDialog,
     pub motion_vector_inspector: MotionVectorInspectorDialog,
     pub pitch_formant: PitchFormantDialog,
+    pub shortcuts_dialog: ShortcutsDialog,
+    pub discord_rpc: crate::engine::DiscordRpcClient,
 
     player: Result<Arc<Player>, String>,
     pub video_surface: Arc<Mutex<crate::engine::VideoSurface>>,
@@ -202,6 +204,9 @@ pub struct VortexApp {
     last_persisted_audio_track: i64,
     last_persisted_subtitle_track: i64,
     prev_always_on_top: bool,
+    allow_close_to_exit: bool,
+    last_tray_tooltip: String,
+    last_tray_enabled: bool,
 }
 
 const TOP_BAR_HEIGHT: f32 = 32.0;
@@ -293,9 +298,15 @@ fn show_bottom_control_surface(
 }
 
 impl VortexApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_files: Vec<PathBuf>,
+        is_primary_instance: bool,
+    ) -> Self {
         crate::log_step("6a. entering VortexApp::new");
         let config = AppConfig::load();
+        let initial_file = initial_files.first().cloned();
+        let extra_initial_files: Vec<PathBuf> = initial_files.into_iter().skip(1).collect();
         VortexTheme::apply(&cc.egui_ctx, config.theme_mode);
         crate::platform::set_window_corner_style(&config.window_corner_style);
 
@@ -383,6 +394,8 @@ impl VortexApp {
             cinema_matte: CinemaMatteDialog::new(),
             motion_vector_inspector: MotionVectorInspectorDialog::new(),
             pitch_formant: PitchFormantDialog::new(),
+            shortcuts_dialog: ShortcutsDialog::new(),
+            discord_rpc: crate::engine::DiscordRpcClient::new(),
 
             player,
 
@@ -395,6 +408,9 @@ impl VortexApp {
 
             playlist,
             prev_always_on_top: config.always_on_top,
+            allow_close_to_exit: false,
+            last_tray_tooltip: String::new(),
+            last_tray_enabled: config.system_tray_enabled,
             config,
             bookmark_mgr,
             osd: OsdEngine::new(),
@@ -404,7 +420,11 @@ impl VortexApp {
             peq_dialog: ParametricEqDialog::new(),
             library_view: LibraryView::new(),
             library: crate::library::MediaLibrary::new(),
-            ipc_server: crate::engine::IpcServer::start(),
+            ipc_server: {
+                let srv = crate::engine::IpcServer::start_with_ipc(is_primary_instance);
+                srv.set_repaint_ctx(cc.egui_ctx.clone());
+                srv
+            },
             show_peq_dialog: false,
             show_jump_time_dialog: false,
             jump_time_dialog: JumpTimeDialog::new(),
@@ -538,9 +558,12 @@ impl VortexApp {
         }
 
         if let Some(init_f) = initial_file {
-            // Opened with a specific file (CLI / "Open With" / file association):
-            // NEVER load previous playlist, start clean with only the opened file.
+            // Opened with specific file(s) (CLI / "Open With" / file association):
+            // NEVER load previous playlist, start clean with only the opened files.
             app.pending_initial_file = Some(init_f);
+            if !extra_initial_files.is_empty() {
+                app.playlist.lock().unwrap().add_items(extra_initial_files);
+            }
         } else if app.config.restore_last_playlist {
             // Direct launch without a file, and restore_last_playlist is enabled:
             // 1. Instant non-blocking batch restoration of previous playlist on startup
@@ -602,6 +625,8 @@ impl VortexApp {
             player.set_gamut_mapping(&app.config.gamut_mapping_mode);
             player.apply_shaders(&app.config.shaders);
             player.set_audio_normalize(app.config.audio_normalize);
+            player.set_replaygain(&app.config.replaygain_mode, app.config.replaygain_preamp);
+            player.apply_ytdl_options(&app.config);
             if app.config.eq_enabled {
                 player.set_equalizer(true, &app.config.eq_bands);
             }
@@ -625,6 +650,197 @@ impl VortexApp {
     #[inline]
     pub fn playlist_lock(&self) -> std::sync::MutexGuard<'_, crate::playlist::Playlist> {
         self.playlist.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn restore_and_focus(&self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if self.parent_hwnd != 0 {
+            crate::platform::restore_window_from_tray(self.parent_hwnd);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    pub fn spawn_new_player_instance() {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg("--new-instance").spawn();
+        }
+    }
+
+    fn load_subtitle_file_into_player(player: &Player, sub: &std::path::Path, secondary: bool) {
+        let resolved_path = if sub.to_string_lossy().ends_with(".smi") {
+            if let Ok(srt) = SamiParser::load_sami_file_as_srt(sub) {
+                let fname = if secondary { "vortex_loaded_sec_smi.srt" } else { "vortex_loaded_smi.srt" };
+                let temp_srt = std::env::temp_dir().join(fname);
+                let _ = std::fs::write(&temp_srt, srt);
+                temp_srt.to_string_lossy().to_string()
+            } else {
+                sub.to_string_lossy().to_string()
+            }
+        } else {
+            sub.to_string_lossy().to_string()
+        };
+        if secondary {
+            player.load_secondary_subtitle(&resolved_path);
+        } else {
+            player.load_external_subtitle(&resolved_path);
+        }
+    }
+
+    fn save_playlist_via_dialog(&mut self) {
+        if let Some(dest) = rfd::FileDialog::new()
+            .add_filter("M3U8 Playlist", &["m3u8", "m3u"])
+            .add_filter("Vortex / PotPlayer Playlist", &["dpl"])
+            .set_file_name("playlist.m3u8")
+            .save_file()
+        {
+            let res = {
+                let pl = self.playlist.lock().unwrap();
+                let is_dpl = dest
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map_or(false, |e| e.eq_ignore_ascii_case("dpl"));
+                if is_dpl {
+                    pl.save_dpl_file(&dest)
+                } else {
+                    pl.save_m3u_file(&dest)
+                }
+            };
+            match res {
+                Ok(()) => {
+                    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("playlist");
+                    self.toast.success(format!("Saved playlist: {}", name));
+                }
+                Err(e) => {
+                    self.toast.error_toast(format!("Playlist save failed: {}", e));
+                }
+            }
+        }
+    }
+
+    fn handle_playlist_actions(
+        &mut self,
+        ctx: &egui::Context,
+        pl_actions: crate::ui::playlist_panel::PlaylistActions,
+        stats: &MediaStats,
+        file_to_open: &mut Option<PathBuf>,
+        is_detached_window: bool,
+        detach_toggle: &mut bool,
+        pin_toggle: &mut bool,
+        close_detached: &mut bool,
+    ) {
+        if let Some(path) = pl_actions.play_path {
+            *file_to_open = Some(path);
+        }
+        if let Some(path) = pl_actions.enqueue_path {
+            self.playlist.lock().unwrap().add_item(path);
+            self.osd.show("Added to Playlist".to_string(), 1200);
+        }
+        if let Some(path) = pl_actions.play_next_path {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("Track").to_string();
+            self.playlist.lock().unwrap().play_next_queue.push_next(path);
+            self.osd.show(format!("⏭ Play Next: {}", name), 1400);
+        }
+        if let Some(seek_t) = pl_actions.seek_to {
+            if let Ok(ref player) = self.player {
+                player.seek_absolute(seek_t);
+            }
+        }
+        if pl_actions.add_bookmark {
+            self.bookmark_mgr.add_bookmark(stats.time_pos, None);
+            self.osd.show(format!("Bookmark Added: {}", format_time(stats.time_pos)), 1500);
+        }
+        if let Some(b_idx) = pl_actions.delete_bookmark_idx {
+            if b_idx < self.bookmark_mgr.bookmarks.len() {
+                self.bookmark_mgr.bookmarks.remove(b_idx);
+            }
+        }
+        if pl_actions.add_files {
+            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                let mut pl = self.playlist.lock().unwrap();
+                pl.add_items(files);
+                self.config.last_playlist = pl.items.iter().map(|i| i.path.to_string_lossy().to_string()).collect();
+                self.config.last_playlist_index = pl.current_index;
+                drop(pl);
+                let _ = self.config.save();
+            }
+        }
+        if pl_actions.add_folder {
+            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                self.open_folder(folder);
+            }
+        }
+        if pl_actions.save_playlist {
+            self.save_playlist_via_dialog();
+        }
+        if pl_actions.order_changed {
+            let pl = self.playlist.lock().unwrap();
+            self.config.last_playlist = pl.items.iter().map(|i| i.path.to_string_lossy().to_string()).collect();
+            self.config.last_playlist_index = pl.current_index;
+            drop(pl);
+            let _ = self.config.save();
+        }
+        if pl_actions.clear_playlist {
+            self.playlist.lock().unwrap().clear();
+            self.config.last_playlist.clear();
+            self.config.last_playlist_index = None;
+            let _ = self.config.save();
+        }
+        if pl_actions.add_url {
+            self.show_stream_url_dialog = true;
+        }
+        if pl_actions.cycle_repeat {
+            let mode = self.playlist.lock().unwrap().repeat_mode;
+            self.config.playlist_repeat_mode = match mode {
+                crate::playlist::RepeatMode::RepeatAll => "RepeatAll".to_string(),
+                crate::playlist::RepeatMode::RepeatTrack => "RepeatTrack".to_string(),
+                _ => "Off".to_string(),
+            };
+            let _ = self.config.save();
+            let msg = match mode {
+                crate::playlist::RepeatMode::RepeatAll => "Repeat: All Tracks",
+                crate::playlist::RepeatMode::RepeatTrack => "Repeat: Current Track",
+                crate::playlist::RepeatMode::Off => "Repeat: Off",
+            };
+            self.osd.show(msg.to_string(), 1500);
+        }
+        if pl_actions.toggle_shuffle {
+            let is_shuf = self.playlist.lock().unwrap().is_shuffle();
+            self.config.playlist_shuffle = is_shuf;
+            let _ = self.config.save();
+            let msg = if is_shuf { "Shuffle: ON" } else { "Shuffle: OFF" };
+            self.osd.show(msg.to_string(), 1500);
+        }
+        if pl_actions.toggle_restore_prev {
+            self.config.restore_last_playlist = !self.config.restore_last_playlist;
+            let _ = self.config.save();
+            let msg = if self.config.restore_last_playlist {
+                "Restore Prev Playlist: Enabled"
+            } else {
+                "Restore Prev Playlist: Disabled"
+            };
+            self.osd.show(msg.to_string(), 1500);
+        }
+        if pl_actions.toggle_detach {
+            if is_detached_window {
+                *detach_toggle = true;
+            } else {
+                self.config.playlist_detached = true;
+                let _ = self.config.save();
+                self.toast.info("Playlist: Detached (Floating Window)");
+            }
+        }
+        if pl_actions.toggle_pin && is_detached_window {
+            *pin_toggle = true;
+        }
+        if pl_actions.close_playlist {
+            if is_detached_window {
+                *close_detached = true;
+            } else {
+                self.toggle_playlist_unified(ctx);
+            }
+        }
     }
 
     pub fn trigger_ripple_seek(&mut self, is_forward: bool, step: f64) {
@@ -720,6 +936,33 @@ impl VortexApp {
     }
 
     pub fn open_media_file(&mut self, path: PathBuf) {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let low = ext.to_ascii_lowercase();
+            if low == "m3u" || low == "m3u8" || low == "dpl" {
+                let load_res = {
+                    let mut pl = self.playlist.lock().unwrap();
+                    if low == "dpl" {
+                        pl.load_dpl_file(&path)
+                    } else {
+                        pl.load_m3u_file(&path)
+                    }
+                };
+                match load_res {
+                    Ok(()) => {
+                        let first = self.playlist.lock().unwrap().items.first().map(|it| it.path.clone());
+                        if let Some(first_path) = first {
+                            self.show_playlist = true;
+                            self.open_media_file(first_path);
+                        } else {
+                            self.toast.info("Playlist file had no entries");
+                        }
+                    }
+                    Err(e) => self.toast.error_toast(format!("Failed to load playlist: {}", e)),
+                }
+                return;
+            }
+        }
+
         // Deeply nested Windows paths (> MAX_PATH) must use the extended-length
         // prefix everywhere: libmpv refuses them otherwise, and stats.file_path
         // / resume / auto-fit comparisons would no longer match the path we
@@ -963,6 +1206,11 @@ impl VortexApp {
         }
 
         if let Ok(ref player) = self.player {
+            let is_capturing_shortcut = self.shortcuts_dialog.editor.capturing_action_id.is_some()
+                || (self.show_preferences && self.preferences_dialog.shortcut_editor.capturing_action_id.is_some());
+            if is_capturing_shortcut {
+                return;
+            }
             let input = ctx.input(|i| i.clone());
 
             // ── Escape: Close Dialogs / Popups / Exit Fullscreen ───────────────
@@ -1015,6 +1263,7 @@ impl VortexApp {
                 self.radio_directory.is_open = false;
                 self.damaged_file_repair.is_open = false;
                 self.show_debug_log_dialog = false;
+                self.shortcuts_dialog.is_open = false;
                 if !self.stats_for_nerds.is_pinned {
                     self.stats_for_nerds.is_open = false;
                 }
@@ -1028,6 +1277,11 @@ impl VortexApp {
             if input.key_pressed(egui::Key::F1) && !input.modifiers.ctrl {
                 self.show_about_dialog = !self.show_about_dialog;
             }
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "shortcuts_help")
+                || (!wants_kb && input.modifiers.shift && input.key_pressed(egui::Key::Slash) && !input.modifiers.ctrl && !input.modifiers.alt)
+            {
+                self.shortcuts_dialog.is_open = !self.shortcuts_dialog.is_open;
+            }
             if input.modifiers.ctrl && input.key_pressed(egui::Key::F1) {
                 self.show_mediainfo_dialog = !self.show_mediainfo_dialog;
                 if self.show_mediainfo_dialog {
@@ -1037,20 +1291,20 @@ impl VortexApp {
                     }
                 }
             }
-            if input.key_pressed(egui::Key::F5) {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_preferences") {
                 self.show_preferences = !self.show_preferences;
             }
-            if input.key_pressed(egui::Key::F6) || input.key_pressed(egui::Key::F7) {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_control_panel") || input.key_pressed(egui::Key::F7) {
                 self.show_control_panel = !self.show_control_panel;
             }
-            if input.key_pressed(egui::Key::F8) {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_playlist") {
                 toggle_playlist_unified_requested = true;
             }
             if input.key_pressed(egui::Key::F9) {
                 self.show_peq_dialog = !self.show_peq_dialog;
             }
             let is_fullscreen_key = !wants_kb && (
-                input.key_pressed(egui::Key::F11)
+                crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_fullscreen")
                     || (input.key_pressed(egui::Key::Enter) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command)
                     || (input.key_pressed(egui::Key::F) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command)
             );
@@ -1063,7 +1317,7 @@ impl VortexApp {
                     self.osd.show(format!("Aspect Ratio: {}", next_ar.to_uppercase()), 1200);
                 }
             }
-            if input.key_pressed(egui::Key::F12) {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_library") {
                 self.show_library_view = !self.show_library_view;
             }
             if input.key_pressed(egui::Key::Tab) && !self.show_mediainfo_dialog {
@@ -1071,7 +1325,7 @@ impl VortexApp {
             }
 
             // ── File & Stream Open Dialogs ────────────────────────────────────
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::O) && !input.modifiers.alt && !input.modifiers.shift {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "open_file") {
                 if let Some(file) = rfd::FileDialog::new()
                     .add_filter("Media & Playlists", &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "mp3", "flac", "wav", "dpl", "m3u", "m3u8"])
                     .pick_file()
@@ -1079,18 +1333,18 @@ impl VortexApp {
                     open_file_path = Some(file);
                 }
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.modifiers.shift && input.key_pressed(egui::Key::O) && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "sub_lookup") {
                 self.subtitle_lookup.toggle();
                 if self.subtitle_lookup.is_open {
                     self.subtitle_lookup.set_default_query_if_empty(&stats.file_path);
                 }
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::F) && !input.modifiers.shift && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "open_folder") {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     open_folder_path = Some(folder);
                 }
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::U) && !input.modifiers.shift && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "open_url") {
                 self.show_stream_url_dialog = !self.show_stream_url_dialog;
             }
             if (input.modifiers.ctrl || input.modifiers.command) && input.modifiers.shift && input.key_pressed(egui::Key::U) {
@@ -1102,7 +1356,7 @@ impl VortexApp {
             if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::P) && !input.modifiers.shift && !input.modifiers.alt {
                 toggle_playlist_unified_requested = true;
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::T) && !input.modifiers.shift && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "stats_for_nerds") {
                 self.stats_for_nerds.toggle();
             }
             if (input.modifiers.ctrl || input.modifiers.command) && input.modifiers.shift && input.key_pressed(egui::Key::D) {
@@ -1123,7 +1377,7 @@ impl VortexApp {
             if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::S) && !input.modifiers.shift && !input.modifiers.alt {
                 self.show_capture_dialog = !self.show_capture_dialog;
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::E) && !input.modifiers.shift && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "take_screenshot") {
                 if let Some(pic_dir) = dirs::picture_dir() {
                     let path = pic_dir.join(format!("VertexPlayer_{}.jpg", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
                     player.take_screenshot(&path);
@@ -1134,9 +1388,10 @@ impl VortexApp {
                 self.gif_maker.is_open = !self.gif_maker.is_open;
             }
             if input.modifiers.alt && input.key_pressed(egui::Key::F4) {
+                self.allow_close_to_exit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            let is_close_file_key = ((input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::W) && !input.modifiers.shift && !input.modifiers.alt)
+            let is_close_file_key = crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "close_file")
                 || (input.key_pressed(egui::Key::F4) && !input.modifiers.alt);
             if is_close_file_key && !self.show_main_menu {
                 do_close_file = true;
@@ -1144,7 +1399,7 @@ impl VortexApp {
             if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::B) && !input.modifiers.shift && !input.modifiers.alt {
                 self.broadcast_dialog.is_open = !self.broadcast_dialog.is_open;
             }
-            if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::H) && !input.modifiers.shift && !input.modifiers.alt {
+            if crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_subtitles") {
                 player.toggle_subtitles();
                 self.osd.show("Toggle Subtitles".to_string(), 1200);
             }
@@ -1345,13 +1600,6 @@ impl VortexApp {
                 if input.key_pressed(egui::Key::C) {
                     self.record_dialog.is_open = !self.record_dialog.is_open;
                 }
-                if input.key_pressed(egui::Key::P) {
-                    toggle_pip_requested = true;
-                }
-                if input.key_pressed(egui::Key::A) {
-                    player.cycle_audio_track();
-                    self.osd.show("Cycled Audio Stream".to_string(), 1500);
-                }
                 if input.key_pressed(egui::Key::H) {
                     self.config.video_flip_horizontal = !self.config.video_flip_horizontal;
                     let mut fx = crate::engine::VideoEffectsConfig::default();
@@ -1444,21 +1692,13 @@ impl VortexApp {
                     self.binaural_crossfeed.is_open = !self.binaural_crossfeed.is_open;
                 }
                 if input.key_pressed(egui::Key::K) {
-                    self.boss_key_dialog.trigger_boss_key(player, ctx);
+                    self.boss_key_dialog.trigger_boss_key(player, ctx, self.parent_hwnd, self.config.system_tray_enabled);
                     self.boss_key_dialog.is_open = !self.boss_key_dialog.is_open;
                 }
             }
 
             // ── Shift Navigation & Audio/Video Adjustments ─────────────────────
             if input.modifiers.shift && !input.modifiers.ctrl && !input.modifiers.alt {
-                if input.key_pressed(egui::Key::ArrowLeft) {
-                    player.seek_relative(-60.0);
-                    self.osd.show_seek(stats.time_pos - 60.0, stats.duration, Some(-60.0));
-                }
-                if input.key_pressed(egui::Key::ArrowRight) {
-                    player.seek_relative(60.0);
-                    self.osd.show_seek(stats.time_pos + 60.0, stats.duration, Some(60.0));
-                }
                 if input.key_pressed(egui::Key::D) {
                     self.config.video_deband = !self.config.video_deband;
                     let mut fx = crate::engine::VideoEffectsConfig::default();
@@ -1472,9 +1712,6 @@ impl VortexApp {
                 }
                 if input.key_pressed(egui::Key::A) {
                     snap_aspect_ratio_requested = true;
-                }
-                if input.key_pressed(egui::Key::W) && !stats.is_idle && !stats.file_path.is_empty() {
-                    toggle_word_hud_key = true;
                 }
                 if input.key_pressed(egui::Key::C) {
                     let is_crop = player.toggle_crop_fill();
@@ -1501,7 +1738,7 @@ impl VortexApp {
                     self.bookmark_mgr.add_bookmark(stats.time_pos, Some(format!("[SKIP] Marker at {}", format_time(stats.time_pos))));
                     self.osd.show(format!("Skip Bookmark Added at {}", format_time(stats.time_pos)), 1800);
                 }
-                if (input.key_pressed(egui::Key::H) || input.key_pressed(egui::Key::B)) && !wants_kb {
+                if input.key_pressed(egui::Key::H) && !wants_kb {
                     if let Some(target) = self.bookmark_mgr.prev_bookmark(stats.time_pos) {
                         player.seek_absolute(target);
                         self.osd.show(format!("Jump to Prev Bookmark: {}", format_time(target)), 1200);
@@ -1535,105 +1772,179 @@ impl VortexApp {
                 }
             }
 
-            // ── Guarded Playback / Navigation Shortcuts (Ignored when typing in text fields) ──
-            if !wants_kb && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command {
-                // Space: Hold-to-2x Fast Forward & Tap to Play/Pause
-                if input.key_down(egui::Key::Space) {
-                    if self.space_press_start.is_none() {
-                        self.space_press_start = Some(std::time::Instant::now());
-                    }
-                    if let Some(press_start) = self.space_press_start {
-                        if press_start.elapsed().as_secs_f32() >= 0.30
-                            && !self.speed_hold_active
-                            && !stats.is_paused
-                            && !stats.is_idle
-                        {
-                            self.speed_hold_active = true;
-                            self.speed_hold_original = stats.speed;
-                            player.set_speed(2.0);
-                            ctx.request_repaint();
-                        }
-                    }
-                }
-                if input.key_released(egui::Key::Space) {
-                    if self.speed_hold_active {
-                        self.speed_hold_active = false;
-                        player.set_speed(self.speed_hold_original);
-                        self.space_press_start = None;
-                        ctx.request_repaint();
-                    } else if self.space_press_start.is_some() {
-                        self.space_press_start = None;
-                        if stats.is_idle {
-                            if let Some(target) = self.get_idle_play_target() {
-                                open_file_path = Some(target);
-                            } else if let Some(file) = rfd::FileDialog::new().pick_file() {
-                                open_file_path = Some(file);
+            // ── Custom Rebindable Playback & Navigation Actions (works with any modifier combo) ──
+            if !wants_kb {
+                use crate::ui::shortcuts_dialog::{effective_shortcut, is_action_pressed};
+
+                if effective_shortcut(&self.config, "play_pause").eq_ignore_ascii_case("Space") {
+                    if !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command {
+                        if input.key_down(egui::Key::Space) {
+                            if self.space_press_start.is_none() {
+                                self.space_press_start = Some(std::time::Instant::now());
                             }
-                        } else {
-                            player.toggle_pause();
-                            let is_paused = !stats.is_paused;
-                            self.osd.show_play_pause(is_paused);
+                            if let Some(press_start) = self.space_press_start {
+                                if press_start.elapsed().as_secs_f32() >= 0.30
+                                    && !self.speed_hold_active
+                                    && !stats.is_paused
+                                    && !stats.is_idle
+                                {
+                                    self.speed_hold_active = true;
+                                    self.speed_hold_original = stats.speed;
+                                    player.set_speed(2.0);
+                                    ctx.request_repaint();
+                                }
+                            }
+                        }
+                        if input.key_released(egui::Key::Space) {
+                            if self.speed_hold_active {
+                                self.speed_hold_active = false;
+                                player.set_speed(self.speed_hold_original);
+                                self.space_press_start = None;
+                                ctx.request_repaint();
+                            } else if self.space_press_start.is_some() {
+                                self.space_press_start = None;
+                                if stats.is_idle {
+                                    if let Some(target) = self.get_idle_play_target() {
+                                        open_file_path = Some(target);
+                                    } else if let Some(file) = rfd::FileDialog::new().pick_file() {
+                                        open_file_path = Some(file);
+                                    }
+                                } else {
+                                    player.toggle_pause();
+                                    let is_paused = !stats.is_paused;
+                                    self.osd.show_play_pause(is_paused);
+                                }
+                            }
                         }
                     }
-                }
-
-                // Enter / Return: Toggle Fullscreen (Keep Aspect Ratio)
-                if input.key_pressed(egui::Key::Enter) {
-                    toggle_fullscreen_requested = true;
-                }
-
-                // Navigation: Left / Right (Seek with Ripple Animation)
-                if !input.modifiers.shift {
-                    if input.key_pressed(egui::Key::ArrowLeft) {
-                        let step = if self.config.adaptive_seek { (stats.duration * 0.01).clamp(2.0, 10.0) } else { self.config.seek_step_short };
-                        player.seek_relative(-step);
-                        self.osd.show_seek(stats.time_pos - step, stats.duration, Some(-step));
-                        ripple_seek_trigger = Some((false, step));
-                        ctx.request_repaint();
-                    }
-                    if input.key_pressed(egui::Key::ArrowRight) {
-                        let step = if self.config.adaptive_seek { (stats.duration * 0.01).clamp(2.0, 10.0) } else { self.config.seek_step_short };
-                        player.seek_relative(step);
-                        self.osd.show_seek(stats.time_pos + step, stats.duration, Some(step));
-                        ripple_seek_trigger = Some((true, step));
-                        ctx.request_repaint();
+                } else if is_action_pressed(&input, &self.config, "play_pause") {
+                    if stats.is_idle {
+                        if let Some(target) = self.get_idle_play_target() {
+                            open_file_path = Some(target);
+                        } else if let Some(file) = rfd::FileDialog::new().pick_file() {
+                            open_file_path = Some(file);
+                        }
+                    } else {
+                        player.toggle_pause();
+                        self.osd.show_play_pause(!stats.is_paused);
                     }
                 }
 
-                // Volume: Up / Down
-                if input.key_pressed(egui::Key::ArrowUp) {
+                if is_action_pressed(&input, &self.config, "toggle_pip") {
+                    toggle_pip_requested = true;
+                }
+                if is_action_pressed(&input, &self.config, "cycle_audio") {
+                    player.cycle_audio_track();
+                    self.osd.show("Cycled Audio Stream".to_string(), 1500);
+                }
+                if is_action_pressed(&input, &self.config, "seek_back_long") {
+                    player.seek_relative(-60.0);
+                    self.osd.show_seek(stats.time_pos - 60.0, stats.duration, Some(-60.0));
+                }
+                if is_action_pressed(&input, &self.config, "seek_fwd_long") {
+                    player.seek_relative(60.0);
+                    self.osd.show_seek(stats.time_pos + 60.0, stats.duration, Some(60.0));
+                }
+                if is_action_pressed(&input, &self.config, "sub_word_hud") && !stats.is_idle && !stats.file_path.is_empty() {
+                    toggle_word_hud_key = true;
+                }
+                if is_action_pressed(&input, &self.config, "seek_back") {
+                    let step = if self.config.adaptive_seek { (stats.duration * 0.01).clamp(2.0, 10.0) } else { self.config.seek_step_short };
+                    player.seek_relative(-step);
+                    self.osd.show_seek(stats.time_pos - step, stats.duration, Some(-step));
+                    ripple_seek_trigger = Some((false, step));
+                    ctx.request_repaint();
+                }
+                if is_action_pressed(&input, &self.config, "seek_fwd") {
+                    let step = if self.config.adaptive_seek { (stats.duration * 0.01).clamp(2.0, 10.0) } else { self.config.seek_step_short };
+                    player.seek_relative(step);
+                    self.osd.show_seek(stats.time_pos + step, stats.duration, Some(step));
+                    ripple_seek_trigger = Some((true, step));
+                    ctx.request_repaint();
+                }
+                if is_action_pressed(&input, &self.config, "volume_up") {
                     let next_vol = (stats.volume + 5.0).clamp(0.0, self.config.volume_boost_limit);
                     player.set_volume(next_vol);
                     self.config.volume = next_vol;
                     self.osd.show_volume(next_vol, stats.is_muted);
                 }
-                if input.key_pressed(egui::Key::ArrowDown) {
+                if is_action_pressed(&input, &self.config, "volume_down") {
                     let next_vol = (stats.volume - 5.0).clamp(0.0, self.config.volume_boost_limit);
                     player.set_volume(next_vol);
                     self.config.volume = next_vol;
                     self.osd.show_volume(next_vol, stats.is_muted);
                 }
-
-                // M: Mute
-                if input.key_pressed(egui::Key::M) && !input.modifiers.shift {
+                if is_action_pressed(&input, &self.config, "toggle_mute") {
                     player.toggle_mute();
                     self.osd.show_volume(stats.volume, !stats.is_muted);
                 }
+                if is_action_pressed(&input, &self.config, "speed_reset") {
+                    player.reset_speed();
+                    self.osd.show("Speed: 1.00x (Normal)".to_string(), 1200);
+                }
+                if is_action_pressed(&input, &self.config, "speed_down") {
+                    player.adjust_speed(-0.1);
+                    self.osd.show(format!("Speed: {:.2}x", stats.speed), 1200);
+                }
+                if is_action_pressed(&input, &self.config, "speed_up") {
+                    player.adjust_speed(0.1);
+                    self.osd.show(format!("Speed: {:.2}x", stats.speed), 1200);
+                }
+                if is_action_pressed(&input, &self.config, "add_bookmark") {
+                    self.bookmark_mgr.add_bookmark(stats.time_pos, None);
+                    self.osd.show(format!("Bookmark Added at {}", format_time(stats.time_pos)), 1500);
+                }
+                if is_action_pressed(&input, &self.config, "next_bookmark") {
+                    if let Some(target) = self.bookmark_mgr.next_bookmark(stats.time_pos) {
+                        player.seek_absolute(target);
+                        self.osd.show(format!("Jump to Next Bookmark: {}", format_time(target)), 1200);
+                    }
+                }
+                if is_action_pressed(&input, &self.config, "prev_bookmark") {
+                    if let Some(target) = self.bookmark_mgr.prev_bookmark(stats.time_pos) {
+                        player.seek_absolute(target);
+                        self.osd.show(format!("Jump to Prev Bookmark: {}", format_time(target)), 1200);
+                    }
+                }
+                if is_action_pressed(&input, &self.config, "skip_intro") {
+                    do_skip_intro_key = true;
+                }
+                if is_action_pressed(&input, &self.config, "playlist_shuffle") {
+                    self.playlist.lock().unwrap().shuffle_items();
+                    self.osd.show("🔀 Playlist Shuffled".to_string(), 1200);
+                }
+                if is_action_pressed(&input, &self.config, "prev_track") {
+                    if let Some(prev) = self.playlist_lock().previous() {
+                        open_file_path = Some(prev);
+                    }
+                }
+                if is_action_pressed(&input, &self.config, "next_track") {
+                    if let Some(next) = self.playlist_lock().next() {
+                        open_file_path = Some(next);
+                    }
+                }
+                if is_action_pressed(&input, &self.config, "sub_delay_faster") {
+                    let next = player.adjust_subtitle_delay(-0.5);
+                    self.osd.show_sub_delay(next);
+                    ctx.request_repaint();
+                }
+                if is_action_pressed(&input, &self.config, "sub_delay_slower") {
+                    let next = player.adjust_subtitle_delay(0.5);
+                    self.osd.show_sub_delay(next);
+                    ctx.request_repaint();
+                }
+                if is_action_pressed(&input, &self.config, "sub_delay_reset") {
+                    player.set_subtitle_delay(0.0);
+                    self.osd.show_sub_delay(0.0);
+                    ctx.request_repaint();
+                }
+            }
 
-                // Speed Control: Z (1.0x), X (-0.1x), C (+0.1x)
-                if !input.modifiers.shift {
-                    if input.key_pressed(egui::Key::Z) {
-                        player.reset_speed();
-                        self.osd.show("Speed: 1.00x (Normal)".to_string(), 1200);
-                    }
-                    if input.key_pressed(egui::Key::X) {
-                        player.adjust_speed(-0.1);
-                        self.osd.show(format!("Speed: {:.2}x", stats.speed), 1200);
-                    }
-                    if input.key_pressed(egui::Key::C) {
-                        player.adjust_speed(0.1);
-                        self.osd.show(format!("Speed: {:.2}x", stats.speed), 1200);
-                    }
+            // ── Remaining Guarded Non-Rebound Shortcuts ──
+            if !wants_kb && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command {
+                // Enter / Return: Toggle Fullscreen (Keep Aspect Ratio)
+                if input.key_pressed(egui::Key::Enter) {
+                    toggle_fullscreen_requested = true;
                 }
 
                 // Subtitle Sync: [ (Faster -0.05s), ] (Slower +0.05s), \ (Reset 0.0s)
@@ -1661,12 +1972,6 @@ impl VortexApp {
                     player.reset_video_colors();
                     let _ = self.config.save();
                     self.osd.show("Video Colors: Reset to 100% Default".to_string(), 1500);
-                }
-
-                // P: Add Bookmark
-                if input.key_pressed(egui::Key::P) && !input.modifiers.shift {
-                    self.bookmark_mgr.add_bookmark(stats.time_pos, None);
-                    self.osd.show(format!("Bookmark Added at {}", format_time(stats.time_pos)), 1500);
                 }
 
                 // L: Toggle Bookmark Overlay
@@ -1697,25 +2002,6 @@ impl VortexApp {
                     self.osd.show("Previous Chapter ⏮".to_string(), 1200);
                 }
 
-                // Bookmark Jump: B (Next Bookmark)
-                if input.key_pressed(egui::Key::B) && !input.modifiers.shift && !input.modifiers.command {
-                    if let Some(target) = self.bookmark_mgr.next_bookmark(stats.time_pos) {
-                        player.seek_absolute(target);
-                        self.osd.show(format!("Jump to Next Bookmark: {}", format_time(target)), 1200);
-                    }
-                }
-
-                // S / Tab: Instant Skip Intro / Anime OP
-                if input.key_pressed(egui::Key::S) && !input.modifiers.shift && !input.modifiers.command && !input.modifiers.alt {
-                    do_skip_intro_key = true;
-                }
-
-                // Shift+S: Playlist Shuffle
-                if input.key_pressed(egui::Key::S) && input.modifiers.shift && !input.modifiers.command {
-                    self.playlist.lock().unwrap().shuffle_items();
-                    self.osd.show("🔀 Playlist Shuffled".to_string(), 1200);
-                }
-
                 // Ctrl+Alt+S: Toggle Auto-Skip Engine
                 if input.key_pressed(egui::Key::S) && input.modifiers.alt && input.modifiers.command {
                     self.config.skip_intro_enabled = !self.config.skip_intro_enabled;
@@ -1736,26 +2022,18 @@ impl VortexApp {
                     }
                 }
 
-                // Subtitle Sync / Delay Shortcuts:
-                // > / . : Subtitle 0.5s Faster (-0.5s) [Shift+> / . for fine 0.1s]
-                // < / , : Subtitle 0.5s Slower (+0.5s) [Shift+< / , for fine 0.1s]
-                // /     : Reset Subtitle Sync (0.0s)
-                if input.key_pressed(egui::Key::Period) {
-                    let delta = if input.modifiers.shift { -0.1 } else { -0.5 };
-                    let next = player.adjust_subtitle_delay(delta);
-                    self.osd.show_sub_delay(next);
-                    ctx.request_repaint();
-                }
-                if input.key_pressed(egui::Key::Comma) {
-                    let delta = if input.modifiers.shift { 0.1 } else { 0.5 };
-                    let next = player.adjust_subtitle_delay(delta);
-                    self.osd.show_sub_delay(next);
-                    ctx.request_repaint();
-                }
-                if input.key_pressed(egui::Key::Slash) && !input.modifiers.ctrl && !input.modifiers.alt {
-                    player.set_subtitle_delay(0.0);
-                    self.osd.show_sub_delay(0.0);
-                    ctx.request_repaint();
+                // Fine Subtitle Sync with Shift: Shift+> / Shift+<
+                if input.modifiers.shift {
+                    if input.key_pressed(egui::Key::Period) {
+                        let next = player.adjust_subtitle_delay(-0.1);
+                        self.osd.show_sub_delay(next);
+                        ctx.request_repaint();
+                    }
+                    if input.key_pressed(egui::Key::Comma) {
+                        let next = player.adjust_subtitle_delay(0.1);
+                        self.osd.show_sub_delay(next);
+                        ctx.request_repaint();
+                    }
                 }
 
                 // Audio Delay Shortcuts:
@@ -1776,17 +2054,7 @@ impl VortexApp {
                     }
                 }
 
-                // PageUp / PageDown / Home / End: Playlist Track Navigation
-                if input.key_pressed(egui::Key::PageUp) {
-                    if let Some(prev) = self.playlist_lock().previous() {
-                        open_file_path = Some(prev);
-                    }
-                }
-                if input.key_pressed(egui::Key::PageDown) {
-                    if let Some(next) = self.playlist_lock().next() {
-                        open_file_path = Some(next);
-                    }
-                }
+                // Home / End: Playlist Track First / Last
                 if input.key_pressed(egui::Key::Home) {
                     let mut pl = self.playlist_lock();
                     if !pl.items.is_empty() {
@@ -2431,6 +2699,7 @@ impl VortexApp {
             || self.playback_history.is_open
             || self.auto_skip_dialog.is_open
             || self.show_debug_log_dialog
+            || self.shortcuts_dialog.is_open
             || (self.stats_for_nerds.is_open && !self.stats_for_nerds.is_pinned)
     }
 
@@ -3514,9 +3783,30 @@ impl VortexApp {
                     }
                 }
                 crate::engine::IpcCommand::OpenFile(path_str) => {
+                    self.restore_and_focus(&ctx);
                     let pb = PathBuf::from(path_str);
                     self.playlist.lock().unwrap().clear();
                     *file_to_open = Some(pb);
+                }
+                crate::engine::IpcCommand::EnqueueFile(path_str) => {
+                    self.restore_and_focus(&ctx);
+                    let pb = PathBuf::from(&path_str);
+                    let display_name = pb.file_name().and_then(|n| n.to_str()).unwrap_or(&path_str).to_string();
+                    let was_empty = {
+                        let mut pl = self.playlist.lock().unwrap();
+                        let empty_before = pl.items.is_empty();
+                        pl.add_item(pb.clone());
+                        empty_before
+                    };
+                    if stats.is_idle && stats.file_path.is_empty() && was_empty {
+                        *file_to_open = Some(pb);
+                    } else {
+                        self.osd.show(format!("➕ Enqueued: {}", display_name), 1600);
+                        self.save_current_playback_state();
+                    }
+                }
+                crate::engine::IpcCommand::FocusWindow => {
+                    self.restore_and_focus(&ctx);
                 }
                 crate::engine::IpcCommand::OpenUrl(url_str) => {
                     if let Ok(ref p) = self.player {
@@ -3587,6 +3877,26 @@ impl VortexApp {
                 audio_track: audio_name,
                 subtitle_track: sub_name,
             });
+            let is_song = MusicBackgroundView::is_song(&stats);
+            let media_title = if !stats.title.is_empty() {
+                stats.title.clone()
+            } else {
+                std::path::Path::new(&stats.file_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            self.discord_rpc.update(crate::engine::DiscordPlaybackSnapshot {
+                enabled: self.config.discord_rpc_enabled,
+                privacy_mode: self.config.discord_privacy_mode.clone(),
+                title: media_title,
+                is_playing: !stats.is_paused && !stats.is_idle,
+                is_idle: stats.is_idle || stats.file_path.is_empty(),
+                time_pos: stats.time_pos,
+                duration: stats.duration,
+                media_kind: if is_song { "Music".to_string() } else { "Video".to_string() },
+            });
         }
     }
 }
@@ -3639,6 +3949,8 @@ impl eframe::App for VortexApp {
                             self.smtc.init(parent_hwnd);
                             crate::log_step("10h. smtc.init done");
                             self.taskbar.init_thumbbar(parent_hwnd);
+                            crate::platform::init_tray(parent_hwnd, self.config.system_tray_enabled);
+                            self.last_tray_enabled = self.config.system_tray_enabled;
                             self.attached_hwnd = true;
                             if !self.has_initial_centered && !self.is_fullscreen {
                                 self.center_window_with_monitor_aspect_ratio(&ctx);
@@ -3686,9 +3998,67 @@ impl eframe::App for VortexApp {
             ));
         }
 
+        if self.last_tray_enabled != self.config.system_tray_enabled {
+            self.last_tray_enabled = self.config.system_tray_enabled;
+            crate::platform::set_tray_enabled(self.parent_hwnd, self.config.system_tray_enabled);
+        }
+
+        let mut tray_file_to_open: Option<PathBuf> = None;
+        for tray_cmd in crate::platform::poll_tray_commands() {
+            match tray_cmd {
+                crate::platform::TrayCommand::ShowWindow => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                crate::platform::TrayCommand::ToggleShowHide => {
+                    if !crate::platform::is_hidden_in_tray() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                crate::platform::TrayCommand::PlayPause => {
+                    if let Ok(ref p) = self.player {
+                        p.toggle_pause();
+                    }
+                }
+                crate::platform::TrayCommand::NextTrack => {
+                    if let Some(next_p) = self.playlist.lock().unwrap().next() {
+                        tray_file_to_open = Some(next_p);
+                    }
+                }
+                crate::platform::TrayCommand::PrevTrack => {
+                    if let Some(prev_p) = self.playlist.lock().unwrap().previous() {
+                        tray_file_to_open = Some(prev_p);
+                    }
+                }
+                crate::platform::TrayCommand::ToggleMute => {
+                    if let Ok(ref p) = self.player {
+                        p.toggle_mute();
+                    }
+                }
+                crate::platform::TrayCommand::OpenPreferences => {
+                    self.restore_and_focus(&ctx);
+                    self.show_preferences = true;
+                }
+                crate::platform::TrayCommand::Quit => {
+                    self.allow_close_to_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
         if ctx.input(|i| i.viewport().close_requested()) {
-            self.save_current_playback_state();
-            let _ = self.config.save();
+            if self.config.system_tray_enabled
+                && self.config.minimize_to_tray_on_close
+                && !self.allow_close_to_exit
+                && self.parent_hwnd != 0
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                crate::platform::hide_window_to_tray(self.parent_hwnd);
+            } else {
+                self.save_current_playback_state();
+                let _ = self.config.save();
+            }
         }
 
         self.frame_counter = self.frame_counter.wrapping_add(1);
@@ -3697,7 +4067,11 @@ impl eframe::App for VortexApp {
 
         // Single frame stats already computed above
 
-        let mut file_to_open: Option<PathBuf> = self.pending_initial_file.take().or_else(|| self.check_auto_advance());
+        let mut file_to_open: Option<PathBuf> = self
+            .pending_initial_file
+            .take()
+            .or(tray_file_to_open)
+            .or_else(|| self.check_auto_advance());
 
         // Process completed asynchronous background folder scanning
         if let Some(ref rx) = self.folder_scan_receiver {
@@ -5524,90 +5898,10 @@ impl eframe::App for VortexApp {
                                     &mut self.drawer_sub_search,
                                     self.config.restore_last_playlist,
                                 );
-                                if let Some(path) = pl_actions.play_path {
-                                    file_to_open = Some(path);
-                                }
-                                if let Some(path) = pl_actions.enqueue_path {
-                                    self.playlist.lock().unwrap().add_item(path);
-                                    self.osd.show("Added to Playlist".to_string(), 1200);
-                                }
-                                if let Some(seek_t) = pl_actions.seek_to {
-                                    if let Ok(ref player) = self.player {
-                                        player.seek_absolute(seek_t);
-                                    }
-                                }
-                                if pl_actions.add_bookmark {
-                                    self.bookmark_mgr.add_bookmark(stats.time_pos, None);
-                                    self.osd.show(format!("Bookmark Added: {}", format_time(stats.time_pos)), 1500);
-                                }
-                                if let Some(b_idx) = pl_actions.delete_bookmark_idx {
-                                    if b_idx < self.bookmark_mgr.bookmarks.len() {
-                                        self.bookmark_mgr.bookmarks.remove(b_idx);
-                                    }
-                                }
-                                if pl_actions.add_files {
-                                    if let Some(files) = rfd::FileDialog::new().pick_files() {
-                                        self.playlist.lock().unwrap().add_items(files);
-                                        self.config.last_playlist = self.playlist.lock().unwrap().items.iter().map(|i| i.path.to_string_lossy().to_string()).collect();
-                                        self.config.last_playlist_index = self.playlist.lock().unwrap().current_index;
-                                        let _ = self.config.save();
-                                    }
-                                }
-                                if pl_actions.add_folder {
-                                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                                        self.open_folder(folder);
-                                    }
-                                }
-                                if pl_actions.clear_playlist {
-                                    self.playlist.lock().unwrap().items.clear();
-                                    self.playlist.lock().unwrap().current_index = None;
-                                    self.config.last_playlist.clear();
-                                    self.config.last_playlist_index = None;
-                                    let _ = self.config.save();
-                                }
-                                if pl_actions.add_url {
-                                    self.show_stream_url_dialog = true;
-                                }
-                                if pl_actions.cycle_repeat {
-                                    let mode = self.playlist.lock().unwrap().repeat_mode;
-                                    self.config.playlist_repeat_mode = match mode {
-                                        crate::playlist::RepeatMode::RepeatAll => "RepeatAll".to_string(),
-                                        crate::playlist::RepeatMode::RepeatTrack => "RepeatTrack".to_string(),
-                                        _ => "Off".to_string(),
-                                    };
-                                    let _ = self.config.save();
-                                    let msg = match mode {
-                                        crate::playlist::RepeatMode::RepeatAll => "Repeat: All Tracks",
-                                        crate::playlist::RepeatMode::RepeatTrack => "Repeat: Current Track",
-                                        crate::playlist::RepeatMode::Off => "Repeat: Off",
-                                    };
-                                    self.osd.show(msg.to_string(), 1500);
-                                }
-                                if pl_actions.toggle_shuffle {
-                                    let is_shuf = self.playlist.lock().unwrap().is_shuffle();
-                                    self.config.playlist_shuffle = is_shuf;
-                                    let _ = self.config.save();
-                                    let msg = if is_shuf { "Shuffle: ON" } else { "Shuffle: OFF" };
-                                    self.osd.show(msg.to_string(), 1500);
-                                }
-                                if pl_actions.toggle_restore_prev {
-                                    self.config.restore_last_playlist = !self.config.restore_last_playlist;
-                                    let _ = self.config.save();
-                                    let msg = if self.config.restore_last_playlist {
-                                        "Restore Prev Playlist: Enabled"
-                                    } else {
-                                        "Restore Prev Playlist: Disabled"
-                                    };
-                                    self.osd.show(msg.to_string(), 1500);
-                                }
-                                if pl_actions.toggle_detach {
-                                    self.config.playlist_detached = true;
-                                    let _ = self.config.save();
-                                    self.toast.info("Playlist: Detached (Floating Window)");
-                                }
-                                if pl_actions.close_playlist {
-                                    self.toggle_playlist_unified(&ctx);
-                                }
+                                let mut _det = false;
+                                let mut _pin = false;
+                                let mut _cls = false;
+                                self.handle_playlist_actions(&ctx, pl_actions, &stats, &mut file_to_open, false, &mut _det, &mut _pin, &mut _cls);
                             });
                     });
                 });
@@ -6177,20 +6471,49 @@ impl eframe::App for VortexApp {
                         self.show_main_menu = false;
                         self.show_stream_url_dialog = true;
                     }
+                    if menu_actions.open_new_window {
+                        self.show_main_menu = false;
+                        Self::spawn_new_player_instance();
+                    }
+                    if menu_actions.quit_app {
+                        self.show_main_menu = false;
+                        self.allow_close_to_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    if menu_actions.load_audio {
+                        self.show_main_menu = false;
+                        if let Some(aud) = rfd::FileDialog::new()
+                            .add_filter("Audio Tracks", &["mka", "ac3", "dts", "eac3", "aac", "m4a", "mp3", "flac", "wav", "opus", "ogg", "wma"])
+                            .pick_file()
+                        {
+                            if let Some(p) = player_opt {
+                                p.load_external_audio(&aud.to_string_lossy());
+                                self.osd.show(
+                                    format!("Audio Track Added: {}", aud.file_name().unwrap_or_default().to_string_lossy()),
+                                    2000,
+                                );
+                            }
+                        }
+                    }
                     if menu_actions.load_subtitle {
                         self.show_main_menu = false;
                         if let Some(sub) = rfd::FileDialog::new().add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "smi"]).pick_file() {
                             if let Some(p) = player_opt {
-                                if sub.to_string_lossy().ends_with(".smi") {
-                                    if let Ok(srt) = SamiParser::load_sami_file_as_srt(&sub) {
-                                        let temp_srt = std::env::temp_dir().join("vortex_loaded_smi.srt");
-                                        let _ = std::fs::write(&temp_srt, srt);
-                                        p.load_external_subtitle(&temp_srt.to_string_lossy());
-                                    }
-                                } else {
-                                    p.load_external_subtitle(&sub.to_string_lossy());
-                                }
+                                Self::load_subtitle_file_into_player(p, &sub, false);
                                 self.subtitle_explorer.load_file(&sub);
+                            }
+                        }
+                    }
+                    if menu_actions.load_secondary_subtitle {
+                        self.show_main_menu = false;
+                        if let Some(sub) = rfd::FileDialog::new().add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "smi"]).pick_file() {
+                            if let Some(p) = player_opt {
+                                Self::load_subtitle_file_into_player(p, &sub, true);
+                                p.set_secondary_subtitle_pos(self.config.subtitle_secondary_pos);
+                                self.osd.show(
+                                    format!("2nd Subtitle Loaded: {}", sub.file_name().unwrap_or_default().to_string_lossy()),
+                                    2000,
+                                );
                             }
                         }
                     }
@@ -6345,7 +6668,7 @@ impl eframe::App for VortexApp {
                         if menu_actions.toggle_boss_key {
                             self.show_main_menu = false;
                             if let Ok(player) = &self.player {
-                                self.boss_key_dialog.trigger_boss_key(player, &ctx);
+                                self.boss_key_dialog.trigger_boss_key(player, &ctx, self.parent_hwnd, self.config.system_tray_enabled);
                             }
                             self.boss_key_dialog.is_open = true;
                         }
@@ -6489,6 +6812,10 @@ impl eframe::App for VortexApp {
                         if menu_actions.toggle_stats_for_nerds {
                             self.show_main_menu = false;
                             self.stats_for_nerds.toggle();
+                        }
+                        if menu_actions.toggle_shortcuts {
+                            self.show_main_menu = false;
+                            self.shortcuts_dialog.is_open = !self.shortcuts_dialog.is_open;
                         }
 
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -7056,10 +7383,15 @@ impl eframe::App for VortexApp {
                     &ctx,
                     &mut self.show_stream_url_dialog,
                     player,
+                    &mut self.config,
                 ) {
                     self.active_popup_rects.push(r);
                 }
             }
+        }
+
+        if let Some(r) = self.shortcuts_dialog.render(&ctx, &mut self.config) {
+            self.active_popup_rects.push(r);
         }
 
         if self.show_mediainfo_dialog {
@@ -7096,7 +7428,7 @@ impl eframe::App for VortexApp {
                         Icons::draw_vertex_logo(ui.painter(), logo_rect.center(), 24.0);
 
                         ui.add_space(8.0);
-                        ui.label(RichText::new("VortexPlayer v1.1.0").size(15.0).strong().color(VortexTheme::VORTEX_CYAN));
+                        ui.label(RichText::new(concat!("VortexPlayer v", env!("CARGO_PKG_VERSION"))).size(15.0).strong().color(VortexTheme::VORTEX_CYAN));
                         ui.label(RichText::new("High-Quality Hardware Accelerated Media Player").size(11.5).color(Color32::from_rgb(170, 160, 200)));
 
                         ui.add_space(10.0);
@@ -7216,91 +7548,16 @@ impl eframe::App for VortexApp {
                             &mut self.drawer_sub_search,
                             self.config.restore_last_playlist,
                         );
-                        if let Some(path) = pl_actions.play_path {
-                            file_to_open = Some(path);
-                        }
-                        if let Some(path) = pl_actions.enqueue_path {
-                            self.playlist.lock().unwrap().add_item(path);
-                            self.osd.show("Added to Playlist".to_string(), 1200);
-                        }
-                        if let Some(seek_t) = pl_actions.seek_to {
-                            if let Ok(ref player) = self.player {
-                                player.seek_absolute(seek_t);
-                            }
-                        }
-                        if pl_actions.add_bookmark {
-                            self.bookmark_mgr.add_bookmark(stats.time_pos, None);
-                            self.osd.show(format!("Bookmark Added: {}", format_time(stats.time_pos)), 1500);
-                        }
-                        if let Some(b_idx) = pl_actions.delete_bookmark_idx {
-                            if b_idx < self.bookmark_mgr.bookmarks.len() {
-                                self.bookmark_mgr.bookmarks.remove(b_idx);
-                            }
-                        }
-                        if pl_actions.add_files {
-                            if let Some(files) = rfd::FileDialog::new().pick_files() {
-                                self.playlist.lock().unwrap().add_items(files);
-                                self.config.last_playlist = self.playlist.lock().unwrap().items.iter().map(|i| i.path.to_string_lossy().to_string()).collect();
-                                self.config.last_playlist_index = self.playlist.lock().unwrap().current_index;
-                                let _ = self.config.save();
-                            }
-                        }
-                        if pl_actions.add_folder {
-                            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                                self.open_folder(folder);
-                            }
-                        }
-                        if pl_actions.clear_playlist {
-                            self.playlist.lock().unwrap().items.clear();
-                            self.playlist.lock().unwrap().current_index = None;
-                            self.config.last_playlist.clear();
-                            self.config.last_playlist_index = None;
-                            let _ = self.config.save();
-                        }
-                        if pl_actions.add_url {
-                            self.show_stream_url_dialog = true;
-                        }
-                        if pl_actions.cycle_repeat {
-                            let mode = self.playlist.lock().unwrap().repeat_mode;
-                            self.config.playlist_repeat_mode = match mode {
-                                crate::playlist::RepeatMode::RepeatAll => "RepeatAll".to_string(),
-                                crate::playlist::RepeatMode::RepeatTrack => "RepeatTrack".to_string(),
-                                _ => "Off".to_string(),
-                            };
-                            let _ = self.config.save();
-                            let msg = match mode {
-                                crate::playlist::RepeatMode::RepeatAll => "Repeat: All Tracks",
-                                crate::playlist::RepeatMode::RepeatTrack => "Repeat: Current Track",
-                                crate::playlist::RepeatMode::Off => "Repeat: Off",
-                            };
-                            self.osd.show(msg.to_string(), 1500);
-                        }
-                        if pl_actions.toggle_shuffle {
-                            let is_shuf = self.playlist.lock().unwrap().is_shuffle();
-                            self.config.playlist_shuffle = is_shuf;
-                            let _ = self.config.save();
-                            let msg = if is_shuf { "Shuffle: ON" } else { "Shuffle: OFF" };
-                            self.osd.show(msg.to_string(), 1500);
-                        }
-                        if pl_actions.toggle_restore_prev {
-                            self.config.restore_last_playlist = !self.config.restore_last_playlist;
-                            let _ = self.config.save();
-                            let msg = if self.config.restore_last_playlist {
-                                "Restore Prev Playlist: Enabled"
-                            } else {
-                                "Restore Prev Playlist: Disabled"
-                            };
-                            self.osd.show(msg.to_string(), 1500);
-                        }
-                        if pl_actions.toggle_detach {
-                            detach_toggle = true;
-                        }
-                        if pl_actions.toggle_pin {
-                            pin_toggle = true;
-                        }
-                        if pl_actions.close_playlist {
-                            close_detached = true;
-                        }
+                        self.handle_playlist_actions(
+                            &ctx,
+                            pl_actions,
+                            &stats,
+                            &mut file_to_open,
+                            true,
+                            &mut detach_toggle,
+                            &mut pin_toggle,
+                            &mut close_detached,
+                        );
                     });
 
             if close_detached || !show_pl {
@@ -7420,11 +7677,26 @@ impl eframe::App for VortexApp {
         // - When User Interacting (mouse moving, dragging): 60 FPS (16ms)
         // - When Paused / Idle: 500ms sleep
         #[cfg(windows)]
-        let is_minimized = (self.parent_hwnd != 0 && unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(self.parent_hwnd as _) != 0
-        }) || ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let is_minimized = crate::platform::is_hidden_in_tray()
+            || (self.parent_hwnd != 0 && unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(self.parent_hwnd as _) != 0
+            })
+            || ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         #[cfg(not(windows))]
-        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let is_minimized = crate::platform::is_hidden_in_tray()
+            || ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+
+        if self.config.system_tray_enabled {
+            let next_tip = if !stats.title.is_empty() && !stats.is_idle {
+                format!("VortexPlayer - {}", stats.title)
+            } else {
+                "VortexPlayer".to_string()
+            };
+            if self.last_tray_tooltip != next_tip {
+                self.last_tray_tooltip = next_tip.clone();
+                crate::platform::update_tray_tooltip(&next_tip);
+            }
+        }
 
         #[cfg(windows)]
         let is_foreground = (self.parent_hwnd != 0 && unsafe {
@@ -7586,6 +7858,7 @@ impl eframe::App for VortexApp {
 
     fn on_exit(&mut self, gl: std::option::Option<&eframe::glow::Context>) {
         crate::log_step("35. VortexApp on_exit called!");
+        crate::platform::remove_tray();
         if let Some(gl) = gl {
             if let Ok(mut surface) = self.video_surface.lock() {
                 surface.destroy(gl);
@@ -7595,6 +7868,12 @@ impl eframe::App for VortexApp {
         let _ = self.config.save();
     }
 
+}
+
+impl Drop for VortexApp {
+    fn drop(&mut self) {
+        crate::platform::remove_tray();
+    }
 }
 
 // ── Native Win32 child window helpers (legacy, retained for reference) ────

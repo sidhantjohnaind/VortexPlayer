@@ -6,7 +6,7 @@ use eframe::egui::{
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 
-pub const CURRENT_VERSION: &str = "v1.1.0";
+pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone)]
 pub struct ReleaseInfo {

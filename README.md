@@ -17,6 +17,15 @@
 
 ---
 
+## ✨ What's New in v1.3.0
+- **Modern Preferences Redesign (`F5`)**: Unified header with search & quick profiles, collapsible left navigation rail, and 14-skin adaptive theming.
+- **Desktop Integration**: Single-instance JSON-RPC IPC (`--new-instance` supported), Windows Notification Tray menu, per-user HKCU file associations, and Discord Rich Presence.
+- **Custom Shortcuts Studio**: Rebind keyboard shortcuts with conflict detection.
+- **Playlist & Playback Upgrades**: Smart filter presets, drag-and-drop reordering, Play Next queue, secondary subtitle selector, external audio track loading, and ReplayGain preamp.
+- **yt-dlp Streaming Enhancements**: Format quality probe, cookies authentication, and SponsorBlock chapter marking.
+
+---
+
 ## ⚡ One-Click Installation
 
 Install VortexPlayer instantly without manual extraction or setup:
@@ -178,7 +187,7 @@ VortexPlayer elevates the deep power-user feature set of traditional desktop med
 
 ### Requirements
 * Rust 1.80+ (MSVC toolchain on Windows)
-* `mpv-2.dll` (included in project directory)
+* `libmpv-2.dll` (automatically bundled in Windows x64 CI releases)
 
 ```bash
 # Build release executable

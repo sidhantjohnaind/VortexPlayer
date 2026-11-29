@@ -7427,22 +7427,23 @@ impl eframe::App for VortexApp {
                 &mut self.show_about_dialog,
                 |ui| {
                     ui.vertical_centered(|ui| {
+                        let about_skin = VortexTheme::current_skin();
                         ui.add_space(8.0);
                         let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(50.0), Sense::hover());
                         Icons::draw_vertex_logo(ui.painter(), logo_rect.center(), 24.0);
 
                         ui.add_space(8.0);
-                        ui.label(RichText::new(concat!("VortexPlayer v", env!("CARGO_PKG_VERSION"))).size(15.0).strong().color(VortexTheme::VORTEX_CYAN));
-                        ui.label(RichText::new("High-Quality Hardware Accelerated Media Player").size(11.5).color(Color32::from_rgb(170, 160, 200)));
+                        ui.label(RichText::new(concat!("VortexPlayer v", env!("CARGO_PKG_VERSION"))).size(15.5).strong().color(about_skin.accent_primary));
+                        ui.label(RichText::new("High-Quality Hardware Accelerated Media Player").size(11.5).color(about_skin.text_secondary));
 
                         ui.add_space(10.0);
                         ui.separator();
                         ui.add_space(6.0);
 
-                        ui.label(RichText::new("Built with Rust, eframe/egui & libmpv").size(10.5).color(Color32::from_rgb(140, 130, 170)));
-                        ui.label(RichText::new("AV1, HEVC 10-bit/12-bit D3D11 Acceleration").size(10.5).color(Color32::from_rgb(120, 110, 150)));
-                        ui.label(RichText::new("18-Band Parametric Equalizer & Audio DSP").size(10.5).color(Color32::from_rgb(120, 110, 150)));
-                        ui.label(RichText::new("Multi-Theme Engine (Dark / Midnight / Slate)").size(10.5).color(Color32::from_rgb(120, 110, 150)));
+                        ui.label(RichText::new("Built with Rust, eframe/egui & libmpv").size(10.5).color(about_skin.text_primary));
+                        ui.label(RichText::new("AV1 / HEVC 10-bit Hardware Decoding & HDR10/HLG").size(10.5).color(about_skin.text_muted));
+                        ui.label(RichText::new("18-Band & 7.1 Surround EQ, ReplayGain & Audio DSP").size(10.5).color(about_skin.text_muted));
+                        ui.label(RichText::new("14-Skin Theme Engine, Discord RPC, Tray & Shortcuts Studio").size(10.5).color(about_skin.text_muted));
 
                         ui.add_space(12.0);
                         if ui.button(RichText::new("  Close  ").size(11.5)).clicked() {

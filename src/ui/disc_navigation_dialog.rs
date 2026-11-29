@@ -27,34 +27,10 @@ pub struct DiscNavigationDialog {
 
 impl Default for DiscNavigationDialog {
     fn default() -> Self {
-        let sample_titles = vec![
-            DiscTitleInfo {
-                title_number: 1,
-                duration_seconds: 7320.0, // 2h 02m
-                chapters_count: 18,
-                audio_languages: vec!["English Dolby Atmos (7.1)".to_string(), "French DTS-HD (5.1)".to_string(), "Director's Commentary".to_string()],
-                subtitle_languages: vec!["English (Full)".to_string(), "English (SDH)".to_string(), "French".to_string(), "Spanish".to_string()],
-            },
-            DiscTitleInfo {
-                title_number: 2,
-                duration_seconds: 1420.0, // 23m Making of
-                chapters_count: 4,
-                audio_languages: vec!["English Stereo (2.0)".to_string()],
-                subtitle_languages: vec!["English".to_string()],
-            },
-            DiscTitleInfo {
-                title_number: 3,
-                duration_seconds: 640.0, // Deleted Scenes
-                chapters_count: 6,
-                audio_languages: vec!["English Stereo (2.0)".to_string()],
-                subtitle_languages: vec!["English".to_string()],
-            },
-        ];
-
         Self {
             is_open: false,
             disc_path: "D:\\".to_string(),
-            titles: sample_titles,
+            titles: Vec::new(),
             selected_title: 1,
             current_angle: 1,
             total_angles: 3,
@@ -145,6 +121,9 @@ impl DiscNavigationDialog {
                         .max_height(240.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            if self.titles.is_empty() {
+                                ui.label(RichText::new("Select a VIDEO_TS / BDMV folder or optical drive above, then click \"Play Main Feature (Title 1)\".").color(Color32::GRAY));
+                            }
                             for title in &self.titles {
                                 let is_selected = self.selected_title == title.title_number;
                                 let bg = if is_selected {

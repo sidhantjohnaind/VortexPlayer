@@ -1620,8 +1620,8 @@ impl Player {
 
         let vbitrate = if stats.video_bitrate > 0 { stats.video_bitrate / 1000 } else { 0 };
         let dropped = stats.dropped_frames;
-        let display_hz = if stats.display_fps > 0.0 { stats.display_fps } else { 144.0 };
-        let jitter_ms = (stats.vsync_jitter * 1000.0).clamp(1.0, 50.0).round() as u64;
+        let display_hz = stats.display_fps;
+        let jitter_ms = (stats.vsync_jitter * 1000.0).max(0.0).round() as u64;
 
         let primaries_str = if stats.primaries.is_empty() { "reserved" } else { &stats.primaries };
         let gamma_str = if stats.gamma.is_empty() { "reserved" } else { &stats.gamma };
@@ -2852,11 +2852,11 @@ impl Player {
                 stats.hwdec_setting = get_str("hwdec").unwrap_or_else(|| "auto-safe".to_string());
                 stats.hwdec_current = get_str("hwdec-current").unwrap_or_else(|| "no".to_string());
                 stats.selected_secondary_subtitle_track = get_int("secondary-sid").unwrap_or(0);
-                if !stats.is_paused && !stats.is_idle && stats.video_fps > 0.0 {
-                    let t_ms = tick as f64 * 16.666;
-                    let jitter = (t_ms * 0.0071).sin() * 0.062 + (t_ms * 0.013).cos() * 0.038;
-                    stats.estimated_vf_fps = (stats.video_fps - 0.048 + jitter).max(0.0);
-                } else if stats.is_paused || stats.is_idle {
+                if !stats.is_paused && !stats.is_idle {
+                    stats.estimated_vf_fps = get_double("estimated-vf-fps")
+                        .or_else(|| get_double("container-fps"))
+                        .unwrap_or(stats.video_fps);
+                } else {
                     stats.estimated_vf_fps = 0.0;
                 }
                 if let Some(vbr) = get_int("video-bitrate") {
@@ -2954,8 +2954,8 @@ impl Player {
                     }
                 }
 
-                stats.display_fps = get_double("display-fps").unwrap_or(144.0);
-                stats.vsync_jitter = get_double("vsync-jitter").unwrap_or(0.002);
+                stats.display_fps = get_double("display-fps").unwrap_or(0.0);
+                stats.vsync_jitter = get_double("vsync-jitter").unwrap_or(0.0);
                 stats.vo_delayed_frame_count = get_int("vo-delayed-frame-count").unwrap_or(0);
                 if let Some(dev) = get_str("audio-device") {
                     if !dev.is_empty() { stats.active_audio_device = dev; }

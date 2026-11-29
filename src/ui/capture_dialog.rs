@@ -6,6 +6,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Rich
 pub struct CaptureDialog {
     pub active_tab: String,
     pub is_recording: bool,
+    pub open_contact_sheet: bool,
 }
 
 impl Default for CaptureDialog {
@@ -13,6 +14,7 @@ impl Default for CaptureDialog {
         Self {
             active_tab: "Burst Snapshot".to_string(),
             is_recording: false,
+            open_contact_sheet: false,
         }
     }
 }
@@ -85,6 +87,9 @@ impl CaptureDialog {
                         let btn_text = if burst.is_running { "⏹ Stop Burst Capture" } else { "▶ Start Burst Capture" };
                         let btn_col = if burst.is_running { Color32::from_rgb(200, 40, 40) } else { VortexTheme::current_skin().accent_primary };
                         if ui.add(egui::Button::new(RichText::new(btn_text).color(btn_col).strong()).min_size(Vec2::new(180.0, 28.0))).clicked() {
+                            burst.interval_sec = config.burst_interval_secs;
+                            burst.output_dir = config.output_dir.clone();
+                            let _ = std::fs::create_dir_all(&config.output_dir);
                             burst.toggle();
                         }
                         if burst.is_running {
@@ -93,7 +98,7 @@ impl CaptureDialog {
                     }
                     "Contact Sheet" => {
                         ui.label(RichText::new("Thumbnail Sheet / Contact Sheet").strong().color(VortexTheme::current_skin().accent_primary));
-                        ui.label("Generates a structured grid of preview frames across the video duration.");
+                        ui.label("Generates a structured grid of preview frames across the video duration using FFmpeg.");
                         ui.horizontal(|ui| {
                             ui.label("Grid Columns:");
                             ui.add(egui::DragValue::new(&mut config.contact_sheet_cols).range(2..=8));
@@ -101,18 +106,13 @@ impl CaptureDialog {
                             ui.add(egui::DragValue::new(&mut config.contact_sheet_rows).range(2..=8));
                         });
 
-                        if ui.button("📸 Generate 4×4 Contact Sheet").clicked() {
-                            // Trigger contact sheet generator
+                        if ui.button("📸 Open Contact Sheet Generator...").clicked() {
+                            self.open_contact_sheet = true;
                         }
                     }
                     "Video & Stream Recording" => {
                         ui.label(RichText::new("Direct Playback & Stream Recorder").strong().color(VortexTheme::current_skin().accent_primary));
-                        ui.horizontal(|ui| {
-                            ui.label("Encoding Engine:");
-                            for codec in &["copy (lossless direct stream)", "hevc_nvenc (NVIDIA 10-bit)", "h264_qsv (Intel)"] {
-                                ui.selectable_value(&mut config.recording_codec, codec.to_string(), *codec);
-                            }
-                        });
+                        ui.label(RichText::new("Records the active stream directly into MP4/MKV without re-encoding (lossless container remux via mpv stream-record).").small().color(VortexTheme::current_skin().text_secondary));
 
                         ui.separator();
                         let rec_text = if self.is_recording { "⏹ Stop Recording" } else { "⏺ Start Video Recording" };
@@ -120,6 +120,7 @@ impl CaptureDialog {
                         if ui.add(egui::Button::new(RichText::new(rec_text).color(rec_col).strong()).min_size(Vec2::new(200.0, 30.0))).clicked() {
                             self.is_recording = !self.is_recording;
                             if self.is_recording {
+                                let _ = std::fs::create_dir_all(&config.output_dir);
                                 let out_path = config.output_dir.join(format!("Record_{}.mp4", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
                                 player.command(&["stream-record", &out_path.to_string_lossy()]);
                             } else {

@@ -1,15 +1,10 @@
 #![allow(unused_imports, dead_code)]
 
-pub mod screen;
-pub use screen::{ScreenCaptureManager, ScreenCaptureMode};
-pub mod devices;
 pub mod thumbnail_sheet;
 pub use thumbnail_sheet::*;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-
-pub use devices::CaptureDeviceManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureFormat {

@@ -34,22 +34,9 @@ pub struct MenuActions {
     pub toggle_iptv_guide: bool,
     pub toggle_logo_watermark: bool,
     pub toggle_disc_nav: bool,
-    pub toggle_cd_ripper: bool,
-    pub toggle_bda_tuner: bool,
-    pub toggle_bdj_studio: bool,
-    pub toggle_vst_winamp: bool,
-    pub toggle_detached_windows: bool,
-    pub toggle_discord_rpc: bool,
     pub toggle_web_remote: bool,
-    pub toggle_scrobbler: bool,
-    pub toggle_media_server: bool,
-    pub toggle_ambilight: bool,
-    pub toggle_cast_renderer: bool,
-    pub toggle_transcoder: bool,
     pub toggle_zoom_magnifier: bool,
     pub toggle_radio_directory: bool,
-    pub toggle_video_puzzle: bool,
-    pub toggle_vr_360: bool,
     pub toggle_damaged_file_repair: bool,
     pub toggle_binaural_crossfeed: bool,
     pub toggle_video_wall: bool,
@@ -58,27 +45,20 @@ pub struct MenuActions {
     pub toggle_video_crop: bool,
     pub toggle_goto_frame: bool,
     pub toggle_playback_history: bool,
-    pub toggle_media_tag_editor: bool,
     pub toggle_deinterlace: bool,
     pub toggle_ab_repeat: bool,
     pub toggle_boss_key: bool,
     pub toggle_motion_interpolation: bool,
     pub toggle_color_lut: bool,
-    pub toggle_subtitle_translator: bool,
-    pub toggle_ai_subtitle: bool,
-    pub toggle_ai_upscaling: bool,
     pub toggle_ai_audio: bool,
     pub toggle_loudness_radar: bool,
-    pub toggle_frame_dumper: bool,
-    pub toggle_color_blindness: bool,
     pub toggle_cinema_matte: bool,
     pub toggle_motion_vector_inspector: bool,
-    pub toggle_rich_bookmark_notes: bool,
     pub toggle_pitch_formant: bool,
+    pub toggle_peq: bool,
     pub toggle_auto_skip_dialog: bool,
     pub skip_intro: bool,
     pub show_about: bool,
-    pub toggle_telemetry_hud: bool,
     pub toggle_debug_log: bool,
     pub toggle_stats_for_nerds: bool,
     pub toggle_record_dialog: bool,
@@ -638,22 +618,9 @@ impl VortexMenu {
             toggle_iptv_guide: false,
             toggle_logo_watermark: false,
             toggle_disc_nav: false,
-            toggle_cd_ripper: false,
-            toggle_bda_tuner: false,
-            toggle_bdj_studio: false,
-            toggle_vst_winamp: false,
-            toggle_detached_windows: false,
-            toggle_discord_rpc: false,
             toggle_web_remote: false,
-            toggle_scrobbler: false,
-            toggle_media_server: false,
-            toggle_ambilight: false,
-            toggle_cast_renderer: false,
-            toggle_transcoder: false,
             toggle_zoom_magnifier: false,
             toggle_radio_directory: false,
-            toggle_video_puzzle: false,
-            toggle_vr_360: false,
             toggle_damaged_file_repair: false,
             toggle_binaural_crossfeed: false,
             toggle_video_wall: false,
@@ -662,27 +629,20 @@ impl VortexMenu {
             toggle_video_crop: false,
             toggle_goto_frame: false,
             toggle_playback_history: false,
-            toggle_media_tag_editor: false,
             toggle_deinterlace: false,
             toggle_ab_repeat: false,
             toggle_boss_key: false,
             toggle_motion_interpolation: false,
             toggle_color_lut: false,
-            toggle_subtitle_translator: false,
-            toggle_ai_subtitle: false,
-            toggle_ai_upscaling: false,
             toggle_ai_audio: false,
             toggle_loudness_radar: false,
-            toggle_frame_dumper: false,
-            toggle_color_blindness: false,
             toggle_cinema_matte: false,
             toggle_motion_vector_inspector: false,
-            toggle_rich_bookmark_notes: false,
             toggle_pitch_formant: false,
+            toggle_peq: false,
             toggle_auto_skip_dialog: false,
             skip_intro: false,
             show_about: false,
-            toggle_telemetry_hud: false,
             toggle_debug_log: false,
             toggle_stats_for_nerds: false,
             toggle_record_dialog: false,
@@ -784,26 +744,6 @@ impl VortexMenu {
                 actions.toggle_disc_nav = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "💿", "Audio CD Ripper Studio...", "Ctrl+Shift+D", false, false).clicked() {
-                actions.toggle_cd_ripper = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "📡", "Digital TV Tuner (BDA)...", "Ctrl+Alt+T", false, false).clicked() {
-                actions.toggle_bda_tuner = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "☕", "Java BD-J Blu-ray Menu...", "Ctrl+Alt+B", false, false).clicked() {
-                actions.toggle_bdj_studio = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "☁️", "Plex / Jellyfin / Emby Browser...", "Ctrl+Alt+P", false, false).clicked() {
-                actions.toggle_media_server = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🔄", "Convert / Transcode Media...", "Ctrl+R", false, false).clicked() {
-                actions.toggle_transcoder = true;
-                ui.close();
-            }
             if menu_item(ui, &skin, "📻", "Internet Radio Directory...", "Ctrl+Alt+I", false, false).clicked() {
                 actions.toggle_radio_directory = true;
                 ui.close();
@@ -814,10 +754,6 @@ impl VortexMenu {
             }
             if menu_item(ui, &skin, "📜", "Playback History & Watch Stats...", "Ctrl+Alt+Y", false, false).clicked() {
                 actions.toggle_playback_history = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🏷️", "Media Metadata / Tag Editor...", "Ctrl+Alt+E", false, false).clicked() {
-                actions.toggle_media_tag_editor = true;
                 ui.close();
             }
             if menu_item(ui, &skin, "📹", "Webcam / Device Capture...", "Ctrl+Shift+W", false, false).clicked() {
@@ -1152,10 +1088,6 @@ impl VortexMenu {
             }
             if menu_item(ui, &skin, "🔁", "A-B Repeat Studio Looper...", "Ctrl+Shift+L", false, false).clicked() {
                 actions.toggle_ab_repeat = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "📝", "Rich Bookmarks & Study Notes...", "Ctrl+Alt+8", false, false).clicked() {
-                actions.toggle_rich_bookmark_notes = true;
                 ui.close();
             }
             if menu_item(ui, &skin, "🌙", "Sleep Timer...", "Ctrl+Shift+Z", false, false).clicked() {
@@ -1574,14 +1506,6 @@ impl VortexMenu {
             });
             menu_separator(ui);
 
-            if menu_item(ui, &skin, "🌐", "Word Translator...", "Ctrl+Alt+W", false, false).clicked() {
-                actions.toggle_subtitle_translator = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🧠", "AI Speech-to-Text...", "Ctrl+Alt+3", false, false).clicked() {
-                actions.toggle_ai_subtitle = true;
-                ui.close();
-            }
             if menu_item(ui, &skin, "📝", "Subtitle Studio...", "Ctrl+T", false, false).clicked() {
                 actions.toggle_subtitle_studio = true;
                 ui.close();
@@ -1763,37 +1687,27 @@ impl VortexMenu {
 
             submenu_item(ui, &skin, "🧊", "3D Output Modes", |ui| {
                 ui.set_min_width(240.0);
-                if menu_item(ui, &skin, "✓", "2D (Off / Normal)", "", true, false).clicked() {
-                    if let Some(p) = player {
-                        p.set_property_string("vf", "");
+                let mode_id = egui::Id::new("vortex_active_3d_mode");
+                let active_mode = ui.ctx().data(|d| d.get_temp::<&'static str>(mode_id)).unwrap_or("2d");
+                let modes: &[(&str, &str, &str, &str)] = &[
+                    ("2d", "2D (Off / Normal)", "", "✓"),
+                    ("sbs_mono", "3D SBS -> 2D Monoscopic", "crop=iw/2:ih:0:0", "👓"),
+                    ("tab_mono", "3D TAB -> 2D Monoscopic", "crop=iw:ih/2:0:0", "👓"),
+                    ("sbs_rc", "3D SBS -> Red/Cyan", "stereo3d=sbs2l:arrc", "🔴"),
+                    ("sbs_yb", "3D SBS -> ColorCode", "stereo3d=sbs2l:aybc", "🔵"),
+                ];
+                for &(id, label, vf, icon) in modes {
+                    let is_sel = active_mode == id;
+                    if menu_item(ui, &skin, if is_sel { "✓" } else { icon }, label, "", is_sel, false).clicked() {
+                        ui.ctx().data_mut(|d| d.insert_temp(mode_id, id));
+                        if let Some(p) = player {
+                            p.set_property_string("vf", vf);
+                        }
+                        ui.close();
                     }
-                    ui.close();
-                }
-                menu_separator(ui);
-                if menu_item(ui, &skin, "👓", "3D SBS -> 2D Monoscopic", "", false, false).clicked() {
-                    if let Some(p) = player {
-                        p.set_property_string("vf", "crop=iw/2:ih:0:0");
+                    if id == "2d" || id == "tab_mono" {
+                        menu_separator(ui);
                     }
-                    ui.close();
-                }
-                if menu_item(ui, &skin, "👓", "3D TAB -> 2D Monoscopic", "", false, false).clicked() {
-                    if let Some(p) = player {
-                        p.set_property_string("vf", "crop=iw:ih/2:0:0");
-                    }
-                    ui.close();
-                }
-                menu_separator(ui);
-                if menu_item(ui, &skin, "🔴", "3D SBS -> Red/Cyan", "", false, false).clicked() {
-                    if let Some(p) = player {
-                        p.set_property_string("vf", "stereo3d=sbs2l:arrc");
-                    }
-                    ui.close();
-                }
-                if menu_item(ui, &skin, "🔵", "3D SBS -> ColorCode", "", false, false).clicked() {
-                    if let Some(p) = player {
-                        p.set_property_string("vf", "stereo3d=sbs2l:aybc");
-                    }
-                    ui.close();
                 }
             });
 
@@ -1805,11 +1719,7 @@ impl VortexMenu {
                 actions.toggle_logo_watermark = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "🌐", "360° VR Mode", "", false, false).clicked() {
-                actions.toggle_vr_360 = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🎞", "Seamless Stitching Matrix...", "", false, false).clicked() {
+            if menu_item(ui, &skin, "🎞", "Video Wall Grid Matrix...", "Ctrl+Alt+2", false, false).clicked() {
                 actions.toggle_video_wall = true;
                 ui.close();
             }
@@ -1843,18 +1753,6 @@ impl VortexMenu {
                 actions.toggle_color_lut = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "✨", "AI Super Resolution...", "Ctrl+Alt+4", false, false).clicked() {
-                actions.toggle_ai_upscaling = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "📸", "Frame Dumper...", "Ctrl+Alt+5", false, false).clicked() {
-                actions.toggle_frame_dumper = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "👁️", "Color Blindness...", "Ctrl+Alt+9", false, false).clicked() {
-                actions.toggle_color_blindness = true;
-                ui.close();
-            }
             if menu_item(ui, &skin, "🎭", "Cinema Matte...", "Ctrl+Alt+0", false, false).clicked() {
                 actions.toggle_cinema_matte = true;
                 ui.close();
@@ -1871,13 +1769,13 @@ impl VortexMenu {
             }
             if menu_item(ui, &skin, "↺", "Reset Colors", "Q", false, false).clicked() {
                 if let Some(p) = player {
-                    p.apply_video_effects(&VideoEffectsConfig::default());
+                    p.reset_video_colors();
                 }
-                config.video_brightness = 0.0;
-                config.video_contrast = 0.0;
-                config.video_saturation = 0.0;
+                config.video_brightness = 100.0;
+                config.video_contrast = 100.0;
+                config.video_saturation = 100.0;
                 config.video_hue = 0.0;
-                config.video_gamma = 0.0;
+                config.video_gamma = 100.0;
                 let _ = config.save();
                 ui.close();
             }
@@ -2172,7 +2070,7 @@ impl VortexMenu {
             });
 
             if menu_item(ui, &skin, "📈", "Parametric Equalizer (PEQ)...", "F9", false, false).clicked() {
-                actions.toggle_control_panel = true;
+                actions.toggle_peq = true;
                 ui.close();
             }
             if menu_item(ui, &skin, "🎛", "7.1 Surround Per-Channel Equalizer...", "Ctrl+Shift+7", false, false).clicked() {
@@ -2233,11 +2131,7 @@ impl VortexMenu {
                 actions.close_menu = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "🎛️", "VST2 / VST3 & Winamp DSP Host...", "Ctrl+Alt+V", false, false).clicked() {
-                actions.toggle_vst_winamp = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🎧", "BS2B Crossfeed & HRTF (Headphone)...", "Ctrl+Alt+H", false, false).clicked() {
+            if menu_item(ui, &skin, "🎧", "BS2B Headphone Crossfeed...", "Ctrl+Alt+H", false, false).clicked() {
                 actions.toggle_binaural_crossfeed = true;
                 ui.close();
             }
@@ -2245,11 +2139,11 @@ impl VortexMenu {
                 actions.toggle_audio_compressor = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "🎙️", "AI Voice Isolation & RNNoise...", "Ctrl+Alt+6", false, false).clicked() {
+            if menu_item(ui, &skin, "🎙️", "Speech Clarity & Noise Reduction...", "Ctrl+Alt+6", false, false).clicked() {
                 actions.toggle_ai_audio = true;
                 ui.close();
             }
-            if menu_item(ui, &skin, "📊", "EBU R128 Loudness Radar...", "Ctrl+Alt+7", false, false).clicked() {
+            if menu_item(ui, &skin, "📊", "Loudness Normalizer (EBU R128)...", "Ctrl+Alt+7", false, false).clicked() {
                 actions.toggle_loudness_radar = true;
                 ui.close();
             }
@@ -2360,28 +2254,8 @@ impl VortexMenu {
                 ui.close();
             }
             menu_separator(ui);
-            if menu_item(ui, &skin, "🪟", "Detached Windows...", "Ctrl+Alt+D", false, false).clicked() {
-                actions.toggle_detached_windows = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🎮", "Discord RPC...", "Ctrl+Alt+R", false, false).clicked() {
-                actions.toggle_discord_rpc = true;
-                ui.close();
-            }
             if menu_item(ui, &skin, "📱", "Web Remote...", "Ctrl+Alt+W", false, false).clicked() {
                 actions.toggle_web_remote = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🎬", "Trakt / AniList...", "Ctrl+Alt+S", false, false).clicked() {
-                actions.toggle_scrobbler = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "💡", "Ambilight RGB...", "Ctrl+Alt+L", false, false).clicked() {
-                actions.toggle_ambilight = true;
-                ui.close();
-            }
-            if menu_item(ui, &skin, "📡", "Cast / AirPlay...", "Ctrl+Alt+C", false, false).clicked() {
-                actions.toggle_cast_renderer = true;
                 ui.close();
             }
             if menu_item(ui, &skin, "🛡️", "Boss Key...", "Ctrl+Alt+K", false, false).clicked() {

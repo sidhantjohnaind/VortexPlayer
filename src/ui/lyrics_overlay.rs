@@ -13,7 +13,6 @@ pub struct LyricsOverlay {
     pub last_file_path: String,
     pub user_offset_sec: f64,
     pub copied_feedback: f64,
-    pub auto_scroll: bool,
     pub last_active_idx: Option<usize>,
     /// Number of lyrics-discovery attempts made for the current file.
     /// Discovery performs filesystem I/O and synchronous mpv property lookups,
@@ -32,7 +31,6 @@ impl Default for LyricsOverlay {
             last_file_path: String::new(),
             user_offset_sec: 0.0,
             copied_feedback: 0.0,
-            auto_scroll: true,
             last_active_idx: None,
             discovery_attempts: 0,
             last_discovery_at: None,
@@ -167,23 +165,6 @@ impl LyricsOverlay {
 
     pub fn toggle_expanded(&mut self) {
         self.is_expanded = !self.is_expanded;
-    }
-
-    pub fn adjust_offset(&mut self, delta: f64) {
-        self.user_offset_sec += delta;
-    }
-
-    pub fn copy_to_clipboard(&mut self, ctx: &egui::Context) {
-        if let Some(ref lrc) = self.track {
-            let text = lrc
-                .lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            ctx.copy_text(text);
-            self.copied_feedback = ctx.input(|i| i.time);
-        }
     }
 
     /// Renders the Synchronized Lyrics Overlay

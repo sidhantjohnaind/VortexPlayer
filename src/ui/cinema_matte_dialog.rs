@@ -78,11 +78,20 @@ impl CinemaMatteDialog {
                 self.top_curtain_pct = 18.0; self.bottom_curtain_pct = 18.0;
                 self.left_curtain_pct = 0.0; self.right_curtain_pct = 0.0;
             }
+            CinemaMattePreset::ImaxExpanded => {
+                self.top_curtain_pct = 0.0; self.bottom_curtain_pct = 0.0;
+                self.left_curtain_pct = 9.8; self.right_curtain_pct = 9.8;
+            }
             CinemaMattePreset::Pillarbox43 => {
                 self.top_curtain_pct = 0.0; self.bottom_curtain_pct = 0.0;
                 self.left_curtain_pct = 12.5; self.right_curtain_pct = 12.5;
             }
-            _ => {}
+            CinemaMattePreset::Off => {
+                self.is_active = false;
+                self.top_curtain_pct = 0.0; self.bottom_curtain_pct = 0.0;
+                self.left_curtain_pct = 0.0; self.right_curtain_pct = 0.0;
+            }
+            CinemaMattePreset::Custom => {}
         }
     }
 

@@ -396,7 +396,6 @@ pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "Subtitles", sub_category: "Position, Margins & Canvas", title: "Subtitle Position & Letterbox", description: "Vertical placement, horizontal alignment, and letterbox rendering", keywords: "position align top bottom margin letterbox canvas frame" },
     SearchEntry { category: "Subtitles", sub_category: "Engine, ASS & Dual Subtitles", title: "ASS Styling Override & Dual Subtitles", description: "Advanced SubStation Alpha styling override and secondary subtitles", keywords: "ass ssa override dual secondary subtitle styling" },
     SearchEntry { category: "Subtitles", sub_category: "Language Priority & Download", title: "Subtitle Track Priority", description: "Preferred subtitle languages and automated downloader", keywords: "language track priority opensubtitles download english" },
-    SearchEntry { category: "Input & Hotkeys", sub_category: "Keyboard & Global Hotkeys", title: "Keyboard Shortcuts & Controls", description: "View and customize hotkeys", keywords: "hotkey shortcut keyboard key input bindings controls" },
     SearchEntry { category: "Advanced", sub_category: "Profiles, Backup & Reset", title: "Demuxer Buffer & Custom mpv Options", description: "RAM cache, demuxer readahead, custom parameters, and JSON export", keywords: "buffer cache demuxer ram export import backup reset json" },
 ];
 
@@ -705,9 +704,6 @@ impl PreferencesDialog {
                                 ("🎬", "Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
                                 ("🔊", "Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
                                 ("💬", "Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download"]),
-                                ("⌨", "Input & Hotkeys", &["Keyboard & Global Hotkeys", "Gamepad & Controller"]),
-                                ("🌐", "Network & Cloud", &["Stream Buffering & Protocols"]),
-                                ("🧩", "Integration", &["Windows SMTC & Shell"]),
                                 ("⚡", "Advanced", &["Profiles, Backup & Reset"]),
                             ];
 
@@ -2696,47 +2692,7 @@ impl PreferencesDialog {
                                     }
 
                                     // ──────────────────────────────────────────────
-                                    // 6. INPUT & HOTKEYS
-                                    // ──────────────────────────────────────────────
-                                    ("Input & Hotkeys", "Keyboard & Global Hotkeys") => {
-                                        section_header(ui, "Input & Hotkeys  ›  Keyboard & Global Hotkeys", "Keyboard & Global Hotkeys", "Global Windows multimedia hotkeys and background control.");
-                                        settings_card(ui, |ui| {
-                                            ui.label(RichText::new("Registered System Multimedia Shortcuts").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                            ui.label(RichText::new("✓ Hardware Multimedia Keys: Play / Pause, Next, Prev, Stop, Mute\n✓ Ctrl + Alt + Space : Play / Pause in background\n✓ Ctrl + Alt + Right / Left : Next / Prev file in background\n✓ Ctrl + Alt + Up / Down : Volume Up / Down in background\n✓ Ctrl + Alt + V : Focus and bring VortexPlayer to foreground").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
-                                        });
-                                    }
-                                    ("Input & Hotkeys", "Gamepad & Controller") => {
-                                        section_header(ui, "Input & Hotkeys  ›  Gamepad & Controller", "Gamepad & Controller", "DirectInput and XInput controller support.");
-                                        settings_card(ui, |ui| {
-                                            ui.label(RichText::new("Gamepad Controls Mapping").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                            ui.label(RichText::new("✓ A Button / Cross : Play / Pause\n✓ D-Pad Left / Right : Seek Timeline ±10s\n✓ Left / Right Triggers (LT / RT) : Volume Down / Up\n✓ Start Button : Toggle Fullscreen").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
-                                        });
-                                    }
-
-                                    // ──────────────────────────────────────────────
-                                    // 7. NETWORK & CLOUD
-                                    // ──────────────────────────────────────────────
-                                    ("Network & Cloud", "Stream Buffering & Protocols") => {
-                                        section_header(ui, "Network & Cloud  ›  Stream Buffering & Protocols", "Stream Buffering & Protocols", "Direct stream caching, network shares, and media protocols.");
-                                        settings_card(ui, |ui| {
-                                            ui.label(RichText::new("Streaming Protocols Supported").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                            ui.label(RichText::new("✓ Network Shares: SMB (Windows Share), WebDAV, FTP, DLNA, UNC Share paths\n✓ Direct Web Streams: HLS (.m3u8), DASH, RTSP, YouTube / yt-dlp\n✓ Press Ctrl + N to launch the Network Media Browser Studio").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
-                                        });
-                                    }
-
-                                    // ──────────────────────────────────────────────
-                                    // 8. INTEGRATION
-                                    // ──────────────────────────────────────────────
-                                    ("Integration", "Windows SMTC & Shell") => {
-                                        section_header(ui, "Integration  ›  Windows SMTC & Shell", "Windows Shell Integration", "System Media Transport Controls, taskbar controls, and shell associations.");
-                                        settings_card(ui, |ui| {
-                                            ui.label(RichText::new("Windows Desktop Integration Features").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                            ui.label(RichText::new("✓ Windows System Media Transport Controls (SMTC overlay)\n✓ Windows Taskbar Live Scrubbing Progress and Thumbnail Toolbar Buttons\n✓ Registered File Associations: .mkv, .mp4, .avi, .webm, .ts, .mov, .flac, .mp3, .aac, .srt, .ass").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
-                                        });
-                                    }
-
-                                    // ──────────────────────────────────────────────
-                                    // 9. ADVANCED
+                                    // 6. ADVANCED
                                     // ──────────────────────────────────────────────
                                     ("Advanced", "Profiles, Backup & Reset") => {
                                         section_header(ui, "Advanced  ›  Profiles, Backup & Reset", "Profiles, Backup & Reset", "Tune engine buffers, inject custom mpv properties, and manage configuration files.");
@@ -2841,13 +2797,26 @@ impl PreferencesDialog {
                                 p.apply_all_subtitle_settings(cfg);
                                 p.set_property_string("video-sync", &cfg.video_sync_mode);
                                 p.set_property_string("framedrop", &cfg.framedrop_mode);
+                                p.set_hdr_tone_mapping(&cfg.hdr_tone_mapping);
+                                p.set_hdr_compute_peak(cfg.hdr_compute_peak);
+                                p.set_hdr_colorspace_hint(cfg.hdr_target_colorspace_hint);
+                                p.set_dither_depth(&cfg.dither_depth);
+                                p.set_gamut_mapping(&cfg.gamut_mapping_mode);
+                                p.apply_shaders(&cfg.shaders);
+                                let mut fx = crate::engine::VideoEffectsConfig::default();
+                                fx.deband = cfg.video_deband;
+                                fx.flip_horizontal = cfg.video_flip_horizontal;
+                                fx.flip_vertical = cfg.video_flip_vertical;
+                                fx.lut_file = cfg.lut_file.clone();
                                 p.set_property_string("deband", if cfg.video_deband { "yes" } else { "no" });
+                                p.set_video_filter(&fx.build_video_filter_string());
                                 p.set_speed(cfg.playback_speed);
                                 p.set_volume(cfg.volume);
                                 p.set_property_string("alang", &cfg.audio_languages);
                                 p.set_property_string("slang", &cfg.subtitle_languages);
                                 p.set_property_string("sub-auto", &cfg.sub_auto_mode);
                                 p.set_property_string("replaygain", &cfg.replaygain_mode);
+                                p.set_audio_normalize(cfg.audio_normalize);
                                 if cfg.resample_rate > 0 {
                                     p.set_property_string("audio-resample-max-output-rate", &format!("{}", cfg.resample_rate));
                                 } else {
@@ -2862,9 +2831,6 @@ impl PreferencesDialog {
                                     if let Some((k, v)) = trimmed.split_once('=') {
                                         p.set_property_string(k.trim(), v.trim());
                                     }
-                                }
-                                if cfg.audio_normalize {
-                                    p.set_audio_filter("dynaudnorm=g=5:f=250:r=0.9:p=0.95");
                                 }
                             }
                         };

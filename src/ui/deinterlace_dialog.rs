@@ -70,12 +70,41 @@ impl DeinterlaceDialog {
     pub fn new() -> Self { Self::default() }
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
-        player.set_property_string("deinterlace", self.mode.mpv_name());
+        let mut vf_parts: Vec<String> = Vec::new();
+        match self.mode {
+            DeinterlaceMode::Auto | DeinterlaceMode::Off => {
+                player.set_property_string("deinterlace", self.mode.mpv_name());
+            }
+            DeinterlaceMode::Yadif => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[yadif=mode=0]".to_string());
+            }
+            DeinterlaceMode::YadifDouble => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[yadif=mode=1]".to_string());
+            }
+            DeinterlaceMode::Bwdif => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[bwdif=mode=0]".to_string());
+            }
+            DeinterlaceMode::BwdifDouble => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[bwdif=mode=1]".to_string());
+            }
+            DeinterlaceMode::Linear | DeinterlaceMode::Blend => {
+                player.set_property_string("deinterlace", "yes");
+            }
+        }
         player.set_property_string("deband", if self.enable_deband { "yes" } else { "no" });
         if self.enable_deband {
             player.set_property_string("deband-iterations", &self.deband_iterations.to_string());
             player.set_property_string("deband-threshold", &self.deband_threshold.to_string());
         }
+        if self.enable_denoise {
+            let s = (self.denoise_strength * 6.0).clamp(1.0, 10.0);
+            vf_parts.push(format!("lavfi=[nlmeans=s={:.1}]", s));
+        }
+        player.set_property_string("vf", &vf_parts.join(","));
     }
 
     pub fn render(&mut self, ctx: &egui::Context, player: &crate::engine::Player) {

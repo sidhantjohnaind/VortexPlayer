@@ -9,7 +9,6 @@ pub enum CrossfeedPreset {
     BauerDefault,
     ChuMoy,
     JanMeier,
-    KemarHrtf,
     Custom,
 }
 
@@ -19,7 +18,6 @@ impl CrossfeedPreset {
             CrossfeedPreset::BauerDefault => "Bauer BS2B Default (700 Hz / 4.5 dB)",
             CrossfeedPreset::ChuMoy => "Chu Moy Pocket Crossfeed (700 Hz / 6.0 dB)",
             CrossfeedPreset::JanMeier => "Jan Meier Natural Stereo (650 Hz / 9.5 dB)",
-            CrossfeedPreset::KemarHrtf => "KEMAR Binaural 3D Spatial HRTF",
             CrossfeedPreset::Custom => "Custom Audiophile Tuned",
         }
     }
@@ -31,7 +29,6 @@ pub struct BinauralCrossfeedDialog {
     pub preset: CrossfeedPreset,
     pub cutoff_freq_hz: u32,  // 300 to 2000 Hz
     pub feed_level_db: f32,   // 1.0 to 15.0 dB
-    pub spatial_width: f32,   // 0.5 to 2.0x
     pub status_message: String,
 }
 
@@ -43,7 +40,6 @@ impl Default for BinauralCrossfeedDialog {
             preset: CrossfeedPreset::BauerDefault,
             cutoff_freq_hz: 700,
             feed_level_db: 4.5,
-            spatial_width: 1.0,
             status_message: "Bauer stereophonic-to-binaural crossfeed ready.".to_string(),
         }
     }
@@ -67,9 +63,6 @@ impl BinauralCrossfeedDialog {
                 }
                 CrossfeedPreset::JanMeier => {
                     player.set_audio_filter("bs2b=profile=jmeier");
-                }
-                CrossfeedPreset::KemarHrtf => {
-                    player.set_audio_filter("lavfi=[sofalizer=sofa=default.sofa:type=freq:radius=1.0]");
                 }
                 CrossfeedPreset::Custom => {
                     player.set_audio_filter(&format!("bs2b=fcut={}:feed={:.1}", self.cutoff_freq_hz, self.feed_level_db));
@@ -147,9 +140,6 @@ impl BinauralCrossfeedDialog {
                                         self.feed_level_db = 9.5;
                                         changed = true;
                                     }
-                                    if ui.selectable_value(&mut self.preset, CrossfeedPreset::KemarHrtf, CrossfeedPreset::KemarHrtf.display_name()).clicked() {
-                                        changed = true;
-                                    }
                                     if ui.selectable_value(&mut self.preset, CrossfeedPreset::Custom, CrossfeedPreset::Custom.display_name()).clicked() {
                                         changed = true;
                                     }
@@ -178,13 +168,6 @@ impl BinauralCrossfeedDialog {
                                 changed = true;
                             }
                         });
-
-                        ui.horizontal(|ui| {
-                            ui.label("3D Soundstage Width:");
-                            if ui.add(Slider::new(&mut self.spatial_width, 0.5..=2.0).suffix("x")).changed() {
-                                changed = true;
-                            }
-                        });
                     });
 
                     if changed {
@@ -200,7 +183,6 @@ impl BinauralCrossfeedDialog {
                             self.preset = CrossfeedPreset::BauerDefault;
                             self.cutoff_freq_hz = 700;
                             self.feed_level_db = 4.5;
-                            self.spatial_width = 1.0;
                             self.apply_to_player(player);
                         }
 

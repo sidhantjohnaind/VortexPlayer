@@ -48,8 +48,6 @@ pub struct MotionInterpolationDialog {
     pub is_open: bool,
     pub is_active: bool,
     pub algorithm: InterpolationAlgorithm,
-    pub target_fps: u32,
-    pub motion_blur_strength: f32,
     pub status_message: String,
 }
 
@@ -59,8 +57,6 @@ impl Default for MotionInterpolationDialog {
             is_open: false,
             is_active: false,
             algorithm: InterpolationAlgorithm::SmoothMotion,
-            target_fps: 60,
-            motion_blur_strength: 0.0,
             status_message: "Motion interpolation ready. Smooth out 24fps film judder.".to_string(),
         }
     }
@@ -130,23 +126,6 @@ impl MotionInterpolationDialog {
                             self.algorithm = algo;
                             changed = true;
                         }
-                    }
-                });
-
-                ui.add_space(4.0);
-                ui.group(|ui| {
-                    ui.label(RichText::new("Target Display Refresh Rate").strong());
-                    ui.horizontal(|ui| {
-                        for hz in [60, 120, 144, 165, 240] {
-                            if ui.selectable_label(self.target_fps == hz, format!("{} Hz", hz)).clicked() {
-                                self.target_fps = hz;
-                                changed = true;
-                            }
-                        }
-                    });
-
-                    if ui.add(Slider::new(&mut self.motion_blur_strength, 0.0..=1.0).text("Motion Blur Blend Amount")).changed() {
-                        changed = true;
                     }
                 });
 

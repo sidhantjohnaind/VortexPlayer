@@ -11,7 +11,6 @@ pub enum VectorVisualizationMode {
     BackwardBVector,
     AllMotionVectors,
     MacroblockQuantizationHeatmap,
-    FrameTypeOverlay,
 }
 
 impl VectorVisualizationMode {
@@ -22,7 +21,6 @@ impl VectorVisualizationMode {
             VectorVisualizationMode::BackwardBVector => "⬅️ Backward B-Frame Motion Vectors",
             VectorVisualizationMode::AllMotionVectors => "↔️ All Bi-directional Motion Vectors (P + B)",
             VectorVisualizationMode::MacroblockQuantizationHeatmap => "🔥 Macroblock Quantization (QP) Heatmap",
-            VectorVisualizationMode::FrameTypeOverlay => "🏷️ Real-Time I/P/B Frame Type Identifier",
         }
     }
 }
@@ -31,10 +29,6 @@ pub struct MotionVectorInspectorDialog {
     pub is_open: bool,
     pub is_active: bool,
     pub mode: VectorVisualizationMode,
-    pub show_gop_structure: bool,
-    pub current_frame_type: &'static str,
-    pub current_qp_average: f32,
-    pub motion_energy: f32,
     pub status_message: String,
 }
 
@@ -44,11 +38,7 @@ impl Default for MotionVectorInspectorDialog {
             is_open: false,
             is_active: false,
             mode: VectorVisualizationMode::AllMotionVectors,
-            show_gop_structure: true,
-            current_frame_type: "B-Frame",
-            current_qp_average: 22.4,
-            motion_energy: 14.8,
-            status_message: "Motion vector & bitstream diagnostics ready.".to_string(),
+            status_message: "Motion vector & QP visualization ready (requires software decode).".to_string(),
         }
     }
 }
@@ -111,7 +101,6 @@ impl MotionVectorInspectorDialog {
                         VectorVisualizationMode::ForwardPVector,
                         VectorVisualizationMode::BackwardBVector,
                         VectorVisualizationMode::MacroblockQuantizationHeatmap,
-                        VectorVisualizationMode::FrameTypeOverlay,
                         VectorVisualizationMode::Off,
                     ] {
                         if ui.selectable_label(self.mode == m, m.display_name()).clicked() {
@@ -123,24 +112,28 @@ impl MotionVectorInspectorDialog {
 
                 ui.add_space(4.0);
                 ui.group(|ui| {
-                    ui.label(RichText::new("Real-Time Bitstream Telemetry").strong());
+                    ui.label(RichText::new("Active Video Stream Info").strong());
                     ui.columns(4, |cols| {
                         cols[0].group(|ui| {
-                            ui.label(RichText::new("Frame Type").small().color(Color32::GRAY));
-                            ui.label(RichText::new(self.current_frame_type).strong().size(15.0).color(Color32::from_rgb(255, 200, 100)));
+                            ui.label(RichText::new("Codec").small().color(Color32::GRAY));
+                            let codec = if stats.video_codec.is_empty() { "N/A" } else { &stats.video_codec };
+                            ui.label(RichText::new(codec).strong().size(13.0).color(Color32::WHITE));
                         });
                         cols[1].group(|ui| {
-                            ui.label(RichText::new("Avg Quant (QP)").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1}", self.current_qp_average)).strong().size(15.0).color(Color32::from_rgb(140, 220, 180)));
+                            ui.label(RichText::new("Pixel Format").small().color(Color32::GRAY));
+                            let pix = if stats.pixel_format.is_empty() { "N/A" } else { &stats.pixel_format };
+                            ui.label(RichText::new(pix).strong().size(13.0).color(Color32::from_rgb(140, 220, 180)));
                         });
                         cols[2].group(|ui| {
-                            ui.label(RichText::new("Motion Energy").small().color(Color32::GRAY));
-                            ui.label(RichText::new(format!("{:.1}", self.motion_energy)).strong().size(15.0).color(Color32::from_rgb(100, 200, 255)));
+                            ui.label(RichText::new("HwDec").small().color(Color32::GRAY));
+                            let hw = if stats.hwdec_current.is_empty() { "no" } else { &stats.hwdec_current };
+                            ui.label(RichText::new(hw).strong().size(13.0).color(Color32::from_rgb(100, 200, 255)));
                         });
                         cols[3].group(|ui| {
-                            ui.label(RichText::new("Codec").small().color(Color32::GRAY));
-                            let codec = if stats.video_codec.is_empty() { "H.264 / HEVC" } else { &stats.video_codec };
-                            ui.label(RichText::new(codec).strong().size(13.0).color(Color32::WHITE));
+                            ui.label(RichText::new("Bitrate").small().color(Color32::GRAY));
+                            let kbps = stats.video_bitrate / 1000;
+                            let br = if kbps > 0 { format!("{} kbps", kbps) } else { "N/A".to_string() };
+                            ui.label(RichText::new(br).strong().size(13.0).color(Color32::from_rgb(255, 200, 100)));
                         });
                     });
                 });

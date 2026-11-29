@@ -1,4 +1,3 @@
-pub mod commands;
 pub mod bookmark;
 pub mod capture;
 pub mod config;
@@ -7,7 +6,6 @@ pub mod library;
 pub mod network;
 pub mod platform;
 pub mod playlist;
-pub mod plugin;
 pub mod subtitles;
 pub mod ui;
 

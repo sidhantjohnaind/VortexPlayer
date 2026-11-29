@@ -37,42 +37,22 @@ impl Default for IptvGuideDialog {
     fn default() -> Self {
         let sample_channels = vec![
             ChannelItem {
-                name: "BBC World News HD".to_string(),
-                group: "News".to_string(),
-                url: "https://stream.example.com/bbc_news/index.m3u8".to_string(),
-                logo: None,
-                epg_now: EpgProgram {
-                    title: "Global News Hour Live".to_string(),
-                    description: "Comprehensive live coverage of international headlines and global financial markets.".to_string(),
-                    start_time: "06:00".to_string(),
-                    end_time: "07:00".to_string(),
-                    progress: 0.65,
-                },
-                epg_next: EpgProgram {
-                    title: "World Business Report".to_string(),
-                    description: "Global business insights and analysis from trading floors across the world.".to_string(),
-                    start_time: "07:00".to_string(),
-                    end_time: "07:30".to_string(),
-                    progress: 0.0,
-                },
-            },
-            ChannelItem {
-                name: "NASA TV 4K Ultra HD".to_string(),
+                name: "NASA TV Public / ISS Live".to_string(),
                 group: "Documentary".to_string(),
                 url: "https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8".to_string(),
                 logo: None,
                 epg_now: EpgProgram {
-                    title: "ISS Live Earth Views (HD)".to_string(),
-                    description: "Live views of Earth from the International Space Station External High Definition Cameras.".to_string(),
-                    start_time: "05:00".to_string(),
-                    end_time: "08:00".to_string(),
-                    progress: 0.45,
+                    title: "Live HLS Feed".to_string(),
+                    description: "NASA Television live HLS stream.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
+                    progress: 0.0,
                 },
                 epg_next: EpgProgram {
-                    title: "Artemis Deep Space Briefing".to_string(),
-                    description: "Mission updates on lunar orbiters and deep space exploration vehicles.".to_string(),
-                    start_time: "08:00".to_string(),
-                    end_time: "09:00".to_string(),
+                    title: "Scheduled Broadcast".to_string(),
+                    description: "Load an XMLTV/M3U playlist for extended program info.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
                     progress: 0.0,
                 },
             },
@@ -82,17 +62,17 @@ impl Default for IptvGuideDialog {
                 url: "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8".to_string(),
                 logo: None,
                 epg_now: EpgProgram {
-                    title: "UCI Mountain Bike World Cup Finals".to_string(),
-                    description: "Downhill racing championships from Val di Sole, Italy.".to_string(),
-                    start_time: "06:30".to_string(),
-                    end_time: "08:00".to_string(),
-                    progress: 0.20,
+                    title: "Live HLS Feed".to_string(),
+                    description: "Red Bull TV live global sports stream.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
+                    progress: 0.0,
                 },
                 epg_next: EpgProgram {
-                    title: "Cliff Diving World Series Highlights".to_string(),
-                    description: "Acrobatic high dives from breathtaking coastal cliffs worldwide.".to_string(),
-                    start_time: "08:00".to_string(),
-                    end_time: "09:00".to_string(),
+                    title: "Scheduled Broadcast".to_string(),
+                    description: "Load an M3U playlist for additional channels.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
                     progress: 0.0,
                 },
             },
@@ -102,17 +82,17 @@ impl Default for IptvGuideDialog {
                 url: "https://liveproduseast.global.ssl.fastly.net/us/Channel-USTV-AWS-virginia-1/live.m3u8".to_string(),
                 logo: None,
                 epg_now: EpgProgram {
-                    title: "Surveillance: Markets & Tech Trends".to_string(),
-                    description: "In-depth discussions on monetary policy, tech earnings and commodities.".to_string(),
-                    start_time: "06:00".to_string(),
-                    end_time: "07:30".to_string(),
-                    progress: 0.50,
+                    title: "Live HLS Feed".to_string(),
+                    description: "Bloomberg Television live financial news stream.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
+                    progress: 0.0,
                 },
                 epg_next: EpgProgram {
-                    title: "Bloomberg Technology with Ed Ludlow".to_string(),
-                    description: "Daily focus on AI innovations, enterprise hardware, and venture capital.".to_string(),
-                    start_time: "07:30".to_string(),
-                    end_time: "08:30".to_string(),
+                    title: "Scheduled Broadcast".to_string(),
+                    description: "Load an M3U playlist for additional channels.".to_string(),
+                    start_time: "--:--".to_string(),
+                    end_time: "--:--".to_string(),
                     progress: 0.0,
                 },
             },
@@ -265,28 +245,11 @@ impl IptvGuideDialog {
 
                                     ui.add_space(8.0);
 
-                                    // NOW Playing
+                                    // Stream Details
                                     ui.group(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new("🔴 LIVE NOW").strong().color(Color32::from_rgb(255, 90, 90)));
-                                            ui.label(format!("{} - {}", ch.epg_now.start_time, ch.epg_now.end_time));
-                                        });
+                                        ui.label(RichText::new("🔴 LIVE STREAM").strong().color(Color32::from_rgb(255, 90, 90)));
                                         ui.label(RichText::new(&ch.epg_now.title).strong().size(13.0).color(Color32::from_rgb(255, 230, 120)));
                                         ui.label(RichText::new(&ch.epg_now.description).small().color(Color32::from_rgb(180, 180, 190)));
-                                        ui.add_space(4.0);
-                                        ui.add(ProgressBar::new(ch.epg_now.progress).text("Elapsed"));
-                                    });
-
-                                    ui.add_space(6.0);
-
-                                    // NEXT Playing
-                                    ui.group(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new("⏳ UP NEXT").strong().color(Color32::from_rgb(120, 180, 255)));
-                                            ui.label(format!("{} - {}", ch.epg_next.start_time, ch.epg_next.end_time));
-                                        });
-                                        ui.label(RichText::new(&ch.epg_next.title).strong().size(13.0).color(Color32::WHITE));
-                                        ui.label(RichText::new(&ch.epg_next.description).small().color(Color32::from_rgb(160, 160, 170)));
                                     });
                                 }
                             } else {

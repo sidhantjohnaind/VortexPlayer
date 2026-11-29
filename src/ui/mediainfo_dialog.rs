@@ -732,8 +732,6 @@ impl MediaInfoDialog {
                             ui,
                             meter_state,
                             stats,
-                            |_ch_idx, _is_solo| {},
-                            |_ch_idx, _is_muted| {},
                         );
 
                         ui.add_space(8.0);

@@ -40,14 +40,26 @@ jobs:
       - name: Build Release Binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Download libmpv runtime DLL (x64)
+      - name: Download latest libmpv runtime DLL (x64)
         if: matrix.arch == 'x64'
         continue-on-error: true
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path mpv-dl
+          $fallbackUrl = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261001/mpv-dev-x86_64-20261001-git-3186d369f9.7z"
+          $dlUrl = $fallbackUrl
           try {
-            curl.exe -sLo mpv-dl\mpv.7z "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261001/mpv-dev-x86_64-20261001-git-3186d369f9.7z"
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "VortexPlayer-CI" }
+            $asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
+            if ($asset -and $asset.browser_download_url) {
+              $dlUrl = $asset.browser_download_url
+              Write-Host "Resolved latest libmpv asset: $($asset.name)"
+            }
+          } catch {
+            Write-Warning "GitHub API lookup failed, using fallback libmpv URL..."
+          }
+          try {
+            curl.exe -sLo mpv-dl\mpv.7z "$dlUrl"
             7z e mpv-dl\mpv.7z -o.\ "libmpv-2.dll" -r -y
           } catch {
             Write-Warning "Optional libmpv fetch failed, continuing with standalone binary..."

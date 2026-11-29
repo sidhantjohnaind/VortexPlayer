@@ -2524,6 +2524,7 @@ impl VortexApp {
                     sub_text: &cue,
                     sub_ass: &stats.current_sub_ass,
                     sub_play_res: stats.sub_play_res,
+                    sub_ass_style: stats.sub_ass_style,
                     config: &self.config,
                 },
             );
@@ -4816,10 +4817,12 @@ impl eframe::App for VortexApp {
                 } else {
                     false
                 };
-                let pointer_in_hud = self.subtitle_lookup.hud_open
-                    && pointer_pos.map_or(false, |p| {
-                        self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(p))
-                    });
+                let pointer_in_hud = pointer_pos.map_or(false, |p| {
+                    (self.subtitle_lookup.hud_open
+                        && self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(p)))
+                        || (!self.subtitle_lookup.hud_open
+                            && self.subtitle_lookup.last_hover_bar_rect.map_or(false, |r| r.contains(p)))
+                });
                 let in_ui_overlay = over_bars
                     || pointer_in_hud
                     || self.has_open_dialog()
@@ -4827,7 +4830,7 @@ impl eframe::App for VortexApp {
                     || self.show_speed_popup
                     || self.show_audio_channels_popup;
 
-                // Locate active subtitle & per-word hit boxes when subtitle click search is enabled
+                // Locate active subtitle zone without painting debug overlays over white subtitle pixels
                 let sub_loc = if !stats.is_idle
                     && !stats.file_path.is_empty()
                     && !is_song_playback
@@ -4845,6 +4848,7 @@ impl eframe::App for VortexApp {
                             sub_text: &stats.current_sub_text,
                             sub_ass: &stats.current_sub_ass,
                             sub_play_res: stats.sub_play_res,
+                            sub_ass_style: stats.sub_ass_style,
                             config: &self.config,
                         },
                     )
@@ -4862,73 +4866,13 @@ impl eframe::App for VortexApp {
                 };
                 let sub_pic_rect = sub_loc.pic_rect;
                 let sub_zone_opt = sub_loc.sub_zone;
+                self.subtitle_lookup.hover_anchor_zones = sub_zone_opt.map(|sz| (sub_pic_rect, sz));
 
-                let hovered_word = if !in_ui_overlay {
-                    pointer_pos.and_then(|p| {
-                        crate::ui::subtitle_lookup_dialog::find_hovered_word(&sub_loc.word_hits, p)
-                    })
-                } else {
-                    None
-                };
                 let sub_zone_hovered = !in_ui_overlay
-                    && (hovered_word.is_some()
-                        || sub_zone_opt.zip(pointer_pos).map_or(false, |(sz, p)| sz.contains(p)));
+                    && sub_zone_opt.zip(pointer_pos).map_or(false, |(sz, p)| sz.contains(p));
 
-                let skin = crate::ui::theme::VortexTheme::current_skin();
-                if let Some(w_hit) = hovered_word {
+                if sub_zone_hovered {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    let p = ui.painter();
-                    // Subtle frosted tint + sleek cinema underline ONLY under the hovered word (no wireframe box)
-                    let word_pill = w_hit.rect.expand2(Vec2::new(4.0, 1.5));
-                    p.rect_filled(
-                        word_pill,
-                        CornerRadius::same(4),
-                        Color32::from_rgba_unmultiplied(12, 14, 20, 95),
-                    );
-                    let uy = w_hit.rect.max.y + 1.5;
-                    p.line_segment(
-                        [Pos2::new(w_hit.rect.min.x, uy), Pos2::new(w_hit.rect.max.x, uy)],
-                        Stroke::new(3.0, Color32::from_black_alpha(180)),
-                    );
-                    p.line_segment(
-                        [Pos2::new(w_hit.rect.min.x, uy), Pos2::new(w_hit.rect.max.x, uy)],
-                        Stroke::new(1.8, skin.accent_primary),
-                    );
-
-                    if !self.subtitle_lookup.hud_open {
-                        // Compact dark frosted word pill tucked above ONLY the hovered word
-                        let label_txt = format!("Aa  {}", w_hit.clean);
-                        let galley = p.layout_no_wrap(label_txt, FontId::proportional(11.0), skin.text_primary);
-                        let badge_sz = galley.size() + Vec2::new(14.0, 6.0);
-                        let cx = w_hit.rect.center().x.clamp(
-                            video_rect.min.x + badge_sz.x * 0.5 + 8.0,
-                            (video_rect.max.x - badge_sz.x * 0.5 - 8.0).max(video_rect.min.x + badge_sz.x * 0.5 + 8.0),
-                        );
-                        let by = (w_hit.rect.min.y - 6.0 - badge_sz.y * 0.5).max(video_rect.min.y + badge_sz.y * 0.5 + 8.0);
-                        let badge_rect = Rect::from_center_size(Pos2::new(cx, by), badge_sz);
-                        p.rect_filled(
-                            badge_rect,
-                            CornerRadius::same(5),
-                            Color32::from_rgba_unmultiplied(skin.bg_panel.r(), skin.bg_panel.g(), skin.bg_panel.b(), 230),
-                        );
-                        p.rect_stroke(badge_rect, CornerRadius::same(5), Stroke::new(1.0, skin.border_light), egui::StrokeKind::Inside);
-                        p.galley(badge_rect.min + Vec2::new(7.0, 3.0), galley, skin.text_primary);
-                    }
-                } else if sub_zone_hovered {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-
-                // Underline currently selected word silently while HUD is open
-                if self.subtitle_lookup.hud_open {
-                    if let Some(ref sel_w) = self.subtitle_lookup.selected_word {
-                        if let Some(sel_hit) = sub_loc.word_hits.iter().find(|h| h.clean == *sel_w) {
-                            let uy = sel_hit.rect.max.y + 1.5;
-                            ui.painter().line_segment(
-                                [Pos2::new(sel_hit.rect.min.x, uy), Pos2::new(sel_hit.rect.max.x, uy)],
-                                Stroke::new(2.0, skin.accent_primary),
-                            );
-                        }
-                    }
                 }
 
                 // Double-click gestures (Toggle Play / Pause)
@@ -4963,13 +4907,8 @@ impl eframe::App for VortexApp {
                                     .or_else(|| i.pointer.hover_pos())
                                     .or_else(|| i.pointer.latest_pos())
                             });
-                            let clicked_word = click_pos.and_then(|p| {
-                                crate::ui::subtitle_lookup_dialog::find_hovered_word(&sub_loc.word_hits, p)
-                                    .map(|h| h.clean.clone())
-                            });
                             let hit_sub = self.config.subtitle_click_search
-                                && (clicked_word.is_some()
-                                    || sub_zone_opt.zip(click_pos).map_or(false, |(sz, p)| sz.contains(p)));
+                                && sub_zone_opt.zip(click_pos).map_or(false, |(sz, p)| sz.contains(p));
                             if hit_sub {
                                 if let Some(sz) = sub_zone_opt {
                                     let was_playing = !stats.is_paused;
@@ -4978,7 +4917,7 @@ impl eframe::App for VortexApp {
                                         &stats.current_sub_text,
                                         sub_pic_rect,
                                         sz,
-                                        clicked_word.as_deref(),
+                                        None,
                                         was_playing,
                                     );
                                     if was_playing {
@@ -5725,7 +5664,9 @@ impl eframe::App for VortexApp {
                             let is_over_docked_pl = is_docked_pl && pos.x >= pl_x;
                             let is_over_popups = self.active_popup_rects.iter().any(|r| r.contains(pos))
                                 || (self.subtitle_lookup.hud_open
-                                    && self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(pos)));
+                                    && self.subtitle_lookup.last_hud_rect.map_or(false, |r| r.contains(pos)))
+                                || (!self.subtitle_lookup.hud_open
+                                    && self.subtitle_lookup.last_hover_bar_rect.map_or(false, |r| r.contains(pos)));
                             let is_over_dialog = self.has_open_dialog() || self.show_speed_popup || self.show_audio_channels_popup;
                             let is_in_video_rect = effective_rect.contains(pos);
 
@@ -5953,6 +5894,36 @@ impl eframe::App for VortexApp {
             self.active_popup_rects.push(r);
         }
         let mut hud_osd_msg: Option<String> = None;
+        let suppressed_hover = self.has_open_dialog() || self.show_main_menu || self.show_speed_popup || self.show_audio_channels_popup;
+        if let Some(clicked_target) = self.subtitle_lookup.render_hover_word_bar(
+            &ctx,
+            &stats.current_sub_text,
+            &self.config.subtitle_search_engine,
+            self.config.subtitle_click_search && !stats.is_idle && !stats.file_path.is_empty(),
+            suppressed_hover,
+            mouse_pos,
+            &mut hud_osd_msg,
+        ) {
+            if let Some((pic_r, sz)) = self.subtitle_lookup.hover_anchor_zones {
+                let was_playing = !stats.is_paused;
+                self.subtitle_lookup.open_hud_for_sub(
+                    &ctx,
+                    &stats.current_sub_text,
+                    pic_r,
+                    sz,
+                    clicked_target.as_deref(),
+                    was_playing,
+                );
+                if was_playing {
+                    if let Ok(ref p) = self.player {
+                        p.pause();
+                    }
+                }
+            }
+        }
+        if let Some(hr) = self.subtitle_lookup.last_hover_bar_rect {
+            self.active_popup_rects.push(hr);
+        }
         if let Some(r) = self.subtitle_lookup.render_lightweight_hud(&ctx, &self.config.subtitle_search_engine, &mut hud_osd_msg) {
             self.active_popup_rects.push(r);
         }

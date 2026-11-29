@@ -276,6 +276,7 @@ pub struct SubtitleLocateParams<'a> {
     pub sub_text: &'a str,
     pub sub_ass: &'a str,
     pub sub_play_res: (f32, f32),
+    pub sub_ass_style: Option<(f32, f32, u8)>,
     pub config: &'a crate::config::AppConfig,
 }
 
@@ -325,12 +326,22 @@ pub fn locate_subtitle_words(
         AssOverrideMeta { pos: None, an: None }
     };
 
-    // Estimate rendered subtitle font size in logical points
-    let raw_font = if !params.sub_ass.is_empty()
+    // Estimate rendered subtitle font size & margins in logical points (using ASS style when available)
+    let pr_y_safe = if params.sub_play_res.1 > 1.0 {
+        params.sub_play_res.1
+    } else {
+        720.0
+    };
+    let use_ass_style = !params.sub_ass.is_empty()
         && !ass_override_mode.eq_ignore_ascii_case("force")
-        && !ass_override_mode.eq_ignore_ascii_case("strip")
-    {
-        (sub_bounds.height() * 0.044).clamp(18.0, 54.0)
+        && !ass_override_mode.eq_ignore_ascii_case("strip");
+
+    let raw_font = if use_ass_style {
+        if let Some((ass_fs, _, _)) = params.sub_ass_style {
+            ((ass_fs / pr_y_safe) * sub_bounds.height() * 0.85).clamp(18.0, 56.0)
+        } else {
+            (sub_bounds.height() * 0.044).clamp(18.0, 54.0)
+        }
     } else {
         (cfg.subtitle_font_size * (sub_bounds.height() / 720.0)).clamp(15.0, 58.0)
     };
@@ -341,7 +352,15 @@ pub fn locate_subtitle_words(
         cfg.subtitle_margin_y as f32
     };
     let margin_x_px = (cfg.subtitle_margin_x.max(0) as f32) * (sub_bounds.height() / 720.0);
-    let margin_y_px = effective_margin_y * (sub_bounds.height() / 720.0);
+    let margin_y_px = if use_ass_style {
+        if let Some((_, ass_mv, _)) = params.sub_ass_style {
+            (ass_mv / pr_y_safe) * sub_bounds.height()
+        } else {
+            (sub_bounds.height() * 0.045).clamp(24.0, 72.0)
+        }
+    } else {
+        effective_margin_y * (sub_bounds.height() / 720.0)
+    };
     let max_text_w = (sub_bounds.width() - margin_x_px * 2.0).max(160.0);
 
     let (align_x, align_y) = match ass_meta.an {
@@ -662,6 +681,9 @@ pub struct SubtitleLookupDialog {
     pub target_language: String,
     pub translation_target_code: String,
     pub last_hud_rect: Option<Rect>,
+    pub last_hover_bar_rect: Option<Rect>,
+    pub hover_anchor_zones: Option<(Rect, Rect)>,
+    hover_zone_since: Option<std::time::Instant>,
     pub was_playing_before_hud: bool,
     pub should_resume: bool,
     pub inline_translation_state: Arc<Mutex<InlineTranslationState>>,
@@ -689,6 +711,9 @@ impl Default for SubtitleLookupDialog {
             target_language: "English".to_string(),
             translation_target_code: "en".to_string(),
             last_hud_rect: None,
+            last_hover_bar_rect: None,
+            hover_anchor_zones: None,
+            hover_zone_since: None,
             was_playing_before_hud: false,
             should_resume: false,
             inline_translation_state: Arc::new(Mutex::new(InlineTranslationState::default())),
@@ -1936,6 +1961,185 @@ impl SubtitleLookupDialog {
         self.last_hud_rect = Some(hud_rect);
         Some(hud_rect)
     }
+
+    /// Render a sleek frosted interactive word-pill bar cleanly above the active subtitle when
+    /// hovered (without drawing dimmed boxes or guesses over the subtitle's own white glyphs).
+    /// Returns `Some(Some(word))` if a word pill was clicked, or `Some(None)` for full sentence.
+    pub fn render_hover_word_bar(
+        &mut self,
+        ctx: &egui::Context,
+        sub_text: &str,
+        search_engine: &str,
+        click_search_enabled: bool,
+        suppressed_by_overlay: bool,
+        pointer_pos: Option<Pos2>,
+        osd_msg: &mut Option<String>,
+    ) -> Option<Option<String>> {
+        if self.hud_open || !click_search_enabled || suppressed_by_overlay {
+            self.hover_zone_since = None;
+            self.last_hover_bar_rect = None;
+            return None;
+        }
+        let Some((pic_rect, sub_zone)) = self.hover_anchor_zones else {
+            self.hover_zone_since = None;
+            self.last_hover_bar_rect = None;
+            return None;
+        };
+        let clean_sentence = clean_subtitle_lines(sub_text, "").join(" ");
+        if clean_sentence.is_empty() {
+            self.hover_zone_since = None;
+            self.last_hover_bar_rect = None;
+            return None;
+        }
+        let words = tokenize_subtitle_words(&clean_sentence);
+        if words.is_empty() {
+            self.hover_zone_since = None;
+            self.last_hover_bar_rect = None;
+            return None;
+        }
+
+        let in_zone = pointer_pos.map_or(false, |p| {
+            let over_sub = sub_zone.expand2(Vec2::new(20.0, 10.0)).contains(p);
+            let over_bar = self.last_hover_bar_rect.map_or(false, |b| b.expand(6.0).contains(p));
+            let over_bridge = self.last_hover_bar_rect.map_or(false, |b| {
+                b.union(sub_zone).expand2(Vec2::new(10.0, 2.0)).contains(p)
+            });
+            over_sub || over_bar || over_bridge
+        });
+
+        if !in_zone {
+            self.hover_zone_since = None;
+            self.last_hover_bar_rect = None;
+            ctx.animate_bool_with_time(egui::Id::new("vortex_sub_hover_bar_vis"), false, 0.10);
+            return None;
+        }
+
+        let started = self.hover_zone_since.get_or_insert_with(std::time::Instant::now);
+        // Short hover dwell prevents flashing while sweeping toward the seekbar
+        if self.last_hover_bar_rect.is_none() && started.elapsed().as_millis() < 80 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(85));
+            return None;
+        }
+
+        let alpha_factor = ctx.animate_bool_with_time(egui::Id::new("vortex_sub_hover_bar_vis"), true, 0.12);
+        let skin = VortexTheme::current_skin();
+        let bg_a = (228.0 * alpha_factor).round().clamp(40.0, 228.0) as u8;
+        let stroke_a = (210.0 * alpha_factor).round().clamp(30.0, 210.0) as u8;
+
+        let max_w = (pic_rect.width() - 36.0).clamp(280.0, 760.0);
+        let half_clamp = (max_w * 0.5).min(pic_rect.width() * 0.48);
+        let min_x = (pic_rect.min.x + half_clamp).min(pic_rect.center().x);
+        let max_x = (pic_rect.max.x - half_clamp).max(pic_rect.center().x);
+
+        let space_above = sub_zone.min.y - pic_rect.min.y;
+        let (bar_pos, pivot) = if space_above >= 70.0 {
+            (
+                Pos2::new(
+                    sub_zone.center().x.clamp(min_x, max_x),
+                    (sub_zone.min.y - 10.0).clamp(pic_rect.min.y + 38.0, pic_rect.max.y - 44.0),
+                ),
+                Align2::CENTER_BOTTOM,
+            )
+        } else {
+            (
+                Pos2::new(
+                    sub_zone.center().x.clamp(min_x, max_x),
+                    (sub_zone.max.y + 10.0).min(pic_rect.max.y - 52.0),
+                ),
+                Align2::CENTER_TOP,
+            )
+        };
+
+        let mut clicked_action: Option<Option<String>> = None;
+        let area_resp = egui::Area::new(egui::Id::new("vortex_subtitle_hover_word_bar"))
+            .fixed_pos(bar_pos)
+            .pivot(pivot)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(skin.bg_panel.r(), skin.bg_panel.g(), skin.bg_panel.b(), bg_a))
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(skin.border_light.r(), skin.border_light.g(), skin.border_light.b(), stroke_a),
+                    ))
+                    .corner_radius(CornerRadius::same(8))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 4],
+                        blur: 14,
+                        spread: 0,
+                        color: Color32::from_black_alpha((165.0 * alpha_factor) as u8),
+                    })
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_w);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+
+                            for tok in &words {
+                                let word_btn = egui::Button::new(
+                                    RichText::new(&tok.clean).size(12.5).color(skin.text_primary),
+                                )
+                                .fill(Color32::from_rgba_unmultiplied(
+                                    skin.bg_btn.r(),
+                                    skin.bg_btn.g(),
+                                    skin.bg_btn.b(),
+                                    135,
+                                ))
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(
+                                        skin.border_dark.r(),
+                                        skin.border_dark.g(),
+                                        skin.border_dark.b(),
+                                        150,
+                                    ),
+                                ))
+                                .corner_radius(CornerRadius::same(5));
+
+                                let resp = ui.add(word_btn).on_hover_text(format!(
+                                    "Click: Define & translate \"{}\"\nMiddle-click: Google Translate • Right-click: Copy",
+                                    tok.clean
+                                ));
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if resp.clicked() {
+                                    clicked_action = Some(Some(tok.clean.clone()));
+                                } else if resp.middle_clicked() {
+                                    Self::open_google_translate_with_lang(&tok.clean, &self.translation_target_code);
+                                    *osd_msg = Some(format!("🌐 Translate: \"{}\"", tok.clean));
+                                } else if resp.secondary_clicked() {
+                                    ui.ctx().copy_text(tok.clean.clone());
+                                    *osd_msg = Some(format!("📋 Copied: \"{}\"", tok.clean));
+                                }
+                            }
+
+                            ui.add_space(4.0);
+
+                            let all_btn = egui::Button::new(
+                                RichText::new("Aa All").size(11.0).strong().color(skin.accent_primary),
+                            )
+                            .fill(Color32::from_rgba_unmultiplied(skin.bg_toolbar.r(), skin.bg_toolbar.g(), skin.bg_toolbar.b(), 200))
+                            .stroke(Stroke::new(1.0, skin.border_light))
+                            .corner_radius(CornerRadius::same(5));
+
+                            let all_resp = ui.add(all_btn).on_hover_text(format!(
+                                "Open full sentence lookup & {} search",
+                                search_engine
+                            ));
+                            if all_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if all_resp.clicked() {
+                                clicked_action = Some(None);
+                            }
+                        });
+                    });
+            });
+
+        self.last_hover_bar_rect = Some(area_resp.response.rect);
+        clicked_action
+    }
 }
 
 fn fetch_inline_lookup(tr_url: &str, dict_url: Option<&str>) -> Result<InlineTranslationState, String> {
@@ -2207,6 +2411,7 @@ mod tests {
                 sub_text: "So it's for closure, huh?",
                 sub_ass: "",
                 sub_play_res: (1920.0, 1080.0),
+                sub_ass_style: None,
                 config: &cfg,
             },
         );
@@ -2225,6 +2430,7 @@ mod tests {
                 sub_text: "Chapter Title",
                 sub_ass: r"{\an8}Chapter Title",
                 sub_play_res: (1920.0, 1080.0),
+                sub_ass_style: None,
                 config: &cfg,
             },
         );
@@ -2242,6 +2448,7 @@ mod tests {
                 sub_text: "Signpost",
                 sub_ass: r"{\an5\pos(480,270)}Signpost",
                 sub_play_res: (1920.0, 1080.0),
+                sub_ass_style: None,
                 config: &cfg,
             },
         );
@@ -2297,6 +2504,7 @@ mod tests {
                 sub_text: "That girl is awful.",
                 sub_ass: "",
                 sub_play_res: (1920.0, 1080.0),
+                sub_ass_style: None,
                 config: &cfg,
             },
         );

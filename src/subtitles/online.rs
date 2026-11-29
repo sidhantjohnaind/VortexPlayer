@@ -90,12 +90,14 @@ impl SubtitleDownloader {
     /// Search subtitles by query text or hash across OpenSubtitles and smart local database
     pub fn search_subtitles(query: &SubtitleQuery) -> Vec<SubtitleSearchResult> {
         let q_clean = query.query_text.as_deref().unwrap_or("").trim();
+        #[allow(unused_variables)]
         let lang = if query.target_lang.is_empty() || query.target_lang == "all" {
             "en".to_string()
         } else {
             query.target_lang.clone()
         };
 
+        #[allow(unused_mut)]
         let mut results = Vec::new();
         if q_clean.is_empty() {
             return results;

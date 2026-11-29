@@ -1584,6 +1584,7 @@ impl VortexMenu {
                 let is_locked = config.lock_aspect_ratio;
                 if menu_item(ui, &skin, if is_locked { "✓" } else { " " }, "Lock Aspect Ratio on Resize", "Shift to unlock", is_locked, false).clicked() {
                     config.lock_aspect_ratio = !config.lock_aspect_ratio;
+                    #[cfg(windows)]
                     crate::platform::windows::taskbar::set_lock_aspect_ratio(config.lock_aspect_ratio);
                     let _ = config.save();
                     ui.close();

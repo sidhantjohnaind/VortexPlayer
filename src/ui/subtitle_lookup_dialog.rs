@@ -46,6 +46,20 @@ pub struct SubtitleWordToken {
     pub clean: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleWordHit {
+    pub display: String,
+    pub clean: String,
+    pub rect: Rect,
+}
+
+#[derive(Debug, Clone)]
+pub struct SubtitleLocateResult {
+    pub pic_rect: Rect,
+    pub sub_zone: Option<Rect>,
+    pub word_hits: Vec<SubtitleWordHit>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct AssOverrideMeta {
     pos: Option<(f32, f32)>,
@@ -265,12 +279,12 @@ pub struct SubtitleLocateParams<'a> {
     pub config: &'a crate::config::AppConfig,
 }
 
-/// Locate both the active picture rect (`pic_rect`) and estimated screen bounding
-/// rectangle (`sub_zone`) of the currently visible subtitle line.
-pub fn locate_subtitle_rect(
+/// Locate both the active picture rect (`pic_rect`), subtitle bounding zone (`sub_zone`),
+/// and individual per-word on-screen bounding boxes (`word_hits`).
+pub fn locate_subtitle_words(
     ctx: Option<&egui::Context>,
     params: &SubtitleLocateParams<'_>,
-) -> (Rect, Option<Rect>) {
+) -> SubtitleLocateResult {
     let pic_rect = compute_picture_rect(
         params.video_rect,
         params.video_width,
@@ -279,7 +293,11 @@ pub fn locate_subtitle_rect(
     );
     let lines = clean_subtitle_lines(params.sub_text, params.sub_ass);
     if lines.is_empty() {
-        return (pic_rect, None);
+        return SubtitleLocateResult {
+            pic_rect,
+            sub_zone: None,
+            word_hits: Vec::new(),
+        };
     }
 
     let sub_bounds = if params.config.subtitle_render_to_video {
@@ -288,7 +306,11 @@ pub fn locate_subtitle_rect(
         params.video_rect
     };
     if sub_bounds.width() < 20.0 || sub_bounds.height() < 20.0 {
-        return (pic_rect, None);
+        return SubtitleLocateResult {
+            pic_rect,
+            sub_zone: None,
+            word_hits: Vec::new(),
+        };
     }
 
     let cfg = params.config;
@@ -308,10 +330,9 @@ pub fn locate_subtitle_rect(
         && !ass_override_mode.eq_ignore_ascii_case("force")
         && !ass_override_mode.eq_ignore_ascii_case("strip")
     {
-        // ASS tracks commonly size dialogue around ~5% of canvas height when overrides keep ASS size
-        (sub_bounds.height() * 0.046).clamp(18.0, 56.0)
+        (sub_bounds.height() * 0.044).clamp(18.0, 54.0)
     } else {
-        (cfg.subtitle_font_size * (sub_bounds.height() / 720.0)).clamp(15.0, 60.0)
+        (cfg.subtitle_font_size * (sub_bounds.height() / 720.0)).clamp(15.0, 58.0)
     };
 
     let effective_margin_y = if cfg.subtitle_margin_y < 50 || cfg.subtitle_margin_y >= 150 {
@@ -321,9 +342,7 @@ pub fn locate_subtitle_rect(
     };
     let margin_x_px = (cfg.subtitle_margin_x.max(0) as f32) * (sub_bounds.height() / 720.0);
     let margin_y_px = effective_margin_y * (sub_bounds.height() / 720.0);
-    let max_text_w = (sub_bounds.width() - margin_x_px * 2.0).max(140.0);
-
-    let (text_w, text_h) = measure_subtitle_block(ctx, &lines, raw_font, max_text_w);
+    let max_text_w = (sub_bounds.width() - margin_x_px * 2.0).max(160.0);
 
     let (align_x, align_y) = match ass_meta.an {
         Some(1) => ("left", "bottom"),
@@ -338,6 +357,16 @@ pub fn locate_subtitle_rect(
         _ => (cfg.subtitle_align_x.as_str(), cfg.subtitle_align_y.as_str()),
     };
 
+    let egui_halign = match align_x {
+        "left" => egui::Align::LEFT,
+        "right" => egui::Align::RIGHT,
+        _ => egui::Align::Center,
+    };
+
+    let ((text_w, text_h), local_spans) =
+        measure_subtitle_layout(ctx, &lines, raw_font, max_text_w, egui_halign);
+
+    let baseline_nudge_y = raw_font * 0.12;
     let raw_rect = if let Some((ass_x, ass_y)) = ass_meta.pos {
         let (pr_x, pr_y) = if params.sub_play_res.0 > 1.0 && params.sub_play_res.1 > 1.0 {
             params.sub_play_res
@@ -373,75 +402,219 @@ pub fn locate_subtitle_rect(
             "center" => sub_bounds.center().y - text_h * 0.5,
             _ => {
                 let usable_span = (sub_bounds.height() - margin_y_px * 2.0 - text_h).max(0.0);
-                sub_bounds.min.y + margin_y_px + usable_span * (effective_pos / 100.0)
+                sub_bounds.min.y + margin_y_px + usable_span * (effective_pos / 100.0) + baseline_nudge_y
             }
         };
         Rect::from_min_size(Pos2::new(x0, y0), Vec2::new(text_w, text_h))
     };
 
-    // Add comfortable interactive hit padding around the rendered text
-    let pad_x = (raw_font * 0.65).clamp(16.0, 34.0);
-    let pad_y = (raw_font * 0.45).clamp(12.0, 24.0);
+    let clamp_to_bounds = |r: Rect| -> Rect {
+        Rect::from_min_max(
+            Pos2::new(
+                r.min.x.clamp(sub_bounds.min.x, (sub_bounds.max.x - 16.0).max(sub_bounds.min.x)),
+                r.min.y.clamp(sub_bounds.min.y, (sub_bounds.max.y - 16.0).max(sub_bounds.min.y)),
+            ),
+            Pos2::new(
+                r.max.x.clamp((sub_bounds.min.x + 16.0).min(sub_bounds.max.x), sub_bounds.max.x),
+                r.max.y.clamp((sub_bounds.min.y + 16.0).min(sub_bounds.max.y), sub_bounds.max.y),
+            ),
+        )
+    };
+
+    let origin = raw_rect.min.to_vec2();
+    let word_hits: Vec<SubtitleWordHit> = local_spans
+        .into_iter()
+        .map(|(display, clean, lr)| SubtitleWordHit {
+            display,
+            clean,
+            rect: clamp_to_bounds(lr.translate(origin)),
+        })
+        .collect();
+
+    let pad_x = (raw_font * 0.45).clamp(10.0, 22.0);
+    let pad_y = (raw_font * 0.30).clamp(8.0, 16.0);
     let mut hit_rect = raw_rect.expand2(Vec2::new(pad_x, pad_y));
-    if hit_rect.width() < 120.0 {
-        let extra = (120.0 - hit_rect.width()) * 0.5;
+    if hit_rect.width() < 100.0 {
+        let extra = (100.0 - hit_rect.width()) * 0.5;
         hit_rect = hit_rect.expand2(Vec2::new(extra, 0.0));
     }
-    if hit_rect.height() < 42.0 {
-        let extra = (42.0 - hit_rect.height()) * 0.5;
+    if hit_rect.height() < 36.0 {
+        let extra = (36.0 - hit_rect.height()) * 0.5;
         hit_rect = hit_rect.expand2(Vec2::new(0.0, extra));
     }
 
-    let clamped = Rect::from_min_max(
-        Pos2::new(
-            hit_rect.min.x.clamp(sub_bounds.min.x, (sub_bounds.max.x - 40.0).max(sub_bounds.min.x)),
-            hit_rect.min.y.clamp(sub_bounds.min.y, (sub_bounds.max.y - 24.0).max(sub_bounds.min.y)),
-        ),
-        Pos2::new(
-            hit_rect.max.x.clamp((sub_bounds.min.x + 40.0).min(sub_bounds.max.x), sub_bounds.max.x),
-            hit_rect.max.y.clamp((sub_bounds.min.y + 24.0).min(sub_bounds.max.y), sub_bounds.max.y),
-        ),
-    );
-    (pic_rect, Some(clamped))
+    SubtitleLocateResult {
+        pic_rect,
+        sub_zone: Some(clamp_to_bounds(hit_rect)),
+        word_hits,
+    }
 }
 
-fn measure_subtitle_block(
+/// Find the individual word hit under `pointer` (exact or nearest word on the same line within a small gap).
+pub fn find_hovered_word<'a>(word_hits: &'a [SubtitleWordHit], pointer: Pos2) -> Option<&'a SubtitleWordHit> {
+    if let Some(exact) = word_hits
+        .iter()
+        .find(|w| w.rect.expand2(Vec2::new(3.0, 4.0)).contains(pointer))
+    {
+        return Some(exact);
+    }
+
+    // Smooth gap-free selection between words on the same subtitle line
+    let mut best: Option<(&SubtitleWordHit, f32)> = None;
+    for w in word_hits {
+        if pointer.y >= w.rect.min.y - 6.0 && pointer.y <= w.rect.max.y + 6.0 {
+            let dx = if pointer.x < w.rect.min.x {
+                w.rect.min.x - pointer.x
+            } else if pointer.x > w.rect.max.x {
+                pointer.x - w.rect.max.x
+            } else {
+                0.0
+            };
+            if dx <= 14.0 && best.map_or(true, |(_, bd)| dx < bd) {
+                best = Some((w, dx));
+            }
+        }
+    }
+    best.map(|(w, _)| w)
+}
+
+/// Locate both the active picture rect (`pic_rect`) and estimated screen bounding
+/// rectangle (`sub_zone`) of the currently visible subtitle line.
+pub fn locate_subtitle_rect(
+    ctx: Option<&egui::Context>,
+    params: &SubtitleLocateParams<'_>,
+) -> (Rect, Option<Rect>) {
+    let res = locate_subtitle_words(ctx, params);
+    (res.pic_rect, res.sub_zone)
+}
+
+fn measure_subtitle_layout(
     ctx: Option<&egui::Context>,
     lines: &[String],
     font_px: f32,
     max_width: f32,
-) -> (f32, f32) {
+    halign: egui::Align,
+) -> ((f32, f32), Vec<(String, String, Rect)>) {
+    let is_cjk_punct = |c: char| matches!(c, '、' | '。' | '！' | '？' | '「' | '」' | '『' | '』' | '・' | '，' | '；' | '：');
+    let trim_word_outer = |chars: &[char]| -> Option<(usize, usize, String)> {
+        let mut s = 0;
+        let mut e = chars.len();
+        let is_outer_trim = |c: char| !c.is_alphanumeric() && c != '\'' && c != '’' && c != '-';
+        while s < e && (is_outer_trim(chars[s]) || chars[s] == '-') {
+            s += 1;
+        }
+        while e > s && (is_outer_trim(chars[e - 1]) || chars[e - 1] == '-') {
+            e -= 1;
+        }
+        if s >= e {
+            return None;
+        }
+        let clean: String = chars[s..e].iter().collect();
+        Some((s, e, clean))
+    };
+
     if let Some(egui_ctx) = ctx {
         let joined = lines.join("\n");
-        let size = egui_ctx.fonts_mut(|f| {
+        return egui_ctx.fonts_mut(|f| {
             let mut job = egui::text::LayoutJob::simple(
                 joined,
                 FontId::proportional(font_px),
                 Color32::WHITE,
                 max_width,
             );
-            job.halign = egui::Align::Center;
-            f.layout_job(job).size()
+            job.halign = halign;
+            let galley = f.layout_job(job);
+            let g_min = galley.rect.min;
+            let size = galley.size();
+            let mut spans = Vec::new();
+
+            for row in &galley.rows {
+                let row_origin = row.pos - g_min;
+                let row_h = row.size.y.max(font_px);
+                let glyphs = &row.glyphs;
+                let mut i = 0;
+                while i < glyphs.len() {
+                    if glyphs[i].chr.is_whitespace() || is_cjk_punct(glyphs[i].chr) {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < glyphs.len() && !glyphs[i].chr.is_whitespace() && !is_cjk_punct(glyphs[i].chr) {
+                        i += 1;
+                    }
+                    let chars: Vec<char> = glyphs[start..i].iter().map(|g| g.chr).collect();
+                    let display: String = chars.iter().collect();
+                    if let Some((cs, ce, clean)) = trim_word_outer(&chars) {
+                        let g_start = &glyphs[start + cs];
+                        let g_end = &glyphs[start + ce - 1];
+                        let x0 = row_origin.x + g_start.pos.x;
+                        let x1 = (row_origin.x + g_end.pos.x + g_end.advance_width).max(x0 + 4.0);
+                        let rect = Rect::from_min_max(
+                            Pos2::new(x0, row_origin.y),
+                            Pos2::new(x1, row_origin.y + row_h),
+                        );
+                        spans.push((display, clean, rect));
+                    }
+                }
+            }
+
+            (
+                (size.x.clamp(48.0, max_width), size.y.max(font_px * 1.2)),
+                spans,
+            )
         });
-        return (size.x.clamp(48.0, max_width), size.y.max(font_px * 1.2));
     }
 
     // Deterministic fallback estimation used in unit tests without an egui Context
-    let mut max_w: f32 = 0.0;
-    let mut wrapped_lines: usize = 0;
-    let avg_char_w = font_px * 0.56;
-    for line in lines {
-        let est_w = (line.chars().count() as f32) * avg_char_w;
-        if est_w > max_width {
-            wrapped_lines += ((est_w / max_width).ceil() as usize).max(1);
-            max_w = max_w.max(max_width);
-        } else {
-            wrapped_lines += 1;
-            max_w = max_w.max(est_w);
+    let avg_char_w = font_px * 0.54;
+    let line_h = font_px * 1.25;
+    let line_widths: Vec<f32> = lines
+        .iter()
+        .map(|l| ((l.chars().count() as f32) * avg_char_w).min(max_width))
+        .collect();
+    let max_w = line_widths.iter().copied().fold(48.0_f32, f32::max);
+    let mut spans = Vec::new();
+    let mut cur_y = 0.0_f32;
+
+    for (line_idx, line) in lines.iter().enumerate() {
+        let lw = line_widths[line_idx];
+        let x_offset = match halign {
+            egui::Align::LEFT => 0.0,
+            egui::Align::RIGHT => (max_w - lw).max(0.0),
+            egui::Align::Center => ((max_w - lw) * 0.5).max(0.0),
+        };
+        let mut byte_cursor = 0.0_f32;
+        let line_chars: Vec<char> = line.chars().collect();
+        let mut idx = 0;
+        while idx < line_chars.len() {
+            let c = line_chars[idx];
+            if c.is_whitespace() || is_cjk_punct(c) {
+                byte_cursor += avg_char_w;
+                idx += 1;
+                continue;
+            }
+            let start = idx;
+            while idx < line_chars.len() && !line_chars[idx].is_whitespace() && !is_cjk_punct(line_chars[idx]) {
+                idx += 1;
+            }
+            let run = &line_chars[start..idx];
+            let display: String = run.iter().collect();
+            if let Some((cs, ce, clean)) = trim_word_outer(run) {
+                let x0 = x_offset + byte_cursor + (cs as f32) * avg_char_w;
+                let x1 = x_offset + byte_cursor + (ce as f32) * avg_char_w;
+                spans.push((
+                    display,
+                    clean,
+                    Rect::from_min_max(Pos2::new(x0, cur_y), Pos2::new(x1.max(x0 + 4.0), cur_y + line_h)),
+                ));
+            }
+            byte_cursor += (run.len() as f32) * avg_char_w;
         }
+        cur_y += line_h;
     }
-    let total_h = (wrapped_lines.max(1) as f32) * (font_px * 1.25);
-    (max_w.max(48.0), total_h)
+
+    let total_h = (lines.len().max(1) as f32) * line_h;
+    ((max_w, total_h), spans)
 }
 
 /// URL encoding helper for web search queries
@@ -1037,13 +1210,15 @@ impl SubtitleLookupDialog {
         Self::open_url(&url);
     }
 
-    /// Open the lightweight click-on-subtitle lookup HUD anchored to `sub_zone`
+    /// Open the lightweight click-on-subtitle lookup HUD anchored to `sub_zone`,
+    /// optionally pre-selecting an individual word (`initial_word`) clicked on screen.
     pub fn open_hud_for_sub(
         &mut self,
         ctx: &egui::Context,
         text: &str,
         pic_rect: Rect,
         sub_zone: Rect,
+        initial_word: Option<&str>,
         was_playing: bool,
     ) {
         let clean_lines = clean_subtitle_lines(text, "");
@@ -1056,13 +1231,19 @@ impl SubtitleLookupDialog {
         self.current_text = text.to_string();
         self.hud_pic_rect = Some(pic_rect);
         self.hud_sub_zone = Some(sub_zone);
-        self.selected_word = None;
-        self.hud_lookup_draft.clear();
+        if let Some(word) = initial_word.map(str::trim).filter(|w| !w.is_empty()) {
+            self.selected_word = Some(word.to_string());
+            self.hud_lookup_draft = word.to_string();
+            self.request_inline_translation(ctx, word);
+        } else {
+            self.selected_word = None;
+            self.hud_lookup_draft.clear();
+            self.request_inline_translation(ctx, &sentence);
+        }
         if was_playing {
             self.was_playing_before_hud = true;
         }
         self.should_resume = false;
-        self.request_inline_translation(ctx, &sentence);
     }
 
     /// Close the lightweight HUD and mark playback to resume if clicking the sub paused it.
@@ -1247,8 +1428,8 @@ impl SubtitleLookupDialog {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(12, 16, 24, 244))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(85, 145, 225, 135)))
+                    .fill(Color32::from_rgba_unmultiplied(skin.bg_panel.r(), skin.bg_panel.g(), skin.bg_panel.b(), 245))
+                    .stroke(Stroke::new(1.0, skin.border_light))
                     .corner_radius(CornerRadius::same(8))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 6],
@@ -1327,8 +1508,8 @@ impl SubtitleLookupDialog {
 
                             // ── Row 2: Full-Width Whole Sentence Strip & Actions ──
                             egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(18, 24, 36, 220))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(38, 52, 74)))
+                                .fill(Color32::from_rgba_unmultiplied(skin.bg_canvas.r(), skin.bg_canvas.g(), skin.bg_canvas.b(), 220))
+                                .stroke(Stroke::new(1.0, skin.border_dark))
                                 .corner_radius(CornerRadius::same(6))
                                 .inner_margin(Margin::symmetric(9, 7))
                                 .show(ui, |ui| {
@@ -1471,8 +1652,8 @@ impl SubtitleLookupDialog {
                             // ── Row 4: Full-Width Definition, Translation & Word Actions Panel ──
                             let focus_word = self.selected_word.clone();
                             egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(16, 28, 34, 224))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(42, 92, 82)))
+                                .fill(Color32::from_rgba_unmultiplied(skin.bg_toolbar.r(), skin.bg_toolbar.g(), skin.bg_toolbar.b(), 230))
+                                .stroke(Stroke::new(1.0, skin.border_light))
                                 .corner_radius(CornerRadius::same(6))
                                 .inner_margin(Margin::symmetric(9, 7))
                                 .show(ui, |ui| {
@@ -2100,5 +2281,29 @@ mod tests {
         assert_eq!(res.bilingual_terms[0].0, "adjective");
         assert!(res.synonyms.contains(&"appalling".to_string()));
         assert!(res.synonyms.contains(&"terrible".to_string()));
+    }
+
+    #[test]
+    fn locate_subtitle_words_tracks_individual_word_hits() {
+        let cfg = crate::config::AppConfig::default();
+        let vr = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let loc = locate_subtitle_words(
+            None,
+            &SubtitleLocateParams {
+                video_rect: vr,
+                video_width: 1920,
+                video_height: 1080,
+                aspect_ratio: "auto",
+                sub_text: "That girl is awful.",
+                sub_ass: "",
+                sub_play_res: (1920.0, 1080.0),
+                config: &cfg,
+            },
+        );
+        let words: Vec<&str> = loc.word_hits.iter().map(|w| w.clean.as_str()).collect();
+        assert_eq!(words, vec!["That", "girl", "is", "awful"]);
+        assert!(loc.word_hits[0].rect.max.x < loc.word_hits[3].rect.min.x);
+        let hovered = find_hovered_word(&loc.word_hits, loc.word_hits[3].rect.center());
+        assert_eq!(hovered.map(|w| w.clean.as_str()), Some("awful"));
     }
 }

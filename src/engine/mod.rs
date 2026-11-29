@@ -6,6 +6,7 @@ pub use audio_levels::*;
 pub mod audio_transform_filter;
 pub use audio_transform_filter::*;
 pub mod chapters;
+pub mod discord_rpc;
 pub mod ipc;
 pub mod lyrics;
 pub mod mediainfo;
@@ -24,6 +25,7 @@ pub mod web_remote;
 
 pub use audio_dsp::{AudioDspConfig, ChannelDownmixMode, VORTEX_EQ_PRESETS};
 pub use chapters::ChapterItem;
+pub use discord_rpc::{DiscordPlaybackSnapshot, DiscordRpcClient};
 pub use ipc::{IpcCommand, IpcServer};
 pub use lyrics::{LyricLine, LyricTrack};
 pub use parametric_eq::{FilterType, ParametricEqConfig, ParametricNode};

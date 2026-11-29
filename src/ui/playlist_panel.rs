@@ -25,13 +25,16 @@ pub enum DrawerTab {
 
 pub struct PlaylistPanel;
 
+#[derive(Default)]
 pub struct PlaylistActions {
     pub play_path: Option<PathBuf>,
     pub enqueue_path: Option<PathBuf>,
+    pub play_next_path: Option<PathBuf>,
     pub seek_to: Option<f64>,
     pub add_files: bool,
     pub add_folder: bool,
     pub add_url: bool,
+    pub save_playlist: bool,
     pub clear_playlist: bool,
     pub cycle_repeat: bool,
     pub toggle_shuffle: bool,
@@ -41,6 +44,7 @@ pub struct PlaylistActions {
     pub add_bookmark: bool,
     pub delete_bookmark_idx: Option<usize>,
     pub toggle_restore_prev: bool,
+    pub order_changed: bool,
 }
 
 fn safe_truncate(s: &str, max_chars: usize) -> String {
@@ -140,23 +144,7 @@ impl PlaylistPanel {
         sub_search: &mut String,
         restore_prev: bool,
     ) -> PlaylistActions {
-        let mut actions = PlaylistActions {
-            play_path: None,
-            enqueue_path: None,
-            seek_to: None,
-            add_files: false,
-            add_folder: false,
-            add_url: false,
-            clear_playlist: false,
-            cycle_repeat: false,
-            toggle_shuffle: false,
-            toggle_detach: false,
-            toggle_pin: false,
-            close_playlist: false,
-            add_bookmark: false,
-            delete_bookmark_idx: None,
-            toggle_restore_prev: false,
-        };
+        let mut actions = PlaylistActions::default();
 
         if browser_dir.as_os_str().is_empty() {
             *browser_dir = dirs::video_dir()
@@ -341,12 +329,13 @@ impl PlaylistPanel {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
                         let sub_tabs = [
-                            (PlaylistTab::DefaultPlaylist, format!("Default ({})", playlist.items.len())),
-                            (PlaylistTab::Favorites, format!("★ Fav ({})", playlist.favorites.len())),
+                            (PlaylistTab::DefaultPlaylist, format!("List ({})", playlist.items.len())),
+                            (PlaylistTab::Favorites, format!("★ ({})", playlist.favorites.len())),
                             (PlaylistTab::History, format!("Hist ({})", playlist.history.len())),
+                            (PlaylistTab::Smart, "Smart".to_string()),
                         ];
 
-                        let tab_w = ((ui.available_width() - 6.0) / 3.0).max(50.0);
+                        let tab_w = ((ui.available_width() - 9.0) / 4.0).max(46.0);
                         let tab_h = 22.0;
 
                         for (tab, label) in sub_tabs {
@@ -398,15 +387,57 @@ impl PlaylistPanel {
                     // Search & Filter Bar
                     render_search_input(ui, &mut playlist.search_query, "Filter playlist...");
 
+                    if playlist.active_tab == PlaylistTab::Smart {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+                            for preset in crate::playlist::SmartPreset::ALL {
+                                let is_sel = playlist.smart_preset == preset;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(preset.label())
+                                        .size(9.5)
+                                        .color(if is_sel { VortexTheme::current_skin().bg_panel } else { VortexTheme::current_skin().text_secondary }),
+                                )
+                                .fill(if is_sel { VortexTheme::current_skin().accent_primary } else { Color32::from_rgb(20, 22, 30) })
+                                .corner_radius(CornerRadius::same(4));
+                                if ui.add(btn).clicked() {
+                                    playlist.smart_preset = preset;
+                                }
+                            }
+                        });
+                    }
+
+                    if !playlist.play_next_queue.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("⏭ Up Next Queue: {} track(s)", playlist.play_next_queue.queue.len()))
+                                    .size(10.0)
+                                    .color(VortexTheme::current_skin().accent_primary)
+                                    .strong(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Clear Queue").clicked() {
+                                    playlist.play_next_queue.queue.clear();
+                                }
+                            });
+                        });
+                    }
+
                     ui.separator();
 
                     // Virtualized Track List
-                    let available_h = (ui.available_height() - 62.0).max(80.0);
+                    let queue_offset_h = if !playlist.play_next_queue.is_empty() { 22.0 } else { 0.0 }
+                        + if playlist.active_tab == PlaylistTab::Smart { 26.0 } else { 0.0 };
+                    let available_h = (ui.available_height() - 62.0 - queue_offset_h).max(80.0);
                     let mut to_remove_idx: Option<usize> = None;
                     let mut to_move_up: Option<usize> = None;
                     let mut to_move_down: Option<usize> = None;
+                    let mut drag_move: Option<(usize, usize)> = None;
                     let mut toggle_fav_path: Option<PathBuf> = None;
                     let item_h = 22.0;
+
+                    let can_drag_reorder = playlist.active_tab == PlaylistTab::DefaultPlaylist && playlist.search_query.trim().is_empty();
+                    let drag_id = egui::Id::new("vortex_playlist_drag_src");
+                    let drag_src_idx: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_id)).flatten();
 
                     let query = playlist.search_query.trim().to_lowercase();
                     let filtered_indices: Vec<usize> = match playlist.active_tab {
@@ -419,6 +450,15 @@ impl PlaylistPanel {
                         PlaylistTab::History => {
                             playlist.history.iter().enumerate()
                                 .filter(|(_, p)| query.is_empty() || p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase().contains(&query))
+                                .map(|(i, _)| i)
+                                .collect()
+                        }
+                        PlaylistTab::Smart => {
+                            playlist.items.iter().enumerate()
+                                .filter(|(_, it)| {
+                                    (query.is_empty() || it.title.to_lowercase().contains(&query))
+                                        && playlist.smart_preset.matches_item(&it.path, &it.title, it.duration_secs, &playlist.history)
+                                })
                                 .map(|(i, _)| i)
                                 .collect()
                         }
@@ -483,10 +523,17 @@ impl PlaylistPanel {
                                     }
                                 };
 
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), item_h), Sense::click());
+                                let sense = if can_drag_reorder { Sense::click_and_drag() } else { Sense::click() };
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), item_h), sense);
                                 let painter = ui.painter();
 
-                                let bg = if is_current {
+                                if can_drag_reorder && resp.drag_started() {
+                                    ui.ctx().data_mut(|d| d.insert_temp(drag_id, Some(orig_idx)));
+                                }
+
+                                let bg = if Some(orig_idx) == drag_src_idx {
+                                    Color32::from_rgb(34, 42, 62)
+                                } else if is_current {
                                     Color32::from_rgb(24, 27, 35)
                                 } else if resp.hovered() {
                                     crate::ui::theme::VortexTheme::current_skin().bg_panel
@@ -497,6 +544,22 @@ impl PlaylistPanel {
                                 };
 
                                 painter.rect_filled(rect, CornerRadius::same(2), bg);
+
+                                if can_drag_reorder {
+                                    if let Some(src_i) = drag_src_idx {
+                                        if resp.hovered() && src_i != orig_idx {
+                                            let accent = VortexTheme::current_skin().accent_primary;
+                                            let line_y = if src_i < orig_idx { rect.bottom() } else { rect.top() };
+                                            painter.line_segment(
+                                                [Pos2::new(rect.left() + 2.0, line_y), Pos2::new(rect.right() - 2.0, line_y)],
+                                                Stroke::new(2.0, accent),
+                                            );
+                                            if ui.input(|i| i.pointer.any_released()) {
+                                                drag_move = Some((src_i, orig_idx));
+                                            }
+                                        }
+                                    }
+                                }
 
                                 if is_current {
                                     painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, Color32::from_rgb(50, 58, 72)), StrokeKind::Inside);
@@ -520,7 +583,8 @@ impl PlaylistPanel {
                                     Color32::from_rgb(175, 180, 192)
                                 };
 
-                                let title_w = rect.width() - 80.0;
+                                let queued_pos = playlist.play_next_queue.queue.iter().position(|q| q == &item_path);
+                                let title_w = rect.width() - if queued_pos.is_some() { 116.0 } else { 80.0 };
                                 let truncated = safe_truncate_middle(&display_title, (title_w / 5.2).max(18.0) as usize);
                                 painter.text(
                                     Pos2::new(rect.left() + 30.0, rect.center().y),
@@ -530,6 +594,12 @@ impl PlaylistPanel {
                                     text_col,
                                 );
 
+                                if let Some(qp) = queued_pos {
+                                    let q_rect = Rect::from_min_size(Pos2::new(rect.right() - 78.0, rect.center().y - 6.0), Vec2::new(34.0, 12.0));
+                                    painter.rect_filled(q_rect, CornerRadius::same(2), Color32::from_rgb(44, 34, 14));
+                                    painter.text(q_rect.center(), Align2::CENTER_CENTER, format!("Q#{}", qp + 1), FontId::monospace(7.5), VortexTheme::current_skin().accent_primary);
+                                }
+
                                 painter.text(
                                     Pos2::new(rect.right() - 8.0, rect.center().y),
                                     Align2::RIGHT_CENTER,
@@ -538,8 +608,8 @@ impl PlaylistPanel {
                                     if is_current { Color32::WHITE } else { crate::ui::theme::VortexTheme::current_skin().text_muted },
                                 );
 
-                                if resp.double_clicked() || resp.clicked() {
-                                    if playlist.active_tab == PlaylistTab::DefaultPlaylist {
+                                if resp.double_clicked() || (resp.clicked() && !resp.dragged()) {
+                                    if matches!(playlist.active_tab, PlaylistTab::DefaultPlaylist | PlaylistTab::Smart) {
                                         playlist.current_index = Some(orig_idx);
                                     }
                                     actions.play_path = Some(item_path.clone());
@@ -548,6 +618,10 @@ impl PlaylistPanel {
                                 resp.context_menu(|ui| {
                                     if ui.button("Play Now").clicked() {
                                         actions.play_path = Some(item_path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("⏭ Play Next (Queue)").clicked() {
+                                        actions.play_next_path = Some(item_path.clone());
                                         ui.close();
                                     }
                                     let is_fav = playlist.favorites.contains(&item_path);
@@ -593,19 +667,29 @@ impl PlaylistPanel {
                             }
                         });
 
+                    if ui.input(|i| i.pointer.any_released()) {
+                        ui.ctx().data_mut(|d| d.insert_temp(drag_id, Option::<usize>::None));
+                    }
+                    if let Some((from_i, to_i)) = drag_move {
+                        playlist.move_item(from_i, to_i);
+                        actions.order_changed = true;
+                    }
                     if let Some(idx) = to_remove_idx {
                         if idx < playlist.items.len() {
                             playlist.items.remove(idx);
+                            actions.order_changed = true;
                         }
                     }
                     if let Some(idx) = to_move_up {
                         if idx > 0 && idx < playlist.items.len() {
-                            playlist.items.swap(idx, idx - 1);
+                            playlist.move_item(idx, idx - 1);
+                            actions.order_changed = true;
                         }
                     }
                     if let Some(idx) = to_move_down {
                         if idx + 1 < playlist.items.len() {
-                            playlist.items.swap(idx, idx + 1);
+                            playlist.move_item(idx, idx + 1);
+                            actions.order_changed = true;
                         }
                     }
                     if let Some(path) = toggle_fav_path {
@@ -637,6 +721,9 @@ impl PlaylistPanel {
                                     }
                                     if ui.button(egui::RichText::new("URL").size(10.5)).on_hover_text("Open network stream URL").clicked() {
                                         actions.add_url = true;
+                                    }
+                                    if ui.button(egui::RichText::new("SAVE").size(10.5)).on_hover_text("Save / Export playlist (M3U8 / DPL)").clicked() {
+                                        actions.save_playlist = true;
                                     }
                                     if ui.button(egui::RichText::new("- DEL").size(10.5)).on_hover_text("Clear all tracks").clicked() {
                                         actions.clear_playlist = true;

@@ -52,7 +52,13 @@ impl Default for BossKeyDialog {
 impl BossKeyDialog {
     pub fn new() -> Self { Self::default() }
 
-    pub fn trigger_boss_key(&mut self, player: &crate::engine::Player, ctx: &egui::Context) {
+    pub fn trigger_boss_key(
+        &mut self,
+        player: &crate::engine::Player,
+        ctx: &egui::Context,
+        parent_hwnd: isize,
+        use_tray: bool,
+    ) {
         self.is_triggered = true;
         if self.auto_mute_on_hide {
             player.set_property_bool("mute", true);
@@ -61,7 +67,15 @@ impl BossKeyDialog {
             player.set_property_bool("pause", true);
         }
         match self.action {
-            BossKeyAction::MinimizeToTray | BossKeyAction::MinimizeWindow => {
+            BossKeyAction::MinimizeToTray => {
+                if use_tray && parent_hwnd != 0 {
+                    crate::platform::hide_window_to_tray(parent_hwnd);
+                    self.status_message = "Hidden to Notification Tray & Muted.".to_string();
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+            }
+            BossKeyAction::MinimizeWindow => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             BossKeyAction::ClosePlayer => {

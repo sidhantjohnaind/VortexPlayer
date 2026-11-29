@@ -38,6 +38,8 @@ pub enum IpcCommand {
     ToggleMute,
     SetSpeed(f64),
     OpenFile(String),
+    EnqueueFile(String),
+    FocusWindow,
     OpenUrl(String),
     NextTrack,
     PrevTrack,
@@ -52,27 +54,39 @@ pub enum IpcCommand {
 pub struct IpcServer {
     pub receiver: Receiver<IpcCommand>,
     running: Arc<AtomicBool>,
+    repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
 }
 
 impl IpcServer {
+    pub const IPC_TCP_ADDR: &'static str = "127.0.0.1:42120";
+
     pub fn start() -> Self {
+        Self::start_with_ipc(true)
+    }
+
+    pub fn start_with_ipc(enable_single_instance_listener: bool) -> Self {
         let (tx, rx) = channel::<IpcCommand>();
         let running = Arc::new(AtomicBool::new(true));
+        let repaint_ctx = Arc::new(std::sync::Mutex::new(None));
 
-        #[cfg(windows)]
-        {
-            let tx_pipe = tx.clone();
-            let running_pipe = Arc::clone(&running);
+        if enable_single_instance_listener {
+            #[cfg(windows)]
+            {
+                let tx_pipe = tx.clone();
+                let running_pipe = Arc::clone(&running);
+                let ctx_pipe = Arc::clone(&repaint_ctx);
+                thread::spawn(move || {
+                    Self::listen_named_pipe(tx_pipe, running_pipe, ctx_pipe);
+                });
+            }
+
+            let tx_tcp = tx.clone();
+            let running_tcp = Arc::clone(&running);
+            let ctx_tcp = Arc::clone(&repaint_ctx);
             thread::spawn(move || {
-                Self::listen_named_pipe(tx_pipe, running_pipe);
+                Self::listen_tcp(tx_tcp, running_tcp, ctx_tcp);
             });
         }
-
-        let tx_tcp = tx.clone();
-        let running_tcp = Arc::clone(&running);
-        thread::spawn(move || {
-            Self::listen_tcp(tx_tcp, running_tcp);
-        });
 
         let tx_web = tx;
         crate::engine::web_remote::WebRemoteServer::start(9876, tx_web);
@@ -80,7 +94,77 @@ impl IpcServer {
         Self {
             receiver: rx,
             running,
+            repaint_ctx,
         }
+    }
+
+    pub fn set_repaint_ctx(&self, ctx: eframe::egui::Context) {
+        if let Ok(mut guard) = self.repaint_ctx.lock() {
+            *guard = Some(ctx);
+        }
+    }
+
+    pub fn is_primary_instance_active() -> bool {
+        let addr: std::net::SocketAddr = match Self::IPC_TCP_ADDR.parse() {
+            Ok(a) => a,
+            Err(_) => return false,
+        };
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(180)).is_ok()
+    }
+
+    /// Forward CLI/Explorer files and a focus request to an already running instance.
+    /// Returns `true` if a running instance accepted the request.
+    pub fn try_forward_files_to_running(files: &[String], enqueue: bool) -> bool {
+        use std::io::{Read, Write};
+        use std::net::{SocketAddr, TcpStream};
+
+        let addr: SocketAddr = match Self::IPC_TCP_ADDR.parse() {
+            Ok(a) => a,
+            Err(_) => return false,
+        };
+
+        let send_rpc = |method: &str, path: Option<&str>| -> bool {
+            let Ok(mut stream) = TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(220)) else {
+                return false;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(500)));
+            let payload = match path {
+                Some(p) => serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": method,
+                    "params": { "path": p }
+                }),
+                None => serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": method,
+                }),
+            };
+            let body = payload.to_string();
+            if stream.write_all(body.as_bytes()).is_err() {
+                return false;
+            }
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            let mut ack = [0u8; 256];
+            matches!(stream.read(&mut ack), Ok(n) if n > 0)
+        };
+
+        if !send_rpc("focus_window", None) {
+            return false;
+        }
+
+        for (idx, file_path) in files.iter().enumerate() {
+            let method = if !enqueue && idx == 0 {
+                "open_file"
+            } else {
+                "enqueue_file"
+            };
+            let _ = send_rpc(method, Some(file_path));
+        }
+
+        true
     }
 
     pub fn poll_command(&self) -> Option<IpcCommand> {
@@ -149,6 +233,14 @@ impl IpcServer {
                             .or_else(|| p.get(0).and_then(|v| v.as_str()))
                     }).map(|s| IpcCommand::OpenFile(s.to_string()))
                 }
+                "enqueue_file" | "add_file" => {
+                    req.params.as_ref().and_then(|p| {
+                        p.get("path")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| p.get(0).and_then(|v| v.as_str()))
+                    }).map(|s| IpcCommand::EnqueueFile(s.to_string()))
+                }
+                "focus_window" | "raise" => Some(IpcCommand::FocusWindow),
                 "load_url" | "open_url" => {
                     req.params.as_ref().and_then(|p| {
                         p.get("url")
@@ -205,7 +297,11 @@ impl IpcServer {
     }
 
     #[cfg(windows)]
-    fn listen_named_pipe(tx: Sender<IpcCommand>, running: Arc<AtomicBool>) {
+    fn listen_named_pipe(
+        tx: Sender<IpcCommand>,
+        running: Arc<AtomicBool>,
+        repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
+    ) {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
 
@@ -297,6 +393,11 @@ impl IpcServer {
                     if success != 0 && bytes_read > 0 {
                         if let Ok(text) = std::str::from_utf8(&buffer[..bytes_read as usize]) {
                             let response_json = Self::handle_json_rpc(text, &tx);
+                            if let Ok(guard) = repaint_ctx.lock() {
+                                if let Some(ref c) = *guard {
+                                    c.request_repaint();
+                                }
+                            }
                             if !response_json.is_empty() {
                                 let mut bytes_written = 0u32;
                                 WriteFile(
@@ -316,11 +417,15 @@ impl IpcServer {
         }
     }
 
-    fn listen_tcp(tx: Sender<IpcCommand>, running: Arc<AtomicBool>) {
+    fn listen_tcp(
+        tx: Sender<IpcCommand>,
+        running: Arc<AtomicBool>,
+        repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
+    ) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
-        if let Ok(listener) = TcpListener::bind("127.0.0.1:42120") {
+        if let Ok(listener) = TcpListener::bind(Self::IPC_TCP_ADDR) {
             let _ = listener.set_nonblocking(true);
             while running.load(Ordering::Relaxed) {
                 if let Ok((mut stream, _)) = listener.accept() {
@@ -329,6 +434,11 @@ impl IpcServer {
                         if n > 0 {
                             if let Ok(text) = std::str::from_utf8(&buf[..n]) {
                                 let resp = Self::handle_json_rpc(text, &tx);
+                                if let Ok(guard) = repaint_ctx.lock() {
+                                    if let Some(ref c) = *guard {
+                                        c.request_repaint();
+                                    }
+                                }
                                 let _ = stream.write_all(resp.as_bytes());
                             }
                         }
@@ -336,6 +446,26 @@ impl IpcServer {
                 }
                 thread::sleep(std::time::Duration::from_millis(50));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_rpc_dispatches_enqueue_and_focus() {
+        let (tx, rx) = channel();
+        let r1 = IpcServer::handle_json_rpc(r#"{"jsonrpc":"2.0","id":1,"method":"focus_window"}"#, &tx);
+        assert!(r1.contains("focus_window"));
+        let r2 = IpcServer::handle_json_rpc(r#"{"jsonrpc":"2.0","id":2,"method":"enqueue_file","params":{"path":"C:\\a.mkv"}}"#, &tx);
+        assert!(r2.contains("enqueue_file"));
+
+        assert!(matches!(rx.recv().unwrap(), IpcCommand::FocusWindow));
+        match rx.recv().unwrap() {
+            IpcCommand::EnqueueFile(p) => assert_eq!(p, "C:\\a.mkv"),
+            other => panic!("unexpected cmd: {:?}", other),
         }
     }
 }

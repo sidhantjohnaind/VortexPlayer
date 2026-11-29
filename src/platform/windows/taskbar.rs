@@ -395,6 +395,11 @@ unsafe extern "system" fn thumbbar_subclass_proc(
         }
     }
 
+    if msg == super::tray::WM_TRAY_CALLBACK {
+        super::tray::handle_tray_message(hwnd, lparam);
+        return 0;
+    }
+
     // 2. Suppress Windows 11 system accent border (blue outline when active/moving)
     if msg == WM_NCACTIVATE {
         apply_border_suppression(hwnd);
@@ -647,7 +652,7 @@ impl IconCanvas {
 }
 
 #[cfg(windows)]
-unsafe fn create_hicon_from_rgba(width: u32, height: u32, rgba: &[u8]) -> *mut std::ffi::c_void {
+pub(crate) unsafe fn create_hicon_from_rgba(width: u32, height: u32, rgba: &[u8]) -> *mut std::ffi::c_void {
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 

@@ -134,3 +134,46 @@ pub unsafe fn mark_fullscreen_window(_hwnd: isize, _fullscreen: bool) {}
 pub fn set_native_fullscreen_state(_v: bool) {}
 pub fn is_native_fullscreen() -> bool { false }
 pub fn set_window_corner_style(_style: &str) {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ToggleShowHide,
+    ShowWindow,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    ToggleMute,
+    OpenPreferences,
+    Quit,
+}
+
+pub fn init_tray(_hwnd: isize, _enabled: bool) {}
+pub fn set_tray_enabled(_hwnd: isize, _enabled: bool) {}
+pub fn update_tray_tooltip(_tip: &str) {}
+pub fn remove_tray() {}
+pub fn hide_window_to_tray(_hwnd: isize) {}
+pub fn restore_window_from_tray(_hwnd: isize) {}
+pub fn is_hidden_in_tray() -> bool { false }
+pub fn poll_tray_commands() -> Vec<TrayCommand> { Vec::new() }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssocCategory {
+    Video,
+    Audio,
+    Playlists,
+    All,
+}
+
+pub const VIDEO_EXTENSIONS: &[&str] = &[".mkv", ".mp4", ".avi", ".mov", ".webm"];
+pub const AUDIO_EXTENSIONS: &[&str] = &[".mp3", ".flac", ".wav", ".aac", ".ogg"];
+pub const PLAYLIST_EXTENSIONS: &[&str] = &[".m3u", ".m3u8", ".dpl", ".pls"];
+
+pub fn register_file_associations(_category: AssocCategory) -> Result<usize, String> {
+    Err("File association registration is only implemented on Windows".to_string())
+}
+
+pub fn unregister_file_associations() -> Result<(), String> {
+    Err("File association unregistration is only implemented on Windows".to_string())
+}
+
+pub fn open_windows_default_apps() {}

@@ -2,16 +2,39 @@
 
 #![allow(dead_code)]
 
-use super::theme::VortexTheme;
+use super::theme::{SkinColors, VortexTheme};
 use crate::config::{AppConfig, DoubleClickAction, PlaylistEndAction, ThemeMode};
 use crate::engine::audio_dsp::{FREQS, VORTEX_EQ_PRESETS};
 use crate::engine::shaders::{Anime4kPreset, VideoScaler};
 use crate::engine::surround_eq::{ChannelId, SURROUND_EQ_FREQS, SURROUND_EQ_LABELS};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use std::collections::HashSet;
 
-/// Modern Fluent-style Animated Toggle Switch
+#[inline]
+pub fn contrast_text_on(bg: Color32) -> Color32 {
+    let luma = 0.299 * (bg.r() as f32) + 0.587 * (bg.g() as f32) + 0.114 * (bg.b() as f32);
+    if luma > 145.0 {
+        Color32::from_rgb(18, 20, 26)
+    } else {
+        Color32::WHITE
+    }
+}
+
+#[inline]
+pub fn row_divider(ui: &mut egui::Ui, skin: &SkinColors) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 6.0), Sense::hover());
+    let y = rect.center().y;
+    ui.painter().line_segment(
+        [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+        Stroke::new(1.0, skin.border_dark),
+    );
+}
+
+/// Modern Animated Pill Toggle Switch (100% skin-tokenized)
 pub fn fluent_switch(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
-    let desired_size = Vec2::new(38.0, 20.0);
+    let skin = VortexTheme::current_skin();
+    let desired_size = Vec2::new(40.0, 20.0);
     let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
     if response.clicked() {
         *value = !*value;
@@ -20,63 +43,82 @@ pub fn fluent_switch(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let how_on = ui.ctx().animate_bool(response.id, *value);
         let track_color = if *value {
-            VortexTheme::current_skin().accent_primary
+            if response.hovered() {
+                skin.accent_bright
+            } else {
+                skin.accent_primary
+            }
         } else if response.hovered() {
-            Color32::from_rgb(55, 60, 75)
+            skin.bg_btn_hover
         } else {
-            Color32::from_rgb(38, 42, 54)
+            skin.bg_btn
+        };
+        let border_color = if *value {
+            skin.accent_bright
+        } else if response.hovered() {
+            skin.border_light
+        } else {
+            skin.border_dark
         };
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(10), track_color);
-        painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, Color32::from_rgb(60, 66, 84)), StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, border_color), StrokeKind::Inside);
         let radius = 7.0;
         let x = egui::lerp((rect.min.x + 10.0)..=(rect.max.x - 10.0), how_on);
         let center = Pos2::new(x, rect.center().y);
         let knob_color = if *value {
-            crate::ui::theme::VortexTheme::current_skin().bg_panel
+            contrast_text_on(skin.accent_primary)
         } else {
-            Color32::from_rgb(215, 220, 235)
+            skin.text_primary
         };
         painter.circle_filled(center, radius, knob_color);
     }
     response
 }
 
-/// Modern Fluent Settings Card Container
+/// Elevated Settings Group Card Container (using active skin panel surface)
 pub fn settings_card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let skin = VortexTheme::current_skin();
     egui::Frame::new()
-        .fill(crate::ui::theme::VortexTheme::current_skin().bg_canvas)
-        .stroke(Stroke::new(1.0, Color32::from_rgb(32, 36, 48)))
+        .fill(skin.bg_panel)
+        .stroke(Stroke::new(1.0, skin.border_dark))
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(16, 12))
+        .inner_margin(Margin::symmetric(16, 13))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             add_contents(ui)
         })
         .inner
 }
 
-/// Modern Fluent Settings Row (Title + Description on Left, Control on Right)
+/// Bounded Settings Row: clean wrapped text column on left, crisp right-aligned control on right
 pub fn settings_row<R>(
     ui: &mut egui::Ui,
     title: &str,
     description: &str,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    let skin = VortexTheme::current_skin();
+    let avail_w = ui.available_width();
+    let left_max_w = (avail_w * 0.56).clamp(150.0, 440.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+            ui.set_max_width(left_max_w);
+            ui.add(egui::Label::new(RichText::new(title).size(12.8).strong().color(skin.text_primary)).wrap());
             if !description.is_empty() {
-                ui.label(RichText::new(description).size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                ui.add(egui::Label::new(RichText::new(description).size(10.8).color(skin.text_muted)).wrap());
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             control(ui)
-        }).inner
-    }).inner
+        })
+        .inner
+    })
+    .inner
 }
 
-/// Modern Fluent Settings Row with modified indicator dot and 1-click Reset button
+/// Bounded Settings Row with modified dot indicator and 1-click Reset button
 pub fn settings_row_resettable<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -85,19 +127,23 @@ pub fn settings_row_resettable<R>(
     mut on_reset: impl FnMut(),
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    let skin = VortexTheme::current_skin();
+    let avail_w = ui.available_width();
+    let left_max_w = (avail_w * 0.56).clamp(150.0, 440.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
+            ui.set_max_width(left_max_w);
             ui.horizontal(|ui| {
                 if is_modified {
                     let (resp, painter) = ui.allocate_painter(Vec2::new(7.0, 7.0), Sense::hover());
-                    painter.circle_filled(resp.rect.center(), 2.5, VortexTheme::current_skin().accent_primary);
+                    painter.circle_filled(resp.rect.center(), 2.5, skin.accent_primary);
                 }
-                ui.label(RichText::new(title).size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+                ui.add(egui::Label::new(RichText::new(title).size(12.8).strong().color(skin.text_primary)).wrap());
                 if is_modified {
                     let reset_btn = ui.add(
-                        egui::Button::new(RichText::new("↺").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted))
+                        egui::Button::new(RichText::new("↺").size(11.0).color(skin.text_muted))
                             .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
+                            .stroke(Stroke::NONE),
                     );
                     if reset_btn.on_hover_text("Reset this setting to default").clicked() {
                         on_reset();
@@ -105,39 +151,57 @@ pub fn settings_row_resettable<R>(
                 }
             });
             if !description.is_empty() {
-                ui.label(RichText::new(description).size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                ui.add(egui::Label::new(RichText::new(description).size(10.8).color(skin.text_muted)).wrap());
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             control(ui)
-        }).inner
-    }).inner
+        })
+        .inner
+    })
+    .inner
 }
 
 pub fn recommended_badge(ui: &mut egui::Ui) {
-    ui.label(
-        RichText::new(" RECOMMENDED ")
-            .size(9.5)
-            .strong()
-            .color(Color32::from_rgb(40, 210, 120))
-            .background_color(Color32::from_rgb(16, 42, 28))
-    );
+    let skin = VortexTheme::current_skin();
+    egui::Frame::new()
+        .fill(skin.accent_primary.gamma_multiply(0.16))
+        .stroke(Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.65)))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new("RECOMMENDED").size(9.0).strong().color(skin.accent_bright));
+        });
 }
 
 pub fn info_tooltip(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new("ℹ").size(11.5).color(Color32::from_rgb(140, 150, 180)))
+    let skin = VortexTheme::current_skin();
+    ui.label(RichText::new("i").size(11.0).strong().color(skin.text_muted))
         .on_hover_text(text);
 }
 
-/// Section title and subtitle header
+/// Crisp Section Header with two-tone breadcrumb, title, subtitle, and subtle hairline rule
 pub fn section_header(ui: &mut egui::Ui, breadcrumb: &str, title: &str, description: &str) {
-    ui.label(RichText::new(breadcrumb).size(10.5).color(Color32::from_rgb(130, 136, 155)));
-    ui.add_space(1.0);
-    ui.label(RichText::new(title).size(18.0).strong().color(Color32::WHITE));
-    if !description.is_empty() {
-        ui.label(RichText::new(description).size(11.5).color(Color32::from_rgb(145, 152, 172)));
+    let skin = VortexTheme::current_skin();
+    if let Some((cat, sub)) = breadcrumb.split_once('›') {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.label(RichText::new(cat.trim()).size(10.5).color(skin.text_muted));
+            ui.label(RichText::new("/").size(10.5).color(skin.text_muted));
+            ui.label(RichText::new(sub.trim()).size(10.5).strong().color(skin.accent_primary));
+        });
+    } else {
+        ui.label(RichText::new(breadcrumb).size(10.5).color(skin.accent_primary));
     }
-    ui.add_space(8.0);
+    ui.add_space(2.0);
+    ui.label(RichText::new(title).size(19.0).strong().color(skin.text_primary));
+    if !description.is_empty() {
+        ui.add_space(1.0);
+        ui.add(egui::Label::new(RichText::new(description).size(11.5).color(skin.text_secondary)).wrap());
+    }
+    ui.add_space(4.0);
+    row_divider(ui, &skin);
+    ui.add_space(4.0);
 }
 
 pub fn append_lang_tags(target: &mut String, tags: &str) {
@@ -181,12 +245,13 @@ pub fn color_to_hex(c: Color32) -> String {
 }
 
 pub fn render_subtitle_preview(ui: &mut egui::Ui, config: &AppConfig) {
+    let skin = VortexTheme::current_skin();
     ui.add_space(2.0);
     settings_card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Live Subtitle Preview").size(11.5).strong().color(Color32::from_rgb(215, 220, 235)));
+            ui.label(RichText::new("Live Subtitle Preview").size(11.5).strong().color(skin.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("Real-time rendering sample").size(10.5).color(Color32::from_rgb(130, 136, 155)));
+                ui.label(RichText::new("Real-time rendering sample").size(10.5).color(skin.text_muted));
             });
         });
         ui.add_space(4.0);
@@ -196,9 +261,8 @@ pub fn render_subtitle_preview(ui: &mut egui::Ui, config: &AppConfig) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(preview_w, preview_h), Sense::hover());
 
         let painter = ui.painter();
-        // Cinematic dark gradient background simulating a video player scene
-        painter.rect_filled(rect, CornerRadius::same(6), crate::ui::theme::VortexTheme::current_skin().bg_panel);
-        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(38, 42, 58)), StrokeKind::Inside);
+        painter.rect_filled(rect, CornerRadius::same(6), skin.bg_canvas);
+        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, skin.border_dark), StrokeKind::Inside);
 
         let sample_text = "The quick brown fox jumps over the lazy dog";
         let sub_color = parse_hex_color(&config.subtitle_color);
@@ -259,12 +323,13 @@ pub fn render_subtitle_preview(ui: &mut egui::Ui, config: &AppConfig) {
 }
 
 pub fn render_osd_preview(ui: &mut egui::Ui, config: &AppConfig) {
+    let skin = VortexTheme::current_skin();
     ui.add_space(2.0);
     settings_card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Live On-Screen Display (OSD) Preview").size(11.5).strong().color(Color32::from_rgb(215, 220, 235)));
+            ui.label(RichText::new("Live On-Screen Display (OSD) Preview").size(11.5).strong().color(skin.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("y = 48px below Top Bar").size(10.5).color(Color32::from_rgb(130, 136, 155)));
+                ui.label(RichText::new("y = 48px below Top Bar").size(10.5).color(skin.text_muted));
             });
         });
         ui.add_space(4.0);
@@ -274,36 +339,34 @@ pub fn render_osd_preview(ui: &mut egui::Ui, config: &AppConfig) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(preview_w, preview_h), Sense::hover());
         let painter = ui.painter();
 
-        // Dark simulated video backdrop
-        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(12, 14, 20));
-        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(34, 38, 52)), StrokeKind::Inside);
+        painter.rect_filled(rect, CornerRadius::same(6), skin.bg_canvas);
+        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, skin.border_dark), StrokeKind::Inside);
 
-        // Top bar mock line
         let bar_rect = Rect::from_min_size(rect.left_top(), Vec2::new(preview_w, 16.0));
-        painter.rect_filled(bar_rect, CornerRadius::ZERO, Color32::from_rgb(20, 22, 30));
-        painter.text(bar_rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, "▶ VortexPlayer - BigBuckBunny_4K.mkv", FontId::proportional(9.5), Color32::from_rgb(160, 165, 185));
+        painter.rect_filled(bar_rect, CornerRadius::ZERO, skin.bg_titlebar);
+        painter.text(bar_rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, "VortexPlayer - BigBuckBunny_4K.mkv", FontId::proportional(9.5), skin.text_secondary);
 
-        // OSD Pill positioned below the top bar
         let font_sz = (config.osd_font_size * 0.75).clamp(11.0, 20.0);
-        let pill_text = "🔊 Volume 80%";
+        let pill_text = "Volume 80%";
         let pill_w = 115.0;
         let pill_h = font_sz + 8.0;
         let pill_center = Pos2::new(rect.center().x, rect.top() + 24.0 + (pill_h / 2.0));
         let pill_rect = Rect::from_center_size(pill_center, Vec2::new(pill_w, pill_h));
 
-        painter.rect_filled(pill_rect, CornerRadius::same((pill_h / 2.0) as u8), Color32::from_rgba_unmultiplied(22, 26, 38, 220));
-        painter.rect_stroke(pill_rect, CornerRadius::same((pill_h / 2.0) as u8), Stroke::new(1.0, Color32::from_rgb(60, 75, 110)), StrokeKind::Inside);
-        painter.text(pill_center, Align2::CENTER_CENTER, pill_text, FontId::proportional(font_sz), Color32::WHITE);
+        painter.rect_filled(pill_rect, CornerRadius::same((pill_h / 2.0) as u8), skin.bg_toolbar.gamma_multiply(0.92));
+        painter.rect_stroke(pill_rect, CornerRadius::same((pill_h / 2.0) as u8), Stroke::new(1.0, skin.border_light), StrokeKind::Inside);
+        painter.text(pill_center, Align2::CENTER_CENTER, pill_text, FontId::proportional(font_sz), skin.text_primary);
     });
 }
 
 pub fn render_color_tuning_preview(ui: &mut egui::Ui, config: &AppConfig) {
+    let skin = VortexTheme::current_skin();
     ui.add_space(2.0);
     settings_card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Live Video Tone & Color Calibration Preview").size(11.5).strong().color(Color32::from_rgb(215, 220, 235)));
+            ui.label(RichText::new("Live Video Tone & Color Calibration Preview").size(11.5).strong().color(skin.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("Real-time shader emulation").size(10.5).color(Color32::from_rgb(130, 136, 155)));
+                ui.label(RichText::new("Real-time shader emulation").size(10.5).color(skin.text_muted));
             });
         });
         ui.add_space(4.0);
@@ -313,8 +376,8 @@ pub fn render_color_tuning_preview(ui: &mut egui::Ui, config: &AppConfig) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(preview_w, preview_h), Sense::hover());
         let painter = ui.painter();
 
-        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 10, 14));
-        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(34, 38, 52)), StrokeKind::Inside);
+        painter.rect_filled(rect, CornerRadius::same(6), skin.bg_canvas);
+        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, skin.border_dark), StrokeKind::Inside);
 
         let b_factor = (config.video_brightness / 100.0) as f32;
         let c_factor = (config.video_contrast / 100.0) as f32;
@@ -375,6 +438,13 @@ pub struct SearchEntry {
 
 pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "General", sub_category: "Basic & Startup", title: "Theme Palette & Skin", description: "Aesthetic color theme for all window frames and dialogs", keywords: "theme dark light fluent skin appearance color" },
+    SearchEntry { category: "General", sub_category: "System, Tray & Associations", title: "Single-Instance Mode & Multi-Window", description: "Reuse running window when opening files (like PotPlayer) or allow multiple instances", keywords: "single instance multiple window enqueue potplayer explorer" },
+    SearchEntry { category: "General", sub_category: "System, Tray & Associations", title: "Windows System Tray & Minimize on Close", description: "Show tray icon in Windows notification area and minimize on window close", keywords: "tray notification icon minimize close background hide" },
+    SearchEntry { category: "General", sub_category: "System, Tray & Associations", title: "Windows File Associations", description: "Register MKV, MP4, FLAC, MP3, M3U, DPL formats and Explorer Enqueue menu", keywords: "file association default player extension mkv mp4 flac registry windows" },
+    SearchEntry { category: "General", sub_category: "System, Tray & Associations", title: "Discord Rich Presence", description: "Broadcast now-playing media status and progress to Discord", keywords: "discord rpc rich presence status privacy" },
+    SearchEntry { category: "General", sub_category: "Keyboard Shortcuts", title: "Keyboard Shortcuts & Keybinder", description: "Search and customize playback, subtitle, audio, and window shortcuts", keywords: "keyboard shortcut hotkey keybind rebind cheat sheet" },
+    SearchEntry { category: "Audio", sub_category: "Soxr Resampling & ReplayGain", title: "ReplayGain Mode & Preamp Gain", description: "Track/album loudness normalization and dB preamp boost", keywords: "replaygain preamp gain volume loudness track album" },
+    SearchEntry { category: "Advanced", sub_category: "Streaming & yt-dlp Auth", title: "yt-dlp Cookies, SponsorBlock & Proxy", description: "Pass cookies.txt for signed-in streams, mark SponsorBlock segments, and set HTTP proxy", keywords: "ytdl yt-dlp youtube cookies sponsorblock proxy user-agent format" },
     SearchEntry { category: "General", sub_category: "Basic & Startup", title: "Auto-Resume Playback", description: "Remember and seek to last played timestamp upon opening media", keywords: "resume remember timestamp position seek auto" },
     SearchEntry { category: "General", sub_category: "Basic & Startup", title: "Auto-Queue Neighboring Episodes", description: "Scan folder for next sequential episodes and queue them", keywords: "playlist next episode binge anime series queue" },
     SearchEntry { category: "General", sub_category: "Power & Performance", title: "Prevent System Sleep During Video", description: "Keep display awake and prevent computer standby", keywords: "sleep standby screen saver suspend power" },
@@ -462,6 +532,7 @@ pub struct PreferencesDialog {
     pub active_category: String,
     pub active_sub_category: String,
     pub search_query: String,
+    pub expanded_categories: HashSet<String>,
     pub new_preset_name: String,
     pub is_naming_preset: bool,
     pub save_feedback_time: f64,
@@ -469,14 +540,21 @@ pub struct PreferencesDialog {
     pub backup_config: Option<AppConfig>,
     pub eq_channel_tab: usize,
     pub open_floating_surround_eq: bool,
+    pub assoc_status_msg: String,
+    pub assoc_status_is_err: bool,
+    pub open_shortcut_editor_requested: bool,
+    pub shortcut_editor: crate::ui::shortcuts_dialog::ShortcutEditorState,
 }
 
 impl Default for PreferencesDialog {
     fn default() -> Self {
+        let mut expanded = HashSet::new();
+        expanded.insert("General".to_string());
         Self {
             active_category: "General".to_string(),
             active_sub_category: "Basic & Startup".to_string(),
             search_query: String::new(),
+            expanded_categories: expanded,
             new_preset_name: String::new(),
             is_naming_preset: false,
             save_feedback_time: 0.0,
@@ -484,6 +562,10 @@ impl Default for PreferencesDialog {
             backup_config: None,
             eq_channel_tab: 0,
             open_floating_surround_eq: false,
+            assoc_status_msg: String::new(),
+            assoc_status_is_err: false,
+            open_shortcut_editor_requested: false,
+            shortcut_editor: Default::default(),
         }
     }
 }
@@ -491,6 +573,79 @@ impl Default for PreferencesDialog {
 impl PreferencesDialog {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn apply_quick_profile(
+        &mut self,
+        profile_id: &str,
+        config: &mut AppConfig,
+        player: Option<&crate::engine::Player>,
+        now_time: f64,
+    ) {
+        match profile_id {
+            "gpu" => {
+                config.hardware_decoding = "d3d11va-copy".to_string();
+                config.cache_demuxer_sec = 20.0;
+                config.cache_demuxer_mb = 64;
+                config.video_deband = true;
+                config.video_sharpen = 0.4;
+                config.video_sync_mode = "display-resample".to_string();
+                config.framedrop_mode = "vo".to_string();
+                if let Some(p) = player {
+                    p.set_hwdec("d3d11va-copy");
+                    p.set_property_string("deband", "yes");
+                }
+                self.feedback_message = "Dedicated GPU profile applied".to_string();
+            }
+            "battery" => {
+                config.hardware_decoding = "auto-copy".to_string();
+                config.cache_demuxer_sec = 8.0;
+                config.cache_demuxer_mb = 24;
+                config.video_deband = false;
+                config.video_sharpen = 0.0;
+                config.video_sync_mode = "audio".to_string();
+                config.framedrop_mode = "nonref".to_string();
+                if let Some(p) = player {
+                    p.set_hwdec("auto-copy");
+                    p.set_property_string("deband", "no");
+                }
+                self.feedback_message = "Battery Saver profile applied".to_string();
+            }
+            "hifi" => {
+                config.audio_channels = "2.0".to_string();
+                config.wasapi_exclusive = true;
+                config.audio_normalize = false;
+                config.eq_enabled = false;
+                if let Some(p) = player {
+                    p.set_wasapi_exclusive(true);
+                    p.set_audio_channels("stereo");
+                }
+                self.feedback_message = "Audiophile Hi-Fi profile applied".to_string();
+            }
+            "anime" => {
+                config.video_deband = true;
+                config.video_sharpen = 0.5;
+                config.subtitle_color = "#FFE600".to_string();
+                config.subtitle_outline_width = 3.0;
+                config.subtitle_bold = true;
+                config.subtitle_ass_override = "scale".to_string();
+                if let Some(p) = player {
+                    p.set_property_string("deband", "yes");
+                    p.apply_all_subtitle_settings(config);
+                }
+                self.feedback_message = "Anime & Clear Art profile applied".to_string();
+            }
+            _ => {
+                *config = AppConfig::default();
+                if let Some(p) = player {
+                    p.apply_all_subtitle_settings(config);
+                    p.set_hwdec(&config.hardware_decoding);
+                }
+                self.feedback_message = "Factory defaults restored".to_string();
+            }
+        }
+        let _ = config.save();
+        self.save_feedback_time = now_time;
     }
 
     pub fn render(&mut self, ctx: &egui::Context, is_open: &mut bool, config: &mut AppConfig, player: Option<&crate::engine::Player>) {
@@ -503,15 +658,18 @@ impl PreferencesDialog {
             self.backup_config = Some(config.clone());
         }
 
-        let mut should_close = false;
+        self.expanded_categories.insert(self.active_category.clone());
 
-        egui::Window::new("⚙ Preferences Studio (F5)")
+        let mut should_close = false;
+        let skin = VortexTheme::current_skin();
+
+        egui::Window::new("Preferences (F5)")
             .id(egui::Id::new("vortex_preferences_studio_window"))
             .open(is_open)
             .default_pos(ctx.content_rect().center())
             .pivot(egui::Align2::CENTER_CENTER)
-            .default_size([940.0, 680.0])
-            .min_size([640.0, 480.0])
+            .default_size([980.0, 680.0])
+            .min_size([680.0, 480.0])
             .resizable(true)
             .collapsible(false)
             .vscroll(false)
@@ -519,264 +677,265 @@ impl PreferencesDialog {
             .order(egui::Order::Foreground)
             .frame(
                 egui::Frame::new()
-                    .fill(crate::ui::theme::VortexTheme::current_skin().bg_canvas)
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 70)))
+                    .fill(skin.bg_canvas)
+                    .stroke(Stroke::new(1.0, skin.border_light))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::same(14))
                     .shadow(egui::Shadow {
-                        offset: [0, 8],
-                        blur: 24,
+                        offset: [0, 10],
+                        blur: 28,
                         spread: 2,
-                        color: Color32::from_black_alpha(200),
+                        color: Color32::from_black_alpha(190),
                     }),
             )
             .show(ctx, |ui| {
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if self.shortcut_editor.capturing_action_id.is_none()
+                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
                     should_close = true;
                 }
-                    // Top Modern Search Bar Capsule
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(10, 10, 14))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(36, 40, 52)))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("🔍").size(13.0).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.search_query)
-                                        .hint_text("Search settings and options (e.g. decoder, subtitles, equalizer, hotkeys, buffers)...")
-                                        .frame(egui::Frame::NONE)
-                                        .desired_width(ui.available_width() - 36.0),
+
+                // Harmonize internal widget styling with the active theme skin
+                {
+                    let visuals = ui.visuals_mut();
+                    visuals.slider_trailing_fill = true;
+                    visuals.widgets.inactive.bg_fill = skin.bg_btn;
+                    visuals.widgets.inactive.weak_bg_fill = skin.bg_btn;
+                    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, skin.border_dark);
+                    visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+                    visuals.widgets.hovered.bg_fill = skin.bg_btn_hover;
+                    visuals.widgets.hovered.weak_bg_fill = skin.bg_btn_hover;
+                    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, skin.border_light);
+                    visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
+                    visuals.widgets.active.bg_fill = skin.bg_btn_active;
+                    visuals.widgets.active.corner_radius = CornerRadius::same(5);
+                    visuals.selection.bg_fill = skin.accent_primary.gamma_multiply(0.35);
+                    visuals.selection.stroke = Stroke::new(1.0, skin.accent_primary);
+                }
+
+                // ── Single Unified Header Bar (Title + Search Pill + Quick Profiles Menu) ──
+                egui::Frame::new()
+                    .fill(skin.bg_titlebar)
+                    .stroke(Stroke::new(1.0, skin.border_dark))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+
+                            ui.label(RichText::new("Settings").size(14.0).strong().color(skin.text_primary));
+                            egui::Frame::new()
+                                .fill(skin.accent_primary.gamma_multiply(0.16))
+                                .stroke(Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.45)))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(config.theme_mode.display_name()).size(10.0).color(skin.accent_bright));
+                                });
+
+                            // Search Input Pill
+                            let search_w = (ui.available_width() - 185.0).clamp(180.0, 380.0);
+                            egui::Frame::new()
+                                .fill(skin.bg_canvas)
+                                .stroke(Stroke::new(1.0, skin.border_dark))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.set_width(search_w);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.label(RichText::new("Find:").size(10.5).strong().color(skin.text_muted));
+                                        let edit_w = if self.search_query.is_empty() {
+                                            ui.available_width() - 4.0
+                                        } else {
+                                            (ui.available_width() - 26.0).max(60.0)
+                                        };
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.search_query)
+                                                .hint_text("Search decoder, subtitles, audio, hotkeys...")
+                                                .frame(egui::Frame::NONE)
+                                                .desired_width(edit_w),
+                                        );
+                                        if !self.search_query.is_empty() && ui.small_button("✕").clicked() {
+                                            self.search_query.clear();
+                                        }
+                                    });
+                                });
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.menu_button(
+                                    RichText::new("Profiles  ▾").size(11.5).strong().color(skin.text_primary),
+                                    |ui| {
+                                        ui.set_min_width(210.0);
+                                        let now = ui.ctx().input(|i| i.time);
+                                        if ui.button("Dedicated GPU (D3D11VA + Deband)").clicked() {
+                                            self.apply_quick_profile("gpu", config, player, now);
+                                            ui.close();
+                                        }
+                                        if ui.button("Battery Saver (Low Power)").clicked() {
+                                            self.apply_quick_profile("battery", config, player, now);
+                                            ui.close();
+                                        }
+                                        if ui.button("Audiophile Hi-Fi (WASAPI Exclusive)").clicked() {
+                                            self.apply_quick_profile("hifi", config, player, now);
+                                            ui.close();
+                                        }
+                                        if ui.button("Anime & Clear Art (Gold Subs + Deband)").clicked() {
+                                            self.apply_quick_profile("anime", config, player, now);
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui.button("↺ Restore Factory Defaults").clicked() {
+                                            self.apply_quick_profile("reset", config, player, now);
+                                            ui.close();
+                                        }
+                                    },
                                 );
-                                if !self.search_query.is_empty() {
-                                    if ui.small_button("✕").clicked() {
-                                        self.search_query.clear();
-                                    }
-                                }
                             });
                         });
-                    ui.add_space(5.0);
+                    });
+                ui.add_space(6.0);
 
-                    // Master Profiles Quick Setup Ribbon
-                    egui::Frame::new()
-                        .fill(crate::ui::theme::VortexTheme::current_skin().bg_panel)
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(32, 36, 48)))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(10, 5))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("⚡ Quick Profiles:").size(11.5).strong().color(Color32::from_rgb(160, 166, 185)));
-                                ui.add_space(2.0);
-
-                                let prof_high = ui.add(
-                                    egui::Button::new(RichText::new("🚀 Dedicated GPU").size(10.5).color(Color32::from_rgb(220, 230, 255)))
-                                        .fill(Color32::from_rgb(26, 32, 48))
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(45, 60, 95)))
-                                        .corner_radius(CornerRadius::same(4))
-                                );
-                                if prof_high.on_hover_text("D3D11VA hardware acceleration, 64MB buffer, debanding, sharp scaling").clicked() {
-                                    config.hardware_decoding = "d3d11va-copy".to_string();
-                                    config.cache_demuxer_sec = 20.0;
-                                    config.cache_demuxer_mb = 64;
-                                    config.video_deband = true;
-                                    config.video_sharpen = 0.4;
-                                    config.video_sync_mode = "display-resample".to_string();
-                                    config.framedrop_mode = "vo".to_string();
-                                    if let Some(p) = player {
-                                        p.set_hwdec("d3d11va-copy");
-                                        p.set_property_string("deband", "yes");
-                                    }
-                                    let _ = config.save();
-                                    self.feedback_message = "🚀 Dedicated GPU Profile Applied (D3D11VA • 64MB Cache • Deband On)".to_string();
-                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
-                                }
-
-                                let prof_batt = ui.add(
-                                    egui::Button::new(RichText::new("🔋 Battery Saver").size(10.5).color(Color32::from_rgb(220, 245, 230)))
-                                        .fill(Color32::from_rgb(20, 36, 28))
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(35, 75, 50)))
-                                        .corner_radius(CornerRadius::same(4))
-                                );
-                                if prof_batt.on_hover_text("Low power consumption, auto-copy hwdec, 24MB cache, minimal CPU/GPU drain").clicked() {
-                                    config.hardware_decoding = "auto-copy".to_string();
-                                    config.cache_demuxer_sec = 8.0;
-                                    config.cache_demuxer_mb = 24;
-                                    config.video_deband = false;
-                                    config.video_sharpen = 0.0;
-                                    config.video_sync_mode = "audio".to_string();
-                                    config.framedrop_mode = "nonref".to_string();
-                                    if let Some(p) = player {
-                                        p.set_hwdec("auto-copy");
-                                        p.set_property_string("deband", "no");
-                                    }
-                                    let _ = config.save();
-                                    self.feedback_message = "🔋 Battery Saver Profile Applied (Low RAM • Minimal GPU Draw)".to_string();
-                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
-                                }
-
-                                let prof_audio = ui.add(
-                                    egui::Button::new(RichText::new("🎧 Audiophile Hi-Fi").size(10.5).color(Color32::from_rgb(255, 235, 215)))
-                                        .fill(Color32::from_rgb(42, 30, 20))
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(90, 60, 35)))
-                                        .corner_radius(CornerRadius::same(4))
-                                );
-                                if prof_audio.on_hover_text("Bit-perfect WASAPI Exclusive, Soxr high-precision resampler, uncompressed dynamics").clicked() {
-                                    config.audio_channels = "2.0".to_string();
-                                    config.wasapi_exclusive = true;
-                                    config.audio_normalize = false;
-                                    config.eq_enabled = false;
-                                    if let Some(p) = player {
-                                        p.set_wasapi_exclusive(true);
-                                        p.set_audio_channels("stereo");
-                                    }
-                                    let _ = config.save();
-                                    self.feedback_message = "🎧 Audiophile Hi-Fi Profile Applied (WASAPI Exclusive • Pure Stereo)".to_string();
-                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
-                                }
-
-                                let prof_anime = ui.add(
-                                    egui::Button::new(RichText::new("🎬 Anime / Clear Art").size(10.5).color(Color32::from_rgb(255, 240, 190)))
-                                        .fill(Color32::from_rgb(38, 34, 18))
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(85, 75, 30)))
-                                        .corner_radius(CornerRadius::same(4))
-                                );
-                                if prof_anime.on_hover_text("Deband gradient fix, sharpen, high-visibility yellow subtitles with dark outline").clicked() {
-                                    config.video_deband = true;
-                                    config.video_sharpen = 0.5;
-                                    config.subtitle_color = "#FFE600".to_string();
-                                    config.subtitle_outline_width = 3.0;
-                                    config.subtitle_bold = true;
-                                    config.subtitle_ass_override = "scale".to_string();
-                                    if let Some(p) = player {
-                                        p.set_property_string("deband", "yes");
-                                        p.apply_all_subtitle_settings(config);
-                                    }
-                                    let _ = config.save();
-                                    self.feedback_message = "🎬 Anime & Clear Art Profile Applied (Yellow Subs • Deband • Scaled ASS)".to_string();
-                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
-                                }
-
-                                let prof_reset = ui.add(
-                                    egui::Button::new(RichText::new("↺ Defaults").size(10.5).color(Color32::from_rgb(180, 185, 200)))
-                                        .fill(Color32::from_rgb(24, 26, 34))
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(45, 50, 65)))
-                                        .corner_radius(CornerRadius::same(4))
-                                );
-                                if prof_reset.on_hover_text("Restore balanced standard factory defaults").clicked() {
-                                    *config = AppConfig::default();
-                                    if let Some(p) = player {
-                                        p.apply_all_subtitle_settings(config);
-                                        p.set_hwdec(&config.hardware_decoding);
-                                    }
-                                    let _ = config.save();
-                                    self.feedback_message = "↺ Balanced Factory Defaults Restored".to_string();
-                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
-                                }
-
-                                if !self.feedback_message.is_empty() {
-                                    let now = ui.ctx().input(|i| i.time);
-                                    if now - self.save_feedback_time < 3.5 {
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(RichText::new(&self.feedback_message).size(10.5).color(VortexTheme::current_skin().accent_primary).strong());
-                                        });
-                                    }
-                                }
-                            });
-                        });
-                    ui.add_space(6.0);
-
-                let available_h = (ui.available_height() - 46.0).max(350.0);
+                let available_h = (ui.available_height() - 48.0).max(340.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), available_h),
                     egui::Layout::left_to_right(egui::Align::TOP),
                     |ui| {
-                        // ── Left Category Sidebar ──────────────────────────────
-                        ui.vertical(|ui| {
-                            ui.set_width(215.0);
-                            ui.set_min_height(available_h);
-                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
+                        // ── Modern Left-Aligned Navigation Rail ──────────────
+                        egui::Frame::new()
+                            .fill(skin.bg_panel)
+                            .stroke(Stroke::new(1.0, skin.border_dark))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(6, 8))
+                            .show(ui, |ui| {
+                                ui.set_width(214.0);
+                                ui.set_min_height(available_h - 16.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
 
-                            let tree_sections: &[(&str, &str, &[&str])] = &[
-                                ("⚙", "General", &["Basic & Startup", "Power & Performance", "Window & Screen", "Mouse & Gestures", "OSD Diagnostics"]),
-                                ("▶", "Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Loop & End Actions"]),
-                                ("🎬", "Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
-                                ("🔊", "Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
-                                ("💬", "Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download"]),
-                                ("⚡", "Advanced", &["Profiles, Backup & Reset"]),
-                            ];
+                                let tree_sections: &[(&str, &[&str])] = &[
+                                    ("General", &["Basic & Startup", "System, Tray & Associations", "Keyboard Shortcuts", "Power & Performance", "Window & Screen", "Mouse & Gestures", "OSD Diagnostics"]),
+                                    ("Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Loop & End Actions"]),
+                                    ("Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
+                                    ("Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
+                                    ("Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download"]),
+                                    ("Advanced", &["Streaming & yt-dlp Auth", "Profiles, Backup & Reset"]),
+                                ];
 
-                            let def_cfg = AppConfig::default();
+                                let def_cfg = AppConfig::default();
 
-                            egui::ScrollArea::vertical()
-                                .id_salt("pref_tree_scroll")
-                                .auto_shrink([false, false])
-                                .min_scrolled_height(available_h)
-                                .show(ui, |ui| {
-                                    for (icon, section, sub_items) in tree_sections {
-                                        let is_section_active = self.active_category == *section;
-                                        let mod_cnt = get_category_modified_count(section, config, &def_cfg);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("pref_tree_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        for (idx, (section, sub_items)) in tree_sections.iter().enumerate() {
+                                            if idx > 0 {
+                                                ui.add_space(4.0);
+                                            }
+                                            let is_section_active = self.active_category == *section;
+                                            let is_expanded = self.expanded_categories.contains(*section) || is_section_active;
+                                            let mod_cnt = get_category_modified_count(section, config, &def_cfg);
 
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(*icon).size(11.5).color(if is_section_active { VortexTheme::current_skin().accent_primary } else { crate::ui::theme::VortexTheme::current_skin().text_muted }));
-                                            ui.label(
-                                                RichText::new(*section)
-                                                    .strong()
-                                                    .size(11.5)
-                                                    .color(if is_section_active { VortexTheme::current_skin().accent_primary } else { Color32::from_rgb(180, 186, 205) }),
+                                            let (hdr_rect, hdr_resp) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 24.0),
+                                                Sense::click(),
+                                            );
+                                            if hdr_resp.hovered() {
+                                                ui.painter().rect_filled(hdr_rect, CornerRadius::same(5), skin.bg_btn);
+                                            }
+                                            let chev = if is_expanded { "▾" } else { "▸" };
+                                            let hdr_col = if is_section_active {
+                                                skin.accent_primary
+                                            } else {
+                                                skin.text_secondary
+                                            };
+                                            ui.painter().text(
+                                                Pos2::new(hdr_rect.left() + 8.0, hdr_rect.center().y),
+                                                Align2::LEFT_CENTER,
+                                                format!("{}  {}", chev, section.to_uppercase()),
+                                                FontId::proportional(10.5),
+                                                hdr_col,
                                             );
                                             if mod_cnt > 0 {
-                                                ui.label(RichText::new(format!("● {}", mod_cnt)).size(9.5).color(VortexTheme::current_skin().accent_primary).strong());
-                                            }
-                                        });
-                                        ui.add_space(2.0);
-
-                                        for sub in *sub_items {
-                                            let is_selected = is_section_active && self.active_sub_category == *sub;
-                                            let text_color = if is_selected {
-                                                VortexTheme::current_skin().accent_primary
-                                            } else {
-                                                Color32::from_rgb(150, 155, 172)
-                                            };
-                                            let bg = if is_selected {
-                                                Color32::from_rgb(34, 38, 52)
-                                            } else {
-                                                Color32::TRANSPARENT
-                                            };
-
-                                            let btn_resp = ui.add(
-                                                egui::Button::new(
-                                                    RichText::new(format!("  {}", sub))
-                                                        .size(11.5)
-                                                        .color(text_color)
-                                                )
-                                                .fill(bg)
-                                                .stroke(Stroke::new(1.0, if is_selected { Color32::from_rgb(55, 60, 80) } else { Color32::TRANSPARENT }))
-                                                .corner_radius(CornerRadius::same(6))
-                                                .min_size(Vec2::new(ui.available_width() - 8.0, 26.0))
-                                            );
-
-                                            if is_selected {
-                                                let r = btn_resp.rect;
-                                                ui.painter().rect_filled(
-                                                    Rect::from_min_size(r.left_top() + Vec2::new(2.0, 4.0), Vec2::new(3.0, r.height() - 8.0)),
-                                                    CornerRadius::same(2),
-                                                    VortexTheme::current_skin().accent_primary,
+                                                let badge_c = Pos2::new(hdr_rect.right() - 14.0, hdr_rect.center().y);
+                                                ui.painter().circle_filled(badge_c, 7.0, skin.accent_primary.gamma_multiply(0.22));
+                                                ui.painter().text(
+                                                    badge_c,
+                                                    Align2::CENTER_CENTER,
+                                                    format!("{}", mod_cnt),
+                                                    FontId::proportional(9.0),
+                                                    skin.accent_bright,
                                                 );
                                             }
+                                            if hdr_resp.clicked() {
+                                                if is_section_active {
+                                                    // Focus mode: collapse other categories when clicking active header
+                                                    self.expanded_categories.retain(|c| c == *section);
+                                                } else {
+                                                    self.active_category = (*section).to_string();
+                                                    if let Some(first_sub) = sub_items.first() {
+                                                        self.active_sub_category = (*first_sub).to_string();
+                                                    }
+                                                    self.expanded_categories.insert((*section).to_string());
+                                                }
+                                            }
 
-                                            if btn_resp.clicked() {
-                                                self.active_category = section.to_string();
-                                                self.active_sub_category = sub.to_string();
+                                            if is_expanded {
+                                                for sub in *sub_items {
+                                                    let is_selected = is_section_active && self.active_sub_category == *sub;
+                                                    let (item_r, item_resp) = ui.allocate_exact_size(
+                                                        Vec2::new(ui.available_width(), 27.0),
+                                                        Sense::click(),
+                                                    );
+                                                    let bg = if is_selected {
+                                                        skin.accent_primary.gamma_multiply(0.14)
+                                                    } else if item_resp.hovered() {
+                                                        skin.bg_btn_hover
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    };
+                                                    ui.painter().rect_filled(item_r, CornerRadius::same(6), bg);
+                                                    if is_selected {
+                                                        ui.painter().rect_stroke(
+                                                            item_r,
+                                                            CornerRadius::same(6),
+                                                            Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.4)),
+                                                            StrokeKind::Inside,
+                                                        );
+                                                        ui.painter().rect_filled(
+                                                            Rect::from_min_size(
+                                                                item_r.left_top() + Vec2::new(3.0, 5.0),
+                                                                Vec2::new(3.0, item_r.height() - 10.0),
+                                                            ),
+                                                            CornerRadius::same(2),
+                                                            skin.accent_primary,
+                                                        );
+                                                    }
+                                                    let label_col = if is_selected {
+                                                        skin.text_primary
+                                                    } else if item_resp.hovered() {
+                                                        skin.text_primary
+                                                    } else {
+                                                        skin.text_secondary
+                                                    };
+                                                    ui.painter().text(
+                                                        Pos2::new(item_r.left() + 14.0, item_r.center().y),
+                                                        Align2::LEFT_CENTER,
+                                                        *sub,
+                                                        FontId::proportional(11.5),
+                                                        label_col,
+                                                    );
+                                                    if item_resp.clicked() {
+                                                        self.active_category = (*section).to_string();
+                                                        self.active_sub_category = (*sub).to_string();
+                                                        self.search_query.clear();
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                });
-                        });
+                                    });
+                            });
 
-                        ui.separator();
+                        ui.add_space(10.0);
 
                         // ── Right Detailed Content Area ─────────────────────────
                         ui.vertical(|ui| {
@@ -792,14 +951,14 @@ impl PreferencesDialog {
                                     let query = self.search_query.trim().to_lowercase();
                                     if !query.is_empty() {
                                         ui.horizontal(|ui| {
-                                            ui.label(RichText::new(format!("🔍 Search Results for \"{}\":", self.search_query)).strong().color(VortexTheme::current_skin().accent_primary).size(13.0));
+                                            ui.label(RichText::new(format!("Search results for \"{}\"", self.search_query)).strong().color(skin.text_primary).size(14.5));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.small_button("Clear Search ✕").clicked() {
+                                                if ui.button("Clear Search").clicked() {
                                                     self.search_query.clear();
                                                 }
                                             });
                                         });
-                                        ui.add_space(4.0);
+                                        row_divider(ui, &skin);
 
                                         let mut match_count = 0;
                                         for item in SEARCH_DATABASE {
@@ -813,37 +972,37 @@ impl PreferencesDialog {
                                                 settings_card(ui, |ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.vertical(|ui| {
-                                                            ui.label(RichText::new(format!("{}  ›  {}", item.category, item.sub_category)).size(10.5).color(Color32::from_rgb(130, 136, 155)));
-                                                            ui.label(RichText::new(item.title).size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                                            ui.label(RichText::new(item.description).size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                                                            ui.set_max_width((ui.available_width() - 135.0).max(160.0));
+                                                            ui.label(RichText::new(format!("{}  /  {}", item.category, item.sub_category)).size(10.0).color(skin.accent_primary));
+                                                            ui.label(RichText::new(item.title).size(13.0).strong().color(skin.text_primary));
+                                                            ui.add(egui::Label::new(RichText::new(item.description).size(11.0).color(skin.text_muted)).wrap());
                                                         });
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                             let jump_btn = ui.add(
-                                                                egui::Button::new(RichText::new("Jump to Setting →").size(11.5).color(VortexTheme::current_skin().accent_primary))
-                                                                    .fill(Color32::from_rgb(32, 36, 48))
-                                                                    .stroke(Stroke::new(1.0, Color32::from_rgb(55, 60, 80)))
-                                                                    .corner_radius(CornerRadius::same(5))
+                                                                egui::Button::new(RichText::new("Open Page →").size(11.5).color(skin.accent_primary))
+                                                                    .fill(skin.bg_btn)
+                                                                    .stroke(Stroke::new(1.0, skin.border_light))
+                                                                    .corner_radius(CornerRadius::same(5)),
                                                             );
                                                             if jump_btn.clicked() {
                                                                 self.active_category = item.category.to_string();
                                                                 self.active_sub_category = item.sub_category.to_string();
+                                                                self.expanded_categories.insert(item.category.to_string());
                                                                 self.search_query.clear();
                                                             }
                                                         });
                                                     });
                                                 });
-                                                ui.add_space(3.0);
+                                                ui.add_space(4.0);
                                             }
                                         }
 
                                         if match_count == 0 {
                                             settings_card(ui, |ui| {
-                                                ui.label(RichText::new(format!("No settings matched \"{}\". Try searching for 'decoder', 'subtitles', 'cache', 'audio', or 'hotkeys'.", query)).color(crate::ui::theme::VortexTheme::current_skin().text_secondary).size(11.5));
+                                                ui.label(RichText::new(format!("No settings matched \"{}\". Try 'decoder', 'subtitles', 'tray', 'hotkeys', or 'cache'.", query)).color(skin.text_secondary).size(11.5));
                                             });
                                         }
-                                        ui.add_space(8.0);
-                                        ui.separator();
-                                        ui.add_space(4.0);
+                                        ui.add_space(6.0);
                                     }
 
                                 if query.is_empty() {
@@ -884,6 +1043,14 @@ impl PreferencesDialog {
                                             settings_row(ui, "Restore Previous Playlist on Direct Launch", "Restore previous playlist only when launching player directly without opening a media file (switched OFF by default)", |ui| {
                                                 fluent_switch(ui, &mut config.restore_last_playlist);
                                             });
+                                            ui.separator();
+                                            settings_row(ui, "Single-Instance Mode (Reuse Window)", "Forward Explorer/CLI files into the running window; turn OFF or use --new-instance to run multiple players", |ui| {
+                                                fluent_switch(ui, &mut config.single_instance);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Windows System Tray Icon", "Keep a notification tray icon with quick playback & restore controls", |ui| {
+                                                fluent_switch(ui, &mut config.system_tray_enabled);
+                                            });
                                         });
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
@@ -900,6 +1067,164 @@ impl PreferencesDialog {
                                                         ui.selectable_value(&mut config.double_click_action, DoubleClickAction::MaximizeRestore, "Maximize / Restore Window");
                                                     });
                                             });
+                                        });
+                                    }
+                                    ("General", "System, Tray & Associations") => {
+                                        section_header(ui, "General  ›  System, Tray & Associations", "System, Tray & File Associations", "Configure multi-instance window policy, Windows notification tray, file associations, and Discord status.");
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("Window Instances & Explorer Launches").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+                                            settings_row(ui, "Single-Instance Mode", "Open new files inside the active VortexPlayer window (disable to always open multiple windows like PotPlayer)", |ui| {
+                                                fluent_switch(ui, &mut config.single_instance);
+                                            });
+                                            if config.single_instance {
+                                                ui.separator();
+                                                settings_row(ui, "Enqueue Opened Files Instead of Replacing", "Append newly opened files to the current playlist queue instead of interrupting active playback", |ui| {
+                                                    fluent_switch(ui, &mut config.single_instance_enqueue);
+                                                });
+                                            }
+                                            ui.separator();
+                                            settings_row(ui, "New Independent Window", "Launch an additional VortexPlayer window alongside the current one (--new-instance)", |ui| {
+                                                if ui.button("Open New Window").clicked() {
+                                                    if let Ok(exe) = std::env::current_exe() {
+                                                        let _ = std::process::Command::new(exe).arg("--new-instance").spawn();
+                                                    }
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("Notification Tray & Shell Controls").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+                                            settings_row(ui, "Enable System Tray Icon", "Show VortexPlayer icon in the Windows notification area with right-click playback menu", |ui| {
+                                                fluent_switch(ui, &mut config.system_tray_enabled);
+                                            });
+                                            if config.system_tray_enabled {
+                                                ui.separator();
+                                                settings_row(ui, "Minimize to Tray on Window Close", "Hide player to tray when clicking the titlebar Close button (use Tray -> Quit or Menu -> Exit to close)", |ui| {
+                                                    fluent_switch(ui, &mut config.minimize_to_tray_on_close);
+                                                });
+                                            }
+                                            ui.separator();
+                                            settings_row(ui, "Windows Media Controls (SMTC)", "Integrate now-playing overlay and hardware media keys", |ui| {
+                                                fluent_switch(ui, &mut config.smtc_enabled);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Taskbar Thumbnail Toolbar & Progress", "Show Prev/Play/Next mini buttons and playback progress on the Windows taskbar", |ui| {
+                                                fluent_switch(ui, &mut config.taskbar_controls_enabled);
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("Windows File Associations (Per-User HKCU)").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+                                            ui.label(RichText::new("Register VortexPlayer in Windows 'Open with', Explorer context menu ('Enqueue in VortexPlayer'), and HKCU ProgIDs without admin rights.").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                                            ui.add_space(4.0);
+                                            ui.horizontal_wrapped(|ui| {
+                                                use crate::platform::AssocCategory;
+                                                if ui.button("Register Video Formats").clicked() {
+                                                    match crate::platform::register_file_associations(AssocCategory::Video) {
+                                                        Ok(n) => {
+                                                            self.assoc_status_msg = format!("✓ Registered {} video extensions (.mkv, .mp4, .avi, .webm...)", n);
+                                                            self.assoc_status_is_err = false;
+                                                        }
+                                                        Err(e) => {
+                                                            self.assoc_status_msg = format!("✖ {}", e);
+                                                            self.assoc_status_is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                                if ui.button("Register Audio Formats").clicked() {
+                                                    match crate::platform::register_file_associations(AssocCategory::Audio) {
+                                                        Ok(n) => {
+                                                            self.assoc_status_msg = format!("✓ Registered {} audio extensions (.flac, .mp3, .wav, .opus...)", n);
+                                                            self.assoc_status_is_err = false;
+                                                        }
+                                                        Err(e) => {
+                                                            self.assoc_status_msg = format!("✖ {}", e);
+                                                            self.assoc_status_is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                                if ui.button("Register Playlists").clicked() {
+                                                    match crate::platform::register_file_associations(AssocCategory::Playlists) {
+                                                        Ok(n) => {
+                                                            self.assoc_status_msg = format!("✓ Registered {} playlist formats (.m3u, .m3u8, .dpl, .pls)", n);
+                                                            self.assoc_status_is_err = false;
+                                                        }
+                                                        Err(e) => {
+                                                            self.assoc_status_msg = format!("✖ {}", e);
+                                                            self.assoc_status_is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                                if ui.button("Register All Supported").clicked() {
+                                                    match crate::platform::register_file_associations(AssocCategory::All) {
+                                                        Ok(n) => {
+                                                            self.assoc_status_msg = format!("✓ Registered {} file associations + Explorer Enqueue menu", n);
+                                                            self.assoc_status_is_err = false;
+                                                        }
+                                                        Err(e) => {
+                                                            self.assoc_status_msg = format!("✖ {}", e);
+                                                            self.assoc_status_is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                                if ui.button("Unregister All").clicked() {
+                                                    match crate::platform::unregister_file_associations() {
+                                                        Ok(()) => {
+                                                            self.assoc_status_msg = "Removed VortexPlayer HKCU file associations.".to_string();
+                                                            self.assoc_status_is_err = false;
+                                                        }
+                                                        Err(e) => {
+                                                            self.assoc_status_msg = format!("✖ {}", e);
+                                                            self.assoc_status_is_err = true;
+                                                        }
+                                                    }
+                                                }
+                                                if ui.button("Windows Default Apps...").clicked() {
+                                                    crate::platform::open_windows_default_apps();
+                                                }
+                                            });
+                                            if !self.assoc_status_msg.is_empty() {
+                                                let col = if self.assoc_status_is_err {
+                                                    Color32::from_rgb(245, 110, 110)
+                                                } else {
+                                                    Color32::from_rgb(90, 220, 140)
+                                                };
+                                                ui.label(RichText::new(&self.assoc_status_msg).size(11.0).color(col));
+                                            }
+                                        });
+                                        ui.add_space(8.0);
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("Discord Rich Presence").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
+                                            settings_row(ui, "Broadcast Playback Status to Discord", "Display active video/music title and playback progress on your Discord profile", |ui| {
+                                                fluent_switch(ui, &mut config.discord_rpc_enabled);
+                                            });
+                                            if config.discord_rpc_enabled {
+                                                ui.separator();
+                                                settings_row(ui, "Privacy Display Mode", "Control how much media detail is shared with Discord", |ui| {
+                                                    egui::ComboBox::from_id_salt("discord_privacy_pref")
+                                                        .selected_text(match config.discord_privacy_mode.as_str() {
+                                                            "TitleOnly" => "Title Only",
+                                                            "Hidden" => "Generic Activity Only",
+                                                            _ => "Full Details (Title + Progress)",
+                                                        })
+                                                        .show_ui(ui, |ui| {
+                                                            ui.selectable_value(&mut config.discord_privacy_mode, "FullDetails".to_string(), "Full Details (Title + Progress)");
+                                                            ui.selectable_value(&mut config.discord_privacy_mode, "TitleOnly".to_string(), "Title Only");
+                                                            ui.selectable_value(&mut config.discord_privacy_mode, "Hidden".to_string(), "Generic Activity Only");
+                                                        });
+                                                });
+                                            }
+                                        });
+                                    }
+                                    ("General", "Keyboard Shortcuts") => {
+                                        section_header(ui, "General  ›  Keyboard Shortcuts", "Keyboard Shortcuts & Custom Keybinder", "Search any player command, click any binding to assign a custom shortcut, or reset back to defaults.");
+                                        settings_card(ui, |ui| {
+                                            ui.set_min_height(380.0);
+                                            crate::ui::shortcuts_dialog::render_shortcut_editor_contents(
+                                                ui,
+                                                &mut self.shortcut_editor,
+                                                config,
+                                            );
                                         });
                                     }
                                     ("General", "Power & Performance") => {
@@ -1026,7 +1351,7 @@ impl PreferencesDialog {
                                         });
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
-                                            ui.label(RichText::new("Fixed Pointer Navigation").size(11.5).strong().color(Color32::from_rgb(200, 206, 225)));
+                                            ui.label(RichText::new("Fixed Pointer Navigation").size(12.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
                                             ui.label(RichText::new("• Left Single Click: Play / Pause on video canvas").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                             ui.label(RichText::new("• Right Click: Open Context Menu with full cascade tree").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                             ui.label(RichText::new("• Top Bar Drag in Fullscreen: Switch to windowed mode and drag window").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
@@ -1120,7 +1445,7 @@ impl PreferencesDialog {
                                         });
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
-                                            ui.label(RichText::new("💡 Intelligent Pitch Preservation").size(11.5).strong().color(VortexTheme::current_skin().accent_primary));
+                                            ui.label(RichText::new("Intelligent Pitch Preservation").size(12.0).strong().color(VortexTheme::current_skin().accent_primary));
                                             ui.label(RichText::new("VortexPlayer employs Scaletempo2 and Rubberband DSP to maintain crystal-clear vocal timbre and pitch fidelity at any accelerated or decelerated speed.").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                         });
                                     }
@@ -1188,7 +1513,7 @@ impl PreferencesDialog {
                                         });
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
-                                            ui.label(RichText::new("💡 Intelligent Decoder Failover").size(11.5).strong().color(VortexTheme::current_skin().accent_primary));
+                                            ui.label(RichText::new("Intelligent Decoder Failover").size(12.0).strong().color(VortexTheme::current_skin().accent_primary));
                                             ui.label(RichText::new("'Auto Safe' automatically selects Direct3D 11 / NVDEC hardware pipelines. If unsupported 12-bit or damaged bitstreams occur, it automatically and silently falls back to multi-threaded CPU software decoding.").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                         });
                                     }
@@ -1298,7 +1623,7 @@ impl PreferencesDialog {
                                             ui.add_space(4.0);
                                             ui.horizontal(|ui| {
                                                 let lut_display = config.lut_file.as_deref().unwrap_or("(None / Disabled)");
-                                                ui.label(RichText::new(format!("File: {}", lut_display)).size(11.5).color(Color32::from_rgb(160, 166, 185)));
+                                                ui.label(RichText::new(format!("File: {}", lut_display)).size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_secondary));
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                     if config.lut_file.is_some() && ui.button("Clear").clicked() {
                                                         config.lut_file = None;
@@ -1674,38 +1999,65 @@ impl PreferencesDialog {
                                         // Channel Mode Selector Segmented Pill Bar
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                            let eq_skin = VortexTheme::current_skin();
                                             let tabs = [
-                                                (0, "🌐 Master (18-Band)", Color32::from_rgb(100, 200, 255)),
-                                                (1, "🎛 7.1 Overview Matrix", Color32::from_rgb(255, 200, 80)),
-                                                (2, "FL (Front Left)", Color32::from_rgb(0, 225, 255)),
-                                                (3, "FR (Front Right)", Color32::from_rgb(45, 140, 255)),
-                                                (4, "FC (Center / Speech)", Color32::from_rgb(255, 195, 35)),
-                                                (5, "LFE (Subwoofer)", Color32::from_rgb(225, 75, 255)),
-                                                (6, "SL (Surround Left)", Color32::from_rgb(50, 230, 120)),
-                                                (7, "SR (Surround Right)", Color32::from_rgb(150, 245, 55)),
-                                                (8, "BL (Rear Left)", Color32::from_rgb(0, 210, 190)),
-                                                (9, "BR (Rear Right)", Color32::from_rgb(255, 125, 50)),
+                                                (0, "Master (18-Band)", eq_skin.accent_primary),
+                                                (1, "7.1 Matrix", Color32::from_rgb(245, 190, 65)),
+                                                (2, "FL (Front Left)", Color32::from_rgb(0, 210, 240)),
+                                                (3, "FR (Front Right)", Color32::from_rgb(55, 145, 255)),
+                                                (4, "FC (Center / Speech)", Color32::from_rgb(245, 185, 40)),
+                                                (5, "LFE (Subwoofer)", Color32::from_rgb(215, 80, 245)),
+                                                (6, "SL (Surround Left)", Color32::from_rgb(45, 210, 120)),
+                                                (7, "SR (Surround Right)", Color32::from_rgb(145, 225, 55)),
+                                                (8, "BL (Rear Left)", Color32::from_rgb(0, 195, 180)),
+                                                (9, "BR (Rear Right)", Color32::from_rgb(245, 120, 50)),
                                             ];
 
                                             for (idx, label, col) in tabs {
                                                 let is_sel = self.eq_channel_tab == idx;
+                                                let mut pill_job = egui::text::LayoutJob::default();
+                                                if is_sel {
+                                                    pill_job.append(
+                                                        label,
+                                                        0.0,
+                                                        egui::TextFormat {
+                                                            font_id: FontId::proportional(11.0),
+                                                            color: contrast_text_on(col),
+                                                            ..Default::default()
+                                                        },
+                                                    );
+                                                } else {
+                                                    pill_job.append(
+                                                        "● ",
+                                                        0.0,
+                                                        egui::TextFormat {
+                                                            font_id: FontId::proportional(9.0),
+                                                            color: col,
+                                                            ..Default::default()
+                                                        },
+                                                    );
+                                                    pill_job.append(
+                                                        label,
+                                                        0.0,
+                                                        egui::TextFormat {
+                                                            font_id: FontId::proportional(11.0),
+                                                            color: eq_skin.text_primary,
+                                                            ..Default::default()
+                                                        },
+                                                    );
+                                                }
                                                 let btn = ui.add(
-                                                    egui::Button::new(
-                                                        RichText::new(label)
-                                                            .size(11.0)
-                                                            .strong()
-                                                            .color(if is_sel { Color32::WHITE } else { col })
-                                                    )
-                                                    .fill(if is_sel { col.gamma_multiply(0.4) } else { Color32::from_rgb(20, 22, 30) })
-                                                    .stroke(Stroke::new(1.0, if is_sel { col } else { Color32::from_rgb(38, 42, 56) }))
-                                                    .corner_radius(CornerRadius::same(5))
+                                                    egui::Button::new(pill_job)
+                                                        .fill(if is_sel { col } else { eq_skin.bg_canvas })
+                                                        .stroke(Stroke::new(1.0, if is_sel { col } else { eq_skin.border_dark }))
+                                                        .corner_radius(CornerRadius::same(6)),
                                                 );
                                                 if btn.clicked() {
                                                     self.eq_channel_tab = idx;
                                                 }
                                             }
 
-                                            if ui.button(RichText::new("↗ Floating 7.1 Studio").color(Color32::from_rgb(200, 225, 255))).on_hover_text("Open 7.1 Surround EQ in an interactive floating overlay window").clicked() {
+                                            if ui.button(RichText::new("Floating 7.1 Studio ↗").color(eq_skin.accent_primary)).on_hover_text("Open 7.1 Surround EQ in an interactive floating overlay window").clicked() {
                                                 self.open_floating_surround_eq = true;
                                             }
                                         });
@@ -1737,14 +2089,15 @@ impl PreferencesDialog {
                                                         let _ = config.save();
                                                     }
 
-                                                    let save_txt = if is_recently_saved { "✓ Saved!" } else { "💾 Save Config" };
-                                                    let save_col = if is_recently_saved { Color32::from_rgb(100, 225, 140) } else { Color32::WHITE };
+                                                    let eq_toolbar_skin = VortexTheme::current_skin();
+                                                    let save_txt = if is_recently_saved { "✓ Saved!" } else { "Save Config" };
+                                                    let save_col = if is_recently_saved { Color32::from_rgb(75, 200, 130) } else { eq_toolbar_skin.text_primary };
                                                     if ui.button(RichText::new(save_txt).color(save_col)).on_hover_text("Save current equalizer bands and preset to disk").clicked() {
                                                         let _ = config.save();
                                                         self.save_feedback_time = current_time;
                                                     }
 
-                                                    if ui.button("➕ Save As Custom Preset...").on_hover_text("Save current band values as a new named custom preset").clicked() {
+                                                    if ui.button("+ Save Custom Preset...").on_hover_text("Save current band values as a new named custom preset").clicked() {
                                                         self.is_naming_preset = !self.is_naming_preset;
                                                         if self.is_naming_preset {
                                                             self.new_preset_name = format!("Custom {}", config.custom_eq_presets.len() + 1);
@@ -1790,7 +2143,7 @@ impl PreferencesDialog {
                                                                                 let _ = config.save();
                                                                             }
                                                                         }
-                                                                        if ui.small_button("🗑").on_hover_text("Delete custom preset").clicked() {
+                                                                        if ui.small_button("✕").on_hover_text("Delete custom preset").clicked() {
                                                                             to_delete = Some(c_name.clone());
                                                                         }
                                                                     });
@@ -1808,21 +2161,22 @@ impl PreferencesDialog {
 
                                                 if self.is_naming_preset {
                                                     ui.add_space(4.0);
+                                                    let name_skin = VortexTheme::current_skin();
                                                     egui::Frame::new()
-                                                        .fill(Color32::from_rgb(10, 10, 14))
-                                                        .stroke(Stroke::new(1.0, Color32::from_rgb(40, 45, 60)))
+                                                        .fill(name_skin.bg_canvas)
+                                                        .stroke(Stroke::new(1.0, name_skin.border_light))
                                                         .corner_radius(CornerRadius::same(6))
                                                         .inner_margin(Margin::symmetric(10, 6))
                                                         .show(ui, |ui| {
                                                             ui.horizontal(|ui| {
-                                                                ui.label(RichText::new("New Custom Preset Name:").size(11.5).color(VortexTheme::current_skin().accent_primary).strong());
+                                                                ui.label(RichText::new("New Custom Preset Name:").size(11.5).color(name_skin.accent_primary).strong());
                                                                 let text_resp = ui.add(
                                                                     egui::TextEdit::singleline(&mut self.new_preset_name)
                                                                         .desired_width(200.0)
                                                                         .hint_text("e.g. Bass Extra, Vocals, Gaming...")
                                                                 );
                                                                 let enter_pressed = text_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                                                if enter_pressed || ui.button("💾 Save Preset").clicked() {
+                                                                if enter_pressed || ui.button("Save Preset").clicked() {
                                                                     let name = self.new_preset_name.trim().to_string();
                                                                     if !name.is_empty() {
                                                                         config.custom_eq_presets.insert(name.clone(), config.eq_bands.clone());
@@ -1849,9 +2203,10 @@ impl PreferencesDialog {
                                                     config.eq_bands = vec![0.0; 18];
                                                 }
 
+                                                let eq_panel_skin = crate::ui::theme::VortexTheme::current_skin();
                                                 egui::Frame::new()
-                                                    .fill(crate::ui::theme::VortexTheme::current_skin().bg_canvas)
-                                                    .stroke(Stroke::new(1.0, Color32::from_rgb(32, 36, 48)))
+                                                    .fill(eq_panel_skin.bg_canvas)
+                                                    .stroke(Stroke::new(1.0, eq_panel_skin.border_dark))
                                                     .corner_radius(CornerRadius::same(6))
                                                     .inner_margin(Margin::symmetric(10, 8))
                                                     .show(ui, |ui| {
@@ -1863,11 +2218,11 @@ impl PreferencesDialog {
                                                                     let mut gain = config.eq_bands[i];
 
                                                                     let gain_col = if gain > 0.1 {
-                                                                        Color32::from_rgb(255, 195, 60)
+                                                                        Color32::from_rgb(245, 185, 50)
                                                                     } else if gain < -0.1 {
-                                                                        Color32::from_rgb(100, 180, 255)
+                                                                        eq_panel_skin.accent_primary
                                                                     } else {
-                                                                        crate::ui::theme::VortexTheme::current_skin().text_muted
+                                                                        eq_panel_skin.text_muted
                                                                     };
                                                                     ui.label(RichText::new(format!("{:+.0}", gain)).size(9.5).monospace().color(gain_col));
 
@@ -1885,7 +2240,7 @@ impl PreferencesDialog {
                                                                         let _ = config.save();
                                                                     }
 
-                                                                    ui.label(RichText::new(freqs[i]).size(9.5).monospace().color(Color32::from_rgb(140, 145, 160)));
+                                                                    ui.label(RichText::new(freqs[i]).size(9.5).monospace().color(eq_panel_skin.text_muted));
                                                                 });
                                                             }
                                                         });
@@ -1894,9 +2249,10 @@ impl PreferencesDialog {
 
                                             ui.add_space(8.0);
                                             settings_card(ui, |ui| {
-                                                ui.label(RichText::new("Saved Custom Presets Library").size(13.0).strong().color(VortexTheme::current_skin().accent_primary));
+                                                let lib_skin = VortexTheme::current_skin();
+                                                ui.label(RichText::new("Saved Custom Presets Library").size(13.0).strong().color(lib_skin.accent_primary));
                                                 if config.custom_eq_presets.is_empty() {
-                                                    ui.label(RichText::new("No custom EQ presets created yet. Adjust the sliders above and click '➕ Save As Custom Preset...' to save your personalized sound curve.").size(10.5).color(Color32::from_rgb(140, 145, 160)));
+                                                    ui.label(RichText::new("No custom EQ presets created yet. Adjust the sliders above and click '+ Save Custom Preset...' to save your personalized sound curve.").size(10.5).color(lib_skin.text_muted));
                                                 } else {
                                                     egui::ScrollArea::vertical()
                                                         .max_height(140.0)
@@ -1909,30 +2265,30 @@ impl PreferencesDialog {
                                                             for name in custom_names {
                                                                 let is_active = config.eq_preset == name;
                                                                 let row_bg = if is_active {
-                                                                    Color32::from_rgb(32, 36, 48)
+                                                                    lib_skin.bg_btn_active
                                                                 } else {
-                                                                    crate::ui::theme::VortexTheme::current_skin().bg_panel
+                                                                    lib_skin.bg_panel
                                                                 };
 
                                                                 egui::Frame::new()
                                                                     .fill(row_bg)
-                                                                    .stroke(Stroke::new(1.0, if is_active { Color32::from_rgb(65, 80, 115) } else { Color32::from_rgb(36, 40, 52) }))
+                                                                    .stroke(Stroke::new(1.0, if is_active { lib_skin.accent_primary } else { lib_skin.border_dark }))
                                                                     .corner_radius(CornerRadius::same(4))
                                                                     .inner_margin(Margin::symmetric(10, 6))
                                                                     .show(ui, |ui| {
                                                                         ui.horizontal(|ui| {
-                                                                            let star_col = if is_active { VortexTheme::current_skin().accent_primary } else { crate::ui::theme::VortexTheme::current_skin().text_secondary };
+                                                                            let star_col = if is_active { lib_skin.accent_primary } else { lib_skin.text_secondary };
                                                                             ui.label(RichText::new(format!("★ {}", name)).strong().color(star_col));
 
                                                                             if is_active {
-                                                                                ui.label(RichText::new("[Active]").size(9.5).color(VortexTheme::current_skin().accent_primary));
+                                                                                ui.label(RichText::new("[Active]").size(9.5).color(lib_skin.accent_primary));
                                                                             }
 
                                                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                                if ui.button(RichText::new("🗑 Delete").color(Color32::from_rgb(240, 90, 90))).clicked() {
+                                                                                if ui.button(RichText::new("Delete").color(Color32::from_rgb(235, 95, 95))).clicked() {
                                                                                     to_del = Some(name.clone());
                                                                                 }
-                                                                                if ui.button("⟳ Overwrite").on_hover_text("Update this preset with current 18-band slider values").clicked() {
+                                                                                if ui.button("Overwrite").on_hover_text("Update this preset with current 18-band slider values").clicked() {
                                                                                     to_overwrite = Some(name.clone());
                                                                                 }
                                                                                 if !is_active && ui.button("Load").clicked() {
@@ -1976,10 +2332,11 @@ impl PreferencesDialog {
                                                 ui.horizontal_wrapped(|ui| {
                                                     let is_en = config.surround_eq.enabled;
                                                     let mut en = is_en;
+                                                    let s_skin = VortexTheme::current_skin();
                                                     let label = RichText::new("Enable 7.1 Surround EQ")
                                                         .font(FontId::proportional(12.5))
                                                         .strong()
-                                                        .color(if is_en { VortexTheme::current_skin().accent_primary } else { Color32::WHITE });
+                                                        .color(if is_en { s_skin.accent_primary } else { s_skin.text_primary });
                                                     if ui.checkbox(&mut en, label).changed() {
                                                         config.surround_eq.enabled = en;
                                                         if let Some(p) = player {
@@ -1989,7 +2346,7 @@ impl PreferencesDialog {
                                                     }
 
                                                     ui.add_space(10.0);
-                                                    if ui.checkbox(&mut config.surround_eq.link_stereo_pairs, "🔗 Link Pairs (FL/FR, SL/SR, BL/BR)").changed() {
+                                                    if ui.checkbox(&mut config.surround_eq.link_stereo_pairs, "Link Pairs (FL/FR, SL/SR, BL/BR)").changed() {
                                                         let _ = config.save();
                                                     }
 
@@ -2066,7 +2423,7 @@ impl PreferencesDialog {
                                                                 let _ = config.save();
                                                             }
 
-                                                            if ui.small_button("Tune 10 Bands ➔").clicked() {
+                                                            if ui.small_button("Tune 10 Bands →").clicked() {
                                                                 self.eq_channel_tab = ch_idx + 2;
                                                             }
 
@@ -2145,9 +2502,10 @@ impl PreferencesDialog {
                                                         None
                                                     };
 
+                                                    let ch_skin = crate::ui::theme::VortexTheme::current_skin();
                                                     egui::Frame::new()
-                                                        .fill(crate::ui::theme::VortexTheme::current_skin().bg_canvas)
-                                                        .stroke(Stroke::new(1.0, Color32::from_rgb(32, 36, 48)))
+                                                        .fill(ch_skin.bg_canvas)
+                                                        .stroke(Stroke::new(1.0, ch_skin.border_dark))
                                                         .corner_radius(CornerRadius::same(6))
                                                         .inner_margin(Margin::symmetric(14, 10))
                                                         .show(ui, |ui| {
@@ -2161,9 +2519,9 @@ impl PreferencesDialog {
                                                                         let val_col = if val > 0.1 {
                                                                             ch_col
                                                                         } else if val < -0.1 {
-                                                                            Color32::from_rgb(100, 180, 255)
+                                                                            ch_skin.accent_primary
                                                                         } else {
-                                                                            crate::ui::theme::VortexTheme::current_skin().text_muted
+                                                                            ch_skin.text_muted
                                                                         };
                                                                         ui.label(RichText::new(format!("{:+.1}", val)).size(9.5).monospace().color(val_col));
 
@@ -2184,7 +2542,7 @@ impl PreferencesDialog {
                                                                             let _ = config.save();
                                                                         }
 
-                                                                        ui.label(RichText::new(SURROUND_EQ_LABELS[b_idx]).size(9.5).monospace().color(Color32::from_rgb(140, 145, 160)));
+                                                                        ui.label(RichText::new(SURROUND_EQ_LABELS[b_idx]).size(9.5).monospace().color(ch_skin.text_muted));
                                                                     });
                                                                 }
                                                             });
@@ -2226,6 +2584,10 @@ impl PreferencesDialog {
                                                         ui.selectable_value(&mut config.replaygain_mode, "album".to_string(), "Album Gain (Per Release)");
                                                     });
                                             });
+                                            ui.separator();
+                                            settings_row(ui, "ReplayGain Preamp Boost / Attenuation", "Extra headroom or loudness boost applied on top of ReplayGain metadata", |ui| {
+                                                ui.add(egui::Slider::new(&mut config.replaygain_preamp, -15.0..=15.0).step_by(0.5).suffix(" dB"));
+                                            });
                                         });
                                     }
                                     ("Audio", "Language & Track Priority") => {
@@ -2247,7 +2609,7 @@ impl PreferencesDialog {
 
                                             ui.separator();
                                             ui.horizontal_wrapped(|ui| {
-                                                ui.label(RichText::new("Quick Presets:").size(11.5).color(Color32::from_rgb(160, 166, 185)).strong());
+                                                ui.label(RichText::new("Quick Presets:").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_secondary).strong());
                                                 let presets = [
                                                     ("Default (EN / JA / HI)", "en,eng,ja,jpn,hi,hin"),
                                                     ("English Only", "en,eng,mul"),
@@ -2590,7 +2952,7 @@ impl PreferencesDialog {
 
                                             ui.separator();
                                             ui.horizontal_wrapped(|ui| {
-                                                ui.label(RichText::new("Quick Presets:").size(11.5).color(Color32::from_rgb(160, 166, 185)).strong());
+                                                ui.label(RichText::new("Quick Presets:").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_secondary).strong());
                                                 let presets = [
                                                     ("Default (EN / HI / JA)", "en,eng,hi,hin,ja,jpn"),
                                                     ("English Only", "en,eng,enUS"),
@@ -2681,11 +3043,20 @@ impl PreferencesDialog {
 
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
+                                            let os_skin = crate::ui::theme::VortexTheme::current_skin();
                                             ui.horizontal(|ui| {
-                                                ui.label(RichText::new("🌐").size(18.0));
+                                                egui::Frame::new()
+                                                    .fill(os_skin.accent_primary.gamma_multiply(0.14))
+                                                    .stroke(Stroke::new(1.0, os_skin.accent_primary.gamma_multiply(0.45)))
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .inner_margin(Margin::symmetric(8, 5))
+                                                    .show(ui, |ui| {
+                                                        ui.label(RichText::new("OS").size(12.0).strong().color(os_skin.accent_primary));
+                                                    });
+                                                ui.add_space(4.0);
                                                 ui.vertical(|ui| {
-                                                    ui.label(RichText::new("OpenSubtitles Integration").size(13.0).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary));
-                                                    ui.label(RichText::new("VortexPlayer includes an integrated OpenSubtitles studio. Press Ctrl + L at any time during playback to search, preview, and download synchronized subtitles in any language.").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                                                    ui.label(RichText::new("OpenSubtitles Integration").size(13.0).strong().color(os_skin.text_primary));
+                                                    ui.label(RichText::new("VortexPlayer includes an integrated OpenSubtitles studio. Press Ctrl + L at any time during playback to search, preview, and download synchronized subtitles in any language.").size(11.5).color(os_skin.text_muted));
                                                 });
                                             });
                                         });
@@ -2694,6 +3065,54 @@ impl PreferencesDialog {
                                     // ──────────────────────────────────────────────
                                     // 6. ADVANCED
                                     // ──────────────────────────────────────────────
+                                    ("Advanced", "Streaming & yt-dlp Auth") => {
+                                        section_header(ui, "Advanced  ›  Streaming & yt-dlp Auth", "Streaming & yt-dlp Auth", "Configure yt-dlp quality selectors, cookies authentication, SponsorBlock chapter marking, and proxy settings.");
+                                        settings_card(ui, |ui| {
+                                            settings_row(ui, "Default yt-dlp Format Selector", "Video/audio quality selector passed to yt-dlp for web streams", |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::TextEdit::singleline(&mut config.ytdl_format).desired_width(230.0));
+                                                    egui::ComboBox::from_id_salt("ytdl_fmt_preset")
+                                                        .selected_text("Presets")
+                                                        .show_ui(ui, |ui| {
+                                                            for &(label, fmt) in &[
+                                                                ("Best Available", "bestvideo+bestaudio/best"),
+                                                                ("Max 2160p (4K)", "bestvideo[height<=2160]+bestaudio/best[height<=2160]"),
+                                                                ("Max 1440p", "bestvideo[height<=1440]+bestaudio/best[height<=1440]"),
+                                                                ("Max 1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]"),
+                                                                ("Max 720p", "bestvideo[height<=720]+bestaudio/best[height<=720]"),
+                                                                ("Audio Only", "bestaudio/best"),
+                                                            ] {
+                                                                if ui.selectable_label(config.ytdl_format == fmt, label).clicked() {
+                                                                    config.ytdl_format = fmt.to_string();
+                                                                }
+                                                            }
+                                                        });
+                                                });
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "yt-dlp Cookies File (cookies.txt)", "Netscape cookies file for age-restricted, region-locked, or member web streams", |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::TextEdit::singleline(&mut config.ytdl_cookies_file).hint_text("Optional path to cookies.txt").desired_width(220.0));
+                                                    if ui.button("Browse...").clicked() {
+                                                        if let Some(p) = rfd::FileDialog::new().add_filter("Cookies", &["txt"]).pick_file() {
+                                                            config.ytdl_cookies_file = p.to_string_lossy().to_string();
+                                                        }
+                                                    }
+                                                    if !config.ytdl_cookies_file.is_empty() && ui.small_button("✕").clicked() {
+                                                        config.ytdl_cookies_file.clear();
+                                                    }
+                                                });
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Enable SponsorBlock Markers (yt-dlp)", "Fetch SponsorBlock segment chapters on YouTube videos (pairs with Auto-Skip)", |ui| {
+                                                fluent_switch(ui, &mut config.ytdl_sponsorblock_enabled);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "HTTP / SOCKS5 Proxy URL", "Optional proxy URL forwarded to mpv & yt-dlp streams", |ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut config.http_proxy).hint_text("http://127.0.0.1:7890").desired_width(240.0));
+                                            });
+                                        });
+                                    }
                                     ("Advanced", "Profiles, Backup & Reset") => {
                                         section_header(ui, "Advanced  ›  Profiles, Backup & Reset", "Profiles, Backup & Reset", "Tune engine buffers, inject custom mpv properties, and manage configuration files.");
                                         settings_card(ui, |ui| {
@@ -2720,11 +3139,11 @@ impl PreferencesDialog {
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
                                             settings_row(ui, "Configuration File", "Active config path in user AppData", |ui| {
-                                                ui.label(RichText::new("%APPDATA%/vortex-player/config.json").size(11.5).color(Color32::from_rgb(160, 165, 185)));
+                                                ui.label(RichText::new("%APPDATA%/vortex-player/config.json").size(11.5).monospace().color(crate::ui::theme::VortexTheme::current_skin().text_secondary));
                                             });
                                             ui.separator();
                                             ui.horizontal(|ui| {
-                                                if ui.button("📁 Export Settings to JSON...").clicked() {
+                                                if ui.button("Export Settings...").clicked() {
                                                     if let Some(dest) = rfd::FileDialog::new()
                                                         .add_filter("Configuration (*.json)", &["json"])
                                                         .set_file_name("vortex-config-backup.json")
@@ -2735,7 +3154,7 @@ impl PreferencesDialog {
                                                         }
                                                     }
                                                 }
-                                                if ui.button("📂 Import Settings from JSON...").clicked() {
+                                                if ui.button("Import Settings...").clicked() {
                                                     if let Some(src) = rfd::FileDialog::new()
                                                         .add_filter("Configuration (*.json)", &["json"])
                                                         .pick_file()
@@ -2748,7 +3167,7 @@ impl PreferencesDialog {
                                                         }
                                                     }
                                                 }
-                                                if ui.button("⚠️ Reset All Defaults").clicked() {
+                                                if ui.button(RichText::new("Reset All Defaults").color(Color32::from_rgb(235, 95, 95))).clicked() {
                                                     *config = AppConfig::default();
                                                     VortexTheme::apply(ui.ctx(), config.theme_mode);
                                                 }
@@ -2762,135 +3181,146 @@ impl PreferencesDialog {
                                     }
                                 } else {
                                     ui.add_space(8.0);
-                                    ui.label(RichText::new("💡 Click 'Jump to Setting →' on any search result above to navigate directly to its controls.").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                                    ui.label(RichText::new("Tip: Click 'Open Page →' on any search result above to navigate directly to its controls.").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                 }
                             });
                     });
                 });
 
                 ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-                    // Left status pill
-                    ui.label(RichText::new("●").color(Color32::from_rgb(80, 220, 120)).size(10.5));
-                    ui.label(RichText::new("Direct3D 11 Active  •  Settings auto-saved").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                egui::Frame::new()
+                    .fill(skin.bg_titlebar)
+                    .stroke(Stroke::new(1.0, skin.border_dark))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let apply_to_player = |cfg: &AppConfig| {
-                            crate::platform::set_window_corner_style(&cfg.window_corner_style);
-                            if let Some(p) = player {
-                                let ch_str = match cfg.audio_channels.as_str() {
-                                    "auto" | "auto-safe" | "" => "auto",
-                                    "2.0" => "stereo",
-                                    "1.0" => "mono",
-                                    other => other,
-                                };
-                                p.set_audio_channels(ch_str);
-                                p.set_audio_delay(cfg.audio_delay);
-                                p.set_wasapi_exclusive(cfg.wasapi_exclusive);
-                                p.set_equalizer(cfg.eq_enabled, &cfg.eq_bands);
-                                p.set_hwdec(&cfg.hardware_decoding);
-                                p.set_aspect_ratio(&cfg.aspect_ratio);
-                                p.set_video_align_y(&cfg.video_align_y);
-                                p.apply_all_subtitle_settings(cfg);
-                                p.set_property_string("video-sync", &cfg.video_sync_mode);
-                                p.set_property_string("framedrop", &cfg.framedrop_mode);
-                                p.set_hdr_tone_mapping(&cfg.hdr_tone_mapping);
-                                p.set_hdr_compute_peak(cfg.hdr_compute_peak);
-                                p.set_hdr_colorspace_hint(cfg.hdr_target_colorspace_hint);
-                                p.set_dither_depth(&cfg.dither_depth);
-                                p.set_gamut_mapping(&cfg.gamut_mapping_mode);
-                                p.apply_shaders(&cfg.shaders);
-                                let mut fx = crate::engine::VideoEffectsConfig::default();
-                                fx.deband = cfg.video_deband;
-                                fx.flip_horizontal = cfg.video_flip_horizontal;
-                                fx.flip_vertical = cfg.video_flip_vertical;
-                                fx.lut_file = cfg.lut_file.clone();
-                                p.set_property_string("deband", if cfg.video_deband { "yes" } else { "no" });
-                                p.set_video_filter(&fx.build_video_filter_string());
-                                p.set_speed(cfg.playback_speed);
-                                p.set_volume(cfg.volume);
-                                p.set_property_string("alang", &cfg.audio_languages);
-                                p.set_property_string("slang", &cfg.subtitle_languages);
-                                p.set_property_string("sub-auto", &cfg.sub_auto_mode);
-                                p.set_property_string("replaygain", &cfg.replaygain_mode);
-                                p.set_audio_normalize(cfg.audio_normalize);
-                                if cfg.resample_rate > 0 {
-                                    p.set_property_string("audio-resample-max-output-rate", &format!("{}", cfg.resample_rate));
-                                } else {
-                                    p.set_property_string("audio-resample-max-output-rate", "0");
-                                }
-                                p.set_property_double("demuxer-readahead-secs", cfg.cache_demuxer_sec);
-                                let cache_bytes = (cfg.cache_demuxer_mb as u64) * 1024 * 1024;
-                                p.set_property_string("demuxer-max-bytes", &format!("{}", cache_bytes));
-                                for line in cfg.custom_mpv_options.lines() {
-                                    let trimmed = line.trim();
-                                    if trimmed.is_empty() || trimmed.starts_with('#') { continue; }
-                                    if let Some((k, v)) = trimmed.split_once('=') {
-                                        p.set_property_string(k.trim(), v.trim());
+                            // Left live status / feedback toast
+                            ui.label(RichText::new("●").color(Color32::from_rgb(80, 220, 120)).size(9.5));
+                            let now = ui.ctx().input(|i| i.time);
+                            let show_feedback = !self.feedback_message.is_empty() && (now - self.save_feedback_time < 4.0);
+                            if show_feedback {
+                                ui.label(RichText::new(&self.feedback_message).size(11.5).strong().color(skin.accent_primary));
+                            } else {
+                                ui.label(RichText::new(format!("{}  •  Auto-saved on Apply", config.hardware_decoding)).size(11.0).color(skin.text_muted));
+                            }
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let apply_to_player = |cfg: &AppConfig| {
+                                    crate::platform::set_window_corner_style(&cfg.window_corner_style);
+                                    if let Some(p) = player {
+                                        let ch_str = match cfg.audio_channels.as_str() {
+                                            "auto" | "auto-safe" | "" => "auto",
+                                            "2.0" => "stereo",
+                                            "1.0" => "mono",
+                                            other => other,
+                                        };
+                                        p.set_audio_channels(ch_str);
+                                        p.set_audio_delay(cfg.audio_delay);
+                                        p.set_wasapi_exclusive(cfg.wasapi_exclusive);
+                                        p.set_equalizer(cfg.eq_enabled, &cfg.eq_bands);
+                                        p.set_hwdec(&cfg.hardware_decoding);
+                                        p.set_aspect_ratio(&cfg.aspect_ratio);
+                                        p.set_video_align_y(&cfg.video_align_y);
+                                        p.apply_all_subtitle_settings(cfg);
+                                        p.set_property_string("video-sync", &cfg.video_sync_mode);
+                                        p.set_property_string("framedrop", &cfg.framedrop_mode);
+                                        p.set_hdr_tone_mapping(&cfg.hdr_tone_mapping);
+                                        p.set_hdr_compute_peak(cfg.hdr_compute_peak);
+                                        p.set_hdr_colorspace_hint(cfg.hdr_target_colorspace_hint);
+                                        p.set_dither_depth(&cfg.dither_depth);
+                                        p.set_gamut_mapping(&cfg.gamut_mapping_mode);
+                                        p.apply_shaders(&cfg.shaders);
+                                        let mut fx = crate::engine::VideoEffectsConfig::default();
+                                        fx.deband = cfg.video_deband;
+                                        fx.flip_horizontal = cfg.video_flip_horizontal;
+                                        fx.flip_vertical = cfg.video_flip_vertical;
+                                        fx.lut_file = cfg.lut_file.clone();
+                                        p.set_property_string("deband", if cfg.video_deband { "yes" } else { "no" });
+                                        p.set_video_filter(&fx.build_video_filter_string());
+                                        p.set_speed(cfg.playback_speed);
+                                        p.set_volume(cfg.volume);
+                                        p.set_property_string("alang", &cfg.audio_languages);
+                                        p.set_property_string("slang", &cfg.subtitle_languages);
+                                        p.set_property_string("sub-auto", &cfg.sub_auto_mode);
+                                        p.set_replaygain(&cfg.replaygain_mode, cfg.replaygain_preamp);
+                                        p.apply_ytdl_options(cfg);
+                                        p.set_audio_normalize(cfg.audio_normalize);
+                                        if cfg.resample_rate > 0 {
+                                            p.set_property_string("audio-resample-max-output-rate", &format!("{}", cfg.resample_rate));
+                                        } else {
+                                            p.set_property_string("audio-resample-max-output-rate", "0");
+                                        }
+                                        p.set_property_double("demuxer-readahead-secs", cfg.cache_demuxer_sec);
+                                        let cache_bytes = (cfg.cache_demuxer_mb as u64) * 1024 * 1024;
+                                        p.set_property_string("demuxer-max-bytes", &format!("{}", cache_bytes));
+                                        for line in cfg.custom_mpv_options.lines() {
+                                            let trimmed = line.trim();
+                                            if trimmed.is_empty() || trimmed.starts_with('#') { continue; }
+                                            if let Some((k, v)) = trimmed.split_once('=') {
+                                                p.set_property_string(k.trim(), v.trim());
+                                            }
+                                        }
                                     }
+                                };
+
+                                let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if enter_pressed && !ui.memory(|m| m.focused().is_some()) {
+                                    apply_to_player(config);
+                                    let _ = config.save();
+                                    self.backup_config = None;
+                                    should_close = true;
                                 }
-                            }
-                        };
 
-                        // Check Enter key shortcut
-                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if enter_pressed && !ui.memory(|m| m.focused().is_some()) {
-                            apply_to_player(config);
-                            let _ = config.save();
-                            self.backup_config = None;
-                            should_close = true;
-                        }
+                                let apply_close_btn = ui.add(
+                                    egui::Button::new(RichText::new("Apply & Close").strong().color(contrast_text_on(skin.accent_primary)))
+                                        .fill(skin.accent_primary)
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(118.0, 28.0)),
+                                );
+                                if apply_close_btn.clicked() {
+                                    apply_to_player(config);
+                                    let _ = config.save();
+                                    self.backup_config = None;
+                                    should_close = true;
+                                }
 
-                        // Apply & Close: Primary Vortex Gold
-                        let apply_close_btn = ui.add(
-                            egui::Button::new(RichText::new("Apply & Close (Enter)").strong().color(crate::ui::theme::VortexTheme::current_skin().bg_panel))
-                                .fill(VortexTheme::current_skin().accent_primary)
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(140.0, 28.0))
-                        );
-                        if apply_close_btn.clicked() {
-                            apply_to_player(config);
-                            let _ = config.save();
-                            self.backup_config = None;
-                            should_close = true;
-                        }
+                                let apply_btn = ui.add(
+                                    egui::Button::new(RichText::new("Apply").color(skin.text_primary))
+                                        .fill(skin.bg_btn)
+                                        .stroke(Stroke::new(1.0, skin.border_light))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(72.0, 28.0)),
+                                );
+                                if apply_btn.clicked() {
+                                    apply_to_player(config);
+                                    let _ = config.save();
+                                    self.backup_config = Some(config.clone());
+                                    self.feedback_message = "✓ Settings applied & saved".to_string();
+                                    self.save_feedback_time = ui.ctx().input(|i| i.time);
+                                }
 
-                        // Apply: Secondary styled
-                        let apply_btn = ui.add(
-                            egui::Button::new(RichText::new("Apply").color(Color32::from_rgb(220, 225, 240)))
-                                .fill(Color32::from_rgb(32, 36, 48))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(55, 60, 78)))
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(75.0, 28.0))
-                        );
-                        if apply_btn.clicked() {
-                            apply_to_player(config);
-                            let _ = config.save();
-                            self.backup_config = Some(config.clone());
-                            self.feedback_message = "✓ Settings applied & saved".to_string();
-                            self.save_feedback_time = ui.ctx().input(|i| i.time);
-                        }
-
-                        // Cancel
-                        let cancel_btn = ui.add(
-                            egui::Button::new(RichText::new("Cancel").color(crate::ui::theme::VortexTheme::current_skin().text_secondary))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(45, 50, 65)))
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(70.0, 28.0))
-                        );
-                        if cancel_btn.clicked() {
-                            if let Some(backup) = self.backup_config.take() {
-                                *config = backup;
-                                apply_to_player(config);
-                            }
-                            should_close = true;
-                        }
+                                let cancel_btn = ui.add(
+                                    egui::Button::new(RichText::new("Cancel").color(skin.text_secondary))
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::new(1.0, skin.border_dark))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(70.0, 28.0)),
+                                );
+                                if cancel_btn.clicked() {
+                                    if let Some(backup) = self.backup_config.take() {
+                                        *config = backup;
+                                        apply_to_player(config);
+                                        let _ = config.save();
+                                    }
+                                    should_close = true;
+                                }
+                            });
+                        });
                     });
-                });
             });
 
         if should_close {

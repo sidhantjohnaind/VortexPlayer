@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 pub struct VortexMenu;
 
+#[derive(Default)]
 pub struct MenuActions {
     pub close_menu: bool,
     pub toggle_fullscreen: bool,
@@ -19,8 +20,12 @@ pub struct MenuActions {
     pub open_file: bool,
     pub open_folder: bool,
     pub open_url: bool,
+    pub open_new_window: bool,
     pub close_file: bool,
+    pub quit_app: bool,
     pub load_subtitle: bool,
+    pub load_secondary_subtitle: bool,
+    pub load_audio: bool,
     pub toggle_playlist: bool,
     pub toggle_control_panel: bool,
     pub toggle_preferences: bool,
@@ -70,6 +75,7 @@ pub struct MenuActions {
     pub toggle_contact_sheet: bool,
     pub toggle_jump_time: bool,
     pub toggle_pip: bool,
+    pub toggle_shortcuts: bool,
     pub minimize_window: bool,
     pub maximize_window: bool,
 
@@ -596,84 +602,7 @@ impl VortexMenu {
         config: &mut AppConfig,
         bookmark_mgr: &mut BookmarkManager,
     ) -> MenuActions {
-        let mut actions = MenuActions {
-            close_menu: false,
-            toggle_fullscreen: false,
-            exit_fullscreen: false,
-            open_file: false,
-            open_folder: false,
-            open_url: false,
-            close_file: false,
-            load_subtitle: false,
-            toggle_playlist: false,
-            toggle_control_panel: false,
-            toggle_preferences: false,
-            toggle_bookmark_overlay: false,
-            toggle_media_info: false,
-            open_file_info: false,
-            toggle_stereo_3d: false,
-            toggle_karaoke: false,
-            toggle_subtitle_studio: false,
-            toggle_screen_capture: false,
-            toggle_iptv_guide: false,
-            toggle_logo_watermark: false,
-            toggle_disc_nav: false,
-            toggle_web_remote: false,
-            toggle_zoom_magnifier: false,
-            toggle_radio_directory: false,
-            toggle_damaged_file_repair: false,
-            toggle_binaural_crossfeed: false,
-            toggle_video_wall: false,
-            toggle_chapter_marker: false,
-            toggle_audio_compressor: false,
-            toggle_video_crop: false,
-            toggle_goto_frame: false,
-            toggle_playback_history: false,
-            toggle_deinterlace: false,
-            toggle_ab_repeat: false,
-            toggle_boss_key: false,
-            toggle_motion_interpolation: false,
-            toggle_color_lut: false,
-            toggle_ai_audio: false,
-            toggle_loudness_radar: false,
-            toggle_cinema_matte: false,
-            toggle_motion_vector_inspector: false,
-            toggle_pitch_formant: false,
-            toggle_peq: false,
-            toggle_auto_skip_dialog: false,
-            skip_intro: false,
-            show_about: false,
-            toggle_debug_log: false,
-            toggle_stats_for_nerds: false,
-            toggle_record_dialog: false,
-            toggle_gif_maker: false,
-            toggle_device_capture: false,
-            toggle_subtitle_lookup: false,
-            toggle_shader_studio: false,
-            toggle_broadcast: false,
-            toggle_contact_sheet: false,
-            toggle_jump_time: false,
-            toggle_pip: false,
-            minimize_window: false,
-            maximize_window: false,
-
-            take_screenshot: false,
-            play_path: None,
-            sub_sync_changed: false,
-            resize_window_factor: None,
-            center_window: false,
-            snap_aspect_ratio: false,
-            open_subtitle_preferences: false,
-            toggle_sleep_timer: false,
-            toggle_visualizer: false,
-            cycle_visualizer_mode: false,
-            set_visualizer_mode: None,
-            check_updates: false,
-            toggle_surround_eq: false,
-            toggle_lyrics: false,
-            toggle_lyrics_expanded: false,
-            load_lyrics_file: false,
-        };
+        let mut actions = MenuActions::default();
 
 
 
@@ -769,6 +698,10 @@ impl VortexMenu {
                 ui.close();
             }
             menu_separator(ui);
+            if menu_item(ui, &skin, "🗗", "Open New Player Window", "", false, false).clicked() {
+                actions.open_new_window = true;
+                ui.close();
+            }
             if menu_item(ui, &skin, "✕", "Close File & Return to Home", "Ctrl+W / F4", false, false).clicked() {
                 actions.close_file = true;
                 ui.close();
@@ -1213,6 +1146,39 @@ impl VortexMenu {
                             if let Some(p) = player {
                                 p.set_subtitle_track(track.id);
                             }
+                            ui.close();
+                        }
+                    }
+                }
+            });
+
+            // Secondary / Dual Subtitle Selection
+            submenu_item(ui, &skin, "💬", "Secondary / Dual Subtitle", |ui| {
+                ui.set_min_width(220.0);
+                let is_off = stats.selected_secondary_subtitle_track <= 0;
+                if menu_item(ui, &skin, if is_off { "✓" } else { " " }, "Off (Disable Secondary)", "", is_off, false).clicked() {
+                    config.secondary_subtitle_track = 0;
+                    if let Some(p) = player {
+                        p.set_secondary_subtitle_track(0);
+                    }
+                    let _ = config.save();
+                    ui.close();
+                }
+                if menu_item(ui, &skin, "📁", "Load Secondary Subtitle File...", "", false, false).clicked() {
+                    actions.load_secondary_subtitle = true;
+                    ui.close();
+                }
+                if !stats.subtitle_tracks.is_empty() {
+                    menu_separator(ui);
+                    for track in &stats.subtitle_tracks {
+                        let is_sel = track.id == stats.selected_secondary_subtitle_track;
+                        if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, &track.title, "", is_sel, false).clicked() {
+                            config.secondary_subtitle_track = track.id;
+                            if let Some(p) = player {
+                                p.set_secondary_subtitle_track(track.id);
+                                p.set_secondary_subtitle_pos(config.subtitle_secondary_pos);
+                            }
+                            let _ = config.save();
                             ui.close();
                         }
                     }
@@ -1813,6 +1779,10 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.cycle_audio_track();
                 }
+                ui.close();
+            }
+            if menu_item(ui, &skin, "🎵", "Load External Audio Track (Add Dub)...", "", false, false).clicked() {
+                actions.load_audio = true;
                 ui.close();
             }
 
@@ -2417,6 +2387,11 @@ impl VortexMenu {
             ui.close();
         }
 
+        if menu_item(ui, &skin, "⌨", "Keyboard Shortcuts & Keybinder...", "F2 / ?", false, false).clicked() {
+            actions.toggle_shortcuts = true;
+            ui.close();
+        }
+
         if menu_item(ui, &skin, "ⓘ", "About...", "F1", false, false).clicked() {
             actions.show_about = true;
             ui.close();
@@ -2433,7 +2408,7 @@ impl VortexMenu {
         // 9. EXIT
         // =====================================================================
         if menu_item(ui, &skin, "⏻", "Exit", "Alt+F4", false, false).clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            actions.quit_app = true;
             ui.close();
         }
 

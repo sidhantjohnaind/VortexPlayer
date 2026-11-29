@@ -85,6 +85,8 @@ pub struct MediaStats {
     pub current_sub_text: String,
     pub current_sub_ass: String,
     pub sub_play_res: (f32, f32),
+    /// Parsed ASS `[V4+ Styles]` Default `(font_size, margin_v, alignment)` for accurate subtitle positioning
+    pub sub_ass_style: Option<(f32, f32, u8)>,
     pub audio_tracks: Vec<TrackInfo>,
     pub selected_audio_track: i64,
     pub subtitle_tracks: Vec<TrackInfo>,
@@ -2740,6 +2742,7 @@ impl Player {
                 stats.current_sub_text.clear();
                 stats.current_sub_ass.clear();
                 stats.sub_play_res = (0.0, 0.0);
+                stats.sub_ass_style = None;
                 stats.video_tracks_count = 0;
                 stats.total_tracks_count = 0;
                 stats.has_loaded_metadata = false;
@@ -2767,6 +2770,7 @@ impl Player {
                 stats.current_sub_text.clear();
                 stats.current_sub_ass.clear();
                 stats.sub_play_res = (0.0, 0.0);
+                stats.sub_ass_style = None;
                 stats.video_tracks_count = 0;
                 stats.total_tracks_count = 0;
                 stats.has_loaded_metadata = false;
@@ -2896,6 +2900,7 @@ impl Player {
                 if stats.selected_subtitle_track != sid {
                     stats.selected_subtitle_track = sid;
                     stats.sub_play_res = (0.0, 0.0);
+                    stats.sub_ass_style = None;
                     stats.current_sub_text.clear();
                     stats.current_sub_ass.clear();
                     for t in &mut stats.subtitle_tracks {
@@ -2929,9 +2934,14 @@ impl Player {
                                 stats.current_sub_text = new_sub;
                             }
                             if stats.sub_play_res == (0.0, 0.0) {
-                                stats.sub_play_res = get_str("sub-ass-extradata")
-                                    .map(|extradata| parse_ass_play_res(&extradata))
-                                    .unwrap_or((384.0, 288.0));
+                                if let Some(extradata) = get_str("sub-ass-extradata") {
+                                    let (res, style) = parse_ass_extradata(&extradata);
+                                    stats.sub_play_res = res;
+                                    stats.sub_ass_style = style;
+                                } else {
+                                    stats.sub_play_res = (384.0, 288.0);
+                                    stats.sub_ass_style = None;
+                                }
                             }
                         }
                     } else {
@@ -3320,44 +3330,105 @@ impl Drop for Player {
     }
 }
 
-/// Extract `(PlayResX, PlayResY)` from ASS/SSA extradata headers, defaulting
-/// per ASS spec (`384x288`, or 4:3 inferred when only one axis is specified).
-pub fn parse_ass_play_res(extradata: &str) -> (f32, f32) {
+/// Extract `(PlayResX, PlayResY)` and optional Default `[V4+ Styles]`
+/// `(font_size, margin_v, alignment)` from ASS/SSA extradata headers.
+pub fn parse_ass_extradata(extradata: &str) -> ((f32, f32), Option<(f32, f32, u8)>) {
     let mut play_res_x: Option<f32> = None;
     let mut play_res_y: Option<f32> = None;
+    let mut in_styles = false;
+    let mut col_name: Option<usize> = None;
+    let mut col_fontsize: Option<usize> = None;
+    let mut col_alignment: Option<usize> = None;
+    let mut col_margin_v: Option<usize> = None;
+    let mut fallback_style: Option<(f32, f32, u8)> = None;
+    let mut default_style: Option<(f32, f32, u8)> = None;
 
     for raw_line in extradata.lines() {
         let line = raw_line.trim();
-        if line.eq_ignore_ascii_case("[v4+ styles]")
-            || line.eq_ignore_ascii_case("[v4 styles]")
-            || line.eq_ignore_ascii_case("[events]")
-        {
+        if line.eq_ignore_ascii_case("[events]") {
             break;
         }
+        if line.eq_ignore_ascii_case("[v4+ styles]") || line.eq_ignore_ascii_case("[v4 styles]") {
+            in_styles = true;
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_styles = false;
+            continue;
+        }
+
         if let Some((key, val)) = line.split_once(':') {
             let key = key.trim();
-            if key.eq_ignore_ascii_case("PlayResX") {
-                if let Ok(v) = val.trim().parse::<f32>() {
-                    if v > 0.0 {
-                        play_res_x = Some(v);
+            if !in_styles {
+                if key.eq_ignore_ascii_case("PlayResX") {
+                    if let Ok(v) = val.trim().parse::<f32>() {
+                        if v > 0.0 {
+                            play_res_x = Some(v);
+                        }
+                    }
+                } else if key.eq_ignore_ascii_case("PlayResY") {
+                    if let Ok(v) = val.trim().parse::<f32>() {
+                        if v > 0.0 {
+                            play_res_y = Some(v);
+                        }
                     }
                 }
-            } else if key.eq_ignore_ascii_case("PlayResY") {
-                if let Ok(v) = val.trim().parse::<f32>() {
-                    if v > 0.0 {
-                        play_res_y = Some(v);
+            } else if key.eq_ignore_ascii_case("Format") {
+                for (idx, col) in val.split(',').enumerate() {
+                    let c = col.trim();
+                    if c.eq_ignore_ascii_case("Name") {
+                        col_name = Some(idx);
+                    } else if c.eq_ignore_ascii_case("Fontsize") {
+                        col_fontsize = Some(idx);
+                    } else if c.eq_ignore_ascii_case("Alignment") {
+                        col_alignment = Some(idx);
+                    } else if c.eq_ignore_ascii_case("MarginV") {
+                        col_margin_v = Some(idx);
+                    }
+                }
+            } else if key.eq_ignore_ascii_case("Style") {
+                let fields: Vec<&str> = val.split(',').map(str::trim).collect();
+                let fs = col_fontsize
+                    .and_then(|i| fields.get(i))
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .filter(|v| *v > 0.0);
+                let mv = col_margin_v
+                    .and_then(|i| fields.get(i))
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .filter(|v| *v >= 0.0)
+                    .unwrap_or(30.0);
+                let al = col_alignment
+                    .and_then(|i| fields.get(i))
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .unwrap_or(2);
+                if let Some(fs_val) = fs {
+                    let entry = (fs_val, mv, al);
+                    let is_default = col_name
+                        .and_then(|i| fields.get(i))
+                        .map_or(false, |n| n.eq_ignore_ascii_case("Default") || n.eq_ignore_ascii_case("Main"));
+                    if is_default && default_style.is_none() {
+                        default_style = Some(entry);
+                    } else if fallback_style.is_none() {
+                        fallback_style = Some(entry);
                     }
                 }
             }
         }
     }
 
-    match (play_res_x, play_res_y) {
+    let play_res = match (play_res_x, play_res_y) {
         (Some(x), Some(y)) => (x, y),
         (Some(x), None) => (x, (x * 3.0 / 4.0).round().max(1.0)),
         (None, Some(y)) => ((y * 4.0 / 3.0).round().max(1.0), y),
         (None, None) => (384.0, 288.0),
-    }
+    };
+    (play_res, default_style.or(fallback_style))
+}
+
+/// Extract `(PlayResX, PlayResY)` from ASS/SSA extradata headers, defaulting
+/// per ASS spec (`384x288`, or 4:3 inferred when only one axis is specified).
+pub fn parse_ass_play_res(extradata: &str) -> (f32, f32) {
+    parse_ass_extradata(extradata).0
 }
 
 #[cfg(test)]
@@ -3430,8 +3501,10 @@ mod tests {
 
     #[test]
     fn parse_ass_play_res_extracts_script_dimensions_and_defaults() {
-        let header = "[Script Info]\nTitle: Ep 01\nPlayResX: 1920\nPlayResY: 1080\n[V4+ Styles]\n";
-        assert_eq!(parse_ass_play_res(header), (1920.0, 1080.0));
+        let header = "[Script Info]\nTitle: Ep 01\nPlayResX: 1920\nPlayResY: 1080\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Alignment, MarginV\nStyle: Default,Roboto Medium,68,2,42\n";
+        let (res, style) = parse_ass_extradata(header);
+        assert_eq!(res, (1920.0, 1080.0));
+        assert_eq!(style, Some((68.0, 42.0, 2)));
         assert_eq!(parse_ass_play_res("PlayResY: 720\n"), (960.0, 720.0));
         assert_eq!(parse_ass_play_res(""), (384.0, 288.0));
     }

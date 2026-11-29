@@ -3087,7 +3087,7 @@ impl VortexApp {
         #[cfg(not(windows))]
         {
             let total_w = target_vid_w_px / ppp + extra_w_logical;
-            let total_h = target_vid_h_px / ppp + extra_h_logical;
+            let total_h = target_vid_h_px / ppp;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(total_w, total_h)));
         }
 
@@ -3183,7 +3183,7 @@ impl VortexApp {
         #[cfg(not(windows))]
         {
             let log_w = (self.config.window_width - extra_w_logical).max(200.0);
-            let log_h = (log_w / target_ar).round() + extra_h_logical;
+            let log_h = (log_w / target_ar).round();
             let total_w = log_w + extra_w_logical;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(total_w, log_h)));
         }
@@ -3339,6 +3339,7 @@ impl VortexApp {
                 self.is_bottom_hovered = false;
                 self.last_fullscreen_change = std::time::Instant::now();
                 self.restore_frames_pending = 0;
+                #[cfg(windows)]
                 let was_workarea = self.pre_fullscreen_was_workarea || self.pre_fullscreen_maximized;
                 #[cfg(windows)]
                 if self.parent_hwnd != 0 {
@@ -3646,7 +3647,10 @@ impl VortexApp {
                     #[cfg(windows)]
                     let now_ms = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
                     #[cfg(not(windows))]
-                    let now_ms = 0;
+                    let now_ms: u64 = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
                     let prev_ms = LAST_RESIZE_OSD.load(std::sync::atomic::Ordering::Relaxed);
                     if now_ms.saturating_sub(prev_ms) >= 120 {
                         LAST_RESIZE_OSD.store(now_ms, std::sync::atomic::Ordering::Relaxed);

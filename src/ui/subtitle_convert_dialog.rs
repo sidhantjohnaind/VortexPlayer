@@ -202,30 +202,74 @@ impl SubtitleConvertDialog {
         (&raw[..idx], raw[idx..].trim())
     }
 
-    /// Rebuild an existing `.ass`/`.ssa` document replacing each `Dialogue:` line's
-    /// spoken text while keeping `[Script Info]`, `[V4+ Styles]`, timestamps, and leading `{...}` tags intact.
-    pub fn rewrite_ass_with_translated_cues(raw_ass: &str, translated: &[String]) -> String {
-        let mut out = String::with_capacity(raw_ass.len() + 256);
-        let mut cue_idx = 0usize;
+    /// Extract spoken `(start, end, clean_text)` cues from an `.ass`/`.ssa` document
+    /// in exact `Dialogue:` file order, skipping vector drawings (`{\p1}`) or empty cues.
+    /// Returns `(cues, dialogue_has_text_mask)` so `rewrite_ass_with_translated_cues` maps 1-to-1.
+    pub fn extract_ass_dialogue_cues(raw_ass: &str) -> (Vec<(f64, f64, String)>, Vec<bool>) {
+        let mut cues = Vec::new();
+        let mut mask = Vec::new();
         for line in raw_ass.lines() {
             let trimmed = line.trim_start();
             if let Some(rest) = trimmed.strip_prefix("Dialogue:") {
                 let parts: Vec<&str> = rest.splitn(10, ',').collect();
                 if parts.len() == 10 {
+                    let start = crate::subtitles::parse_timestamp_ass(parts[1]).unwrap_or(0.0);
+                    let end = crate::subtitles::parse_timestamp_ass(parts[2]).unwrap_or(start + 3.0);
                     let raw_text = parts[9];
-                    let (tag_prefix, _) = Self::split_leading_ass_tags(raw_text);
-                    if let Some(tr) = translated.get(cue_idx) {
-                        cue_idx += 1;
-                        let ass_body = tr.trim().replace('\n', r"\N");
-                        out.push_str("Dialogue:");
-                        for field in &parts[..9] {
-                            out.push_str(field);
-                            out.push(',');
+                    let clean = crate::subtitles::SubtitleDownloader::strip_subtitle_tags(raw_text)
+                        .replace(r"\N", " ")
+                        .replace(r"\n", " ")
+                        .replace('\n', " ")
+                        .trim()
+                        .to_string();
+                    if clean.is_empty() || raw_text.contains(r"\p1") {
+                        mask.push(false);
+                    } else {
+                        mask.push(true);
+                        cues.push((start, end, clean));
+                    }
+                } else {
+                    mask.push(false);
+                }
+            }
+        }
+        (cues, mask)
+    }
+
+    /// Rebuild an existing `.ass`/`.ssa` document replacing each translatable `Dialogue:`
+    /// line's spoken text while keeping `[Script Info]`, `[V4+ Styles]`, timestamps, drawings,
+    /// and leading `{...}` override tags intact in exact 1-to-1 order.
+    pub fn rewrite_ass_with_translated_cues(
+        raw_ass: &str,
+        translated: &[String],
+        mask: &[bool],
+    ) -> String {
+        let mut out = String::with_capacity(raw_ass.len() + 256);
+        let mut dlg_idx = 0usize;
+        let mut cue_idx = 0usize;
+        for line in raw_ass.lines() {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix("Dialogue:") {
+                let is_translatable = mask.get(dlg_idx).copied().unwrap_or(true);
+                dlg_idx += 1;
+                if is_translatable {
+                    let parts: Vec<&str> = rest.splitn(10, ',').collect();
+                    if parts.len() == 10 {
+                        let raw_text = parts[9];
+                        let (tag_prefix, _) = Self::split_leading_ass_tags(raw_text);
+                        if let Some(tr) = translated.get(cue_idx) {
+                            cue_idx += 1;
+                            let ass_body = tr.trim().replace('\n', r"\N");
+                            out.push_str("Dialogue:");
+                            for field in &parts[..9] {
+                                out.push_str(field);
+                                out.push(',');
+                            }
+                            out.push_str(tag_prefix);
+                            out.push_str(&ass_body);
+                            out.push('\n');
+                            continue;
                         }
-                        out.push_str(tag_prefix);
-                        out.push_str(&ass_body);
-                        out.push('\n');
-                        continue;
                     }
                 }
             }
@@ -387,30 +431,32 @@ impl SubtitleConvertDialog {
         let egui_ctx = ctx.clone();
 
         std::thread::spawn(move || {
-            let mut raw_ass_source: Option<String> = None;
+            let mut raw_ass_source: Option<(String, Vec<bool>)> = None;
 
             let cues: Vec<(f64, f64, String)> = if let Some(ref src) = source_override {
                 let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
                 if (ext == "ass" || ext == "ssa") && output_format == SubtitleOutputFormat::Ass {
                     if let Ok(raw) = std::fs::read_to_string(src) {
-                        raw_ass_source = Some(raw);
+                        let (ass_cues, mask) = Self::extract_ass_dialogue_cues(&raw);
+                        if !ass_cues.is_empty() {
+                            raw_ass_source = Some((raw, mask));
+                            ass_cues
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
                     }
-                }
-                match load_subtitles_from_file(src) {
-                    Ok(c) if !c.is_empty() => c,
-                    Ok(_) => {
-                        let mut p = progress_arc.lock().unwrap();
-                        p.is_running = false;
-                        p.error = Some("No subtitle cues found in selected file.".to_string());
-                        egui_ctx.request_repaint();
-                        return;
-                    }
-                    Err(e) => {
-                        let mut p = progress_arc.lock().unwrap();
-                        p.is_running = false;
-                        p.error = Some(format!("Failed to read subtitle file: {}", e));
-                        egui_ctx.request_repaint();
-                        return;
+                } else {
+                    match load_subtitles_from_file(src) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let mut p = progress_arc.lock().unwrap();
+                            p.is_running = false;
+                            p.error = Some(format!("Failed to read subtitle file: {}", e));
+                            egui_ctx.request_repaint();
+                            return;
+                        }
                     }
                 }
             } else if has_selected_sub && media_path.as_ref().map_or(false, |m| m.is_file()) {
@@ -442,10 +488,16 @@ impl SubtitleConvertDialog {
                     .and_then(|_| {
                         if extract_ext == "ass" {
                             if let Ok(raw) = std::fs::read_to_string(&tmp_extract) {
-                                raw_ass_source = Some(raw);
+                                let (ass_cues, mask) = Self::extract_ass_dialogue_cues(&raw);
+                                if !ass_cues.is_empty() {
+                                    raw_ass_source = Some((raw, mask));
+                                    return Some(ass_cues);
+                                }
                             }
+                            None
+                        } else {
+                            load_subtitles_from_file(&tmp_extract).ok()
                         }
-                        load_subtitles_from_file(&tmp_extract).ok()
                     })
                     .unwrap_or_default();
 
@@ -464,12 +516,16 @@ impl SubtitleConvertDialog {
             } else if !explorer_cues.is_empty() {
                 explorer_cues
             } else {
+                Vec::new()
+            };
+
+            if cues.is_empty() {
                 let mut p = progress_arc.lock().unwrap();
                 p.is_running = false;
-                p.error = Some("No active subtitle cues found. Load a subtitle or pick a file with Browse...".to_string());
+                p.error = Some("No subtitle cues found. Load a subtitle or pick a file with Browse...".to_string());
                 egui_ctx.request_repaint();
                 return;
-            };
+            }
 
             let total = cues.len();
             {
@@ -544,9 +600,9 @@ impl SubtitleConvertDialog {
                 SubtitleOutputFormat::Srt => Self::serialize_cues_to_srt(&converted),
                 SubtitleOutputFormat::Vtt => Self::serialize_cues_to_vtt(&converted),
                 SubtitleOutputFormat::Ass => {
-                    if let Some(ref raw_ass) = raw_ass_source {
+                    if let Some((ref raw_ass, ref mask)) = raw_ass_source {
                         let texts: Vec<String> = converted.iter().map(|(_, _, t)| t.clone()).collect();
-                        Self::rewrite_ass_with_translated_cues(raw_ass, &texts)
+                        Self::rewrite_ass_with_translated_cues(raw_ass, &texts, mask)
                     } else {
                         Self::serialize_cues_to_ass(&converted)
                     }
@@ -850,13 +906,18 @@ mod tests {
     }
 
     #[test]
-    fn ass_rewrite_preserves_styles_and_leading_override_tags() {
-        let raw = "[Script Info]\nTitle: Test\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(960,80)}Hello world\n";
+    fn ass_rewrite_preserves_styles_drawings_and_leading_override_tags() {
+        let raw = "[Script Info]\nTitle: Test\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:05.00,0:00:06.00,Signs,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(960,80)}Hello world\n";
+        let (cues, mask) = SubtitleConvertDialog::extract_ass_dialogue_cues(raw);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(mask, vec![false, true]);
         let out = SubtitleConvertDialog::rewrite_ass_with_translated_cues(
             raw,
             &["नमस्ते दुनिया".to_string()],
+            &mask,
         );
         assert!(out.contains("Title: Test"));
+        assert!(out.contains("{\\p1}m 0 0 l 10 10{\\p0}"));
         assert!(out.contains("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(960,80)}नमस्ते दुनिया"));
     }
 

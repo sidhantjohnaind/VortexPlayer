@@ -5688,13 +5688,13 @@ impl eframe::App for VortexApp {
                     // Modern UX 3: Floating PiP Mini-Player UI
                     if self.pip_mode.is_pip {
                         let painter = ui.painter();
-                        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.5, Color32::from_rgb(60, 160, 240)), eframe::egui::StrokeKind::Inside);
 
                         if response.drag_started() {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
 
-                        if response.hovered() {
+                        let pip_hovered = ui.rect_contains_pointer(rect);
+                        if pip_hovered {
                             // 1. Top Glass Header
                             let pip_top_rect = Rect::from_min_size(rect.left_top(), Vec2::new(rect.width(), 32.0));
                             painter.rect_filled(
@@ -5769,7 +5769,7 @@ impl eframe::App for VortexApp {
                                 CornerRadius::same(16),
                                 if rew_resp.hovered() { Color32::from_rgba_unmultiplied(40, 45, 65, 230) } else { Color32::from_rgba_unmultiplied(20, 24, 35, 200) },
                             );
-                            painter.text(btn_pip_rew.center(), Align2::CENTER_CENTER, "⏪", FontId::proportional(11.5), Color32::WHITE);
+                            painter.text(btn_pip_rew.center(), Align2::CENTER_CENTER, "-5s", FontId::proportional(11.0), Color32::WHITE);
                             if rew_resp.clicked() {
                                 if let Ok(ref player) = self.player {
                                     player.seek_relative(-5.0);
@@ -5805,7 +5805,7 @@ impl eframe::App for VortexApp {
                                 CornerRadius::same(16),
                                 if fwd_resp.hovered() { Color32::from_rgba_unmultiplied(40, 45, 65, 230) } else { Color32::from_rgba_unmultiplied(20, 24, 35, 200) },
                             );
-                            painter.text(btn_pip_fwd.center(), Align2::CENTER_CENTER, "⏩", FontId::proportional(11.5), Color32::WHITE);
+                            painter.text(btn_pip_fwd.center(), Align2::CENTER_CENTER, "+5s", FontId::proportional(11.0), Color32::WHITE);
                             if fwd_resp.clicked() {
                                 if let Ok(ref player) = self.player {
                                     player.seek_relative(5.0);
@@ -7364,9 +7364,12 @@ impl eframe::App for VortexApp {
             }
             if let Some(pending) = self.subtitle_convert_dialog.pending_apply.take() {
                 if let Ok(ref p) = self.player {
-                    Self::load_subtitle_file_into_player(p, &pending.path, pending.as_secondary);
                     if pending.as_secondary {
+                        Self::load_subtitle_file_into_player(p, &pending.path, true);
                         p.set_secondary_subtitle_pos(self.config.subtitle_secondary_pos);
+                    } else {
+                        p.set_secondary_subtitle_track(0);
+                        Self::load_subtitle_file_into_player(p, &pending.path, false);
                     }
                     let fname = pending
                         .path

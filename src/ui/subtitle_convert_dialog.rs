@@ -21,10 +21,35 @@ pub const CONVERT_TARGET_LANGUAGES: &[(&str, &str)] = &[
     ("it", "Italian (it)"),
     ("id", "Indonesian (id)"),
     ("tr", "Turkish (tr)"),
-    ("srt_only", "Original Language (Convert to .SRT only)"),
+    ("srt_only", "Original Language (Format Convert Only)"),
 ];
 
 const BATCH_DELIMITER: &str = "\n<<<VTX_SEG>>>\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleOutputFormat {
+    Srt,
+    Vtt,
+    Ass,
+}
+
+impl SubtitleOutputFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+            Self::Ass => "ass",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Srt => "SubRip (.srt)",
+            Self::Vtt => "WebVTT (.vtt)",
+            Self::Ass => "SubStation Alpha (.ass)",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ConvertProgress {
@@ -46,6 +71,7 @@ pub struct SubtitleConvertDialog {
     pub is_open: bool,
     pub target_lang: String,
     pub custom_lang: String,
+    pub output_format: SubtitleOutputFormat,
     pub source_file_override: Option<PathBuf>,
     pub apply_on_fly: bool,
     pub as_secondary: bool,
@@ -62,6 +88,7 @@ impl Default for SubtitleConvertDialog {
             is_open: false,
             target_lang: "en".to_string(),
             custom_lang: String::new(),
+            output_format: SubtitleOutputFormat::Srt,
             source_file_override: None,
             apply_on_fly: true,
             as_secondary: false,
@@ -88,6 +115,24 @@ impl SubtitleConvertDialog {
         format!("{:02}:{:02}:{:02},{:03}", hours, minutes, secs, ms)
     }
 
+    pub fn format_vtt_timestamp(seconds: f64) -> String {
+        let total_ms = (seconds.max(0.0) * 1000.0).round() as u64;
+        let hours = total_ms / 3_600_000;
+        let minutes = (total_ms % 3_600_000) / 60_000;
+        let secs = (total_ms % 60_000) / 1000;
+        let ms = total_ms % 1000;
+        format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, secs, ms)
+    }
+
+    pub fn format_ass_timestamp(seconds: f64) -> String {
+        let total_cs = (seconds.max(0.0) * 100.0).round() as u64;
+        let hours = total_cs / 360_000;
+        let minutes = (total_cs % 360_000) / 6_000;
+        let secs = (total_cs % 6_000) / 100;
+        let cs = total_cs % 100;
+        format!("{}:{:02}:{:02}.{:02}", hours, minutes, secs, cs)
+    }
+
     pub fn serialize_cues_to_srt(cues: &[(f64, f64, String)]) -> String {
         let mut out = String::with_capacity(cues.len() * 64);
         for (idx, (start, end, text)) in cues.iter().enumerate() {
@@ -103,10 +148,98 @@ impl SubtitleConvertDialog {
         out
     }
 
+    pub fn serialize_cues_to_vtt(cues: &[(f64, f64, String)]) -> String {
+        let mut out = String::with_capacity(cues.len() * 64 + 16);
+        out.push_str("WEBVTT\n\n");
+        for (start, end, text) in cues {
+            let safe_end = if *end <= *start { *start + 2.0 } else { *end };
+            out.push_str(&format!(
+                "{} --> {}\n{}\n\n",
+                Self::format_vtt_timestamp(*start),
+                Self::format_vtt_timestamp(safe_end),
+                text.trim()
+            ));
+        }
+        out
+    }
+
+    pub fn serialize_cues_to_ass(cues: &[(f64, f64, String)]) -> String {
+        let mut out = String::with_capacity(cues.len() * 80 + 512);
+        out.push_str("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\n\n");
+        out.push_str("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
+        out.push_str("Style: Default,Segoe UI,54,&H00FFFFFF,&H000000FF,&H00101218,&H80000000,0,0,0,0,100,100,0,0,1,2.4,1.0,2,40,40,42,1\n\n");
+        out.push_str("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+        for (start, end, text) in cues {
+            let safe_end = if *end <= *start { *start + 2.0 } else { *end };
+            let ass_text = text.trim().replace('\n', r"\N");
+            out.push_str(&format!(
+                "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                Self::format_ass_timestamp(*start),
+                Self::format_ass_timestamp(safe_end),
+                ass_text
+            ));
+        }
+        out
+    }
+
+    /// Split leading ASS override blocks (`{\an8\pos(...)}`) from dialogue text so
+    /// tags are preserved verbatim when translating/rebuilding ASS cues.
+    pub fn split_leading_ass_tags(raw: &str) -> (&str, &str) {
+        let mut idx = 0;
+        let bytes = raw.as_bytes();
+        while idx < bytes.len() {
+            while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                idx += 1;
+            }
+            if idx < bytes.len() && bytes[idx] == b'{' {
+                if let Some(rel_end) = raw[idx..].find('}') {
+                    idx += rel_end + 1;
+                    continue;
+                }
+            }
+            break;
+        }
+        (&raw[..idx], raw[idx..].trim())
+    }
+
+    /// Rebuild an existing `.ass`/`.ssa` document replacing each `Dialogue:` line's
+    /// spoken text while keeping `[Script Info]`, `[V4+ Styles]`, timestamps, and leading `{...}` tags intact.
+    pub fn rewrite_ass_with_translated_cues(raw_ass: &str, translated: &[String]) -> String {
+        let mut out = String::with_capacity(raw_ass.len() + 256);
+        let mut cue_idx = 0usize;
+        for line in raw_ass.lines() {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix("Dialogue:") {
+                let parts: Vec<&str> = rest.splitn(10, ',').collect();
+                if parts.len() == 10 {
+                    let raw_text = parts[9];
+                    let (tag_prefix, _) = Self::split_leading_ass_tags(raw_text);
+                    if let Some(tr) = translated.get(cue_idx) {
+                        cue_idx += 1;
+                        let ass_body = tr.trim().replace('\n', r"\N");
+                        out.push_str("Dialogue:");
+                        for field in &parts[..9] {
+                            out.push_str(field);
+                            out.push(',');
+                        }
+                        out.push_str(tag_prefix);
+                        out.push_str(&ass_body);
+                        out.push('\n');
+                        continue;
+                    }
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
     pub fn build_convert_output_path(
         media_path: Option<&Path>,
         source_file: Option<&Path>,
         target_lang: &str,
+        output_format: SubtitleOutputFormat,
         save_next_to_media: bool,
     ) -> PathBuf {
         let tag = if target_lang == "srt_only" {
@@ -118,11 +251,12 @@ impl SubtitleConvertDialog {
                 .collect()
         };
         let safe_tag = if tag.is_empty() { "sub".to_string() } else { tag };
+        let ext = output_format.ext();
 
         if save_next_to_media {
             if let Some(base) = media_path.or(source_file) {
                 if let (Some(parent), Some(stem)) = (base.parent(), base.file_stem()) {
-                    return parent.join(format!("{}.{}.srt", stem.to_string_lossy(), safe_tag));
+                    return parent.join(format!("{}.{}.{}", stem.to_string_lossy(), safe_tag, ext));
                 }
             }
         }
@@ -131,7 +265,7 @@ impl SubtitleConvertDialog {
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "vortex_sub".to_string());
-        std::env::temp_dir().join(format!("{}.{}.srt", stem, safe_tag))
+        std::env::temp_dir().join(format!("{}.{}.{}", stem, safe_tag, ext))
     }
 
     pub fn parse_gtx_translation_text(json_str: &str) -> Result<String, String> {
@@ -205,7 +339,6 @@ impl SubtitleConvertDialog {
             }
         }
 
-        // Fallback to individual cue translation if delimiter count drifted
         let mut out = Vec::with_capacity(cues.len());
         for (_, _, text) in cues {
             out.push(Self::translate_chunk_via_curl(text, target_lang)?);
@@ -226,6 +359,7 @@ impl SubtitleConvertDialog {
             self.target_lang.clone()
         };
 
+        let output_format = self.output_format;
         let source_override = self.source_file_override.clone();
         let save_next = self.save_next_to_media;
         let selected_sub_idx = stats
@@ -253,8 +387,15 @@ impl SubtitleConvertDialog {
         let egui_ctx = ctx.clone();
 
         std::thread::spawn(move || {
-            // 1. Resolve source cues (explicit file -> embedded ffmpeg track -> explorer cues)
+            let mut raw_ass_source: Option<String> = None;
+
             let cues: Vec<(f64, f64, String)> = if let Some(ref src) = source_override {
+                let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                if (ext == "ass" || ext == "ssa") && output_format == SubtitleOutputFormat::Ass {
+                    if let Ok(raw) = std::fs::read_to_string(src) {
+                        raw_ass_source = Some(raw);
+                    }
+                }
                 match load_subtitles_from_file(src) {
                     Ok(c) if !c.is_empty() => c,
                     Ok(_) => {
@@ -274,7 +415,8 @@ impl SubtitleConvertDialog {
                 }
             } else if has_selected_sub && media_path.as_ref().map_or(false, |m| m.is_file()) {
                 let mpath = media_path.as_ref().unwrap();
-                let tmp_extract = std::env::temp_dir().join("vortex_extract_source.srt");
+                let extract_ext = if output_format == SubtitleOutputFormat::Ass { "ass" } else { "srt" };
+                let tmp_extract = std::env::temp_dir().join(format!("vortex_extract_source.{}", extract_ext));
                 let map_arg = format!("0:s:{}", selected_sub_idx);
                 if let Ok(mut p) = progress_arc.lock() {
                     p.status = "Extracting active subtitle track...".to_string();
@@ -289,7 +431,7 @@ impl SubtitleConvertDialog {
                         "-map",
                         &map_arg,
                         "-f",
-                        "srt",
+                        extract_ext,
                         &tmp_extract.to_string_lossy(),
                     ])
                     .output();
@@ -297,12 +439,20 @@ impl SubtitleConvertDialog {
                 let extracted = ff_res
                     .ok()
                     .filter(|o| o.status.success())
-                    .and_then(|_| load_subtitles_from_file(&tmp_extract).ok())
+                    .and_then(|_| {
+                        if extract_ext == "ass" {
+                            if let Ok(raw) = std::fs::read_to_string(&tmp_extract) {
+                                raw_ass_source = Some(raw);
+                            }
+                        }
+                        load_subtitles_from_file(&tmp_extract).ok()
+                    })
                     .unwrap_or_default();
 
                 if !extracted.is_empty() {
                     extracted
                 } else if !explorer_cues.is_empty() {
+                    raw_ass_source = None;
                     explorer_cues
                 } else {
                     let mut p = progress_arc.lock().unwrap();
@@ -326,9 +476,9 @@ impl SubtitleConvertDialog {
                 let mut p = progress_arc.lock().unwrap();
                 p.total_cues = total;
                 p.status = if effective_lang == "srt_only" {
-                    format!("Converting {} cues to .SRT...", total)
+                    format!("Converting {} cues to .{}...", total, output_format.ext())
                 } else {
-                    format!("Translating {} cues to '{}'...", total, effective_lang)
+                    format!("Translating {} cues to '{}' (.{})...", total, effective_lang, output_format.ext())
                 };
             }
             egui_ctx.request_repaint();
@@ -340,7 +490,6 @@ impl SubtitleConvertDialog {
                 let mut p = progress_arc.lock().unwrap();
                 p.completed_cues = total;
             } else {
-                // Batch up to 18 cues or ~1400 chars per request
                 let mut i = 0;
                 while i < total {
                     if cancel_arc.load(Ordering::SeqCst) {
@@ -391,15 +540,28 @@ impl SubtitleConvertDialog {
                 }
             }
 
-            let srt_content = Self::serialize_cues_to_srt(&converted);
+            let serialized = match output_format {
+                SubtitleOutputFormat::Srt => Self::serialize_cues_to_srt(&converted),
+                SubtitleOutputFormat::Vtt => Self::serialize_cues_to_vtt(&converted),
+                SubtitleOutputFormat::Ass => {
+                    if let Some(ref raw_ass) = raw_ass_source {
+                        let texts: Vec<String> = converted.iter().map(|(_, _, t)| t.clone()).collect();
+                        Self::rewrite_ass_with_translated_cues(raw_ass, &texts)
+                    } else {
+                        Self::serialize_cues_to_ass(&converted)
+                    }
+                }
+            };
+
             let out_path = Self::build_convert_output_path(
                 media_path.as_deref(),
                 source_override.as_deref(),
                 &effective_lang,
+                output_format,
                 save_next,
             );
 
-            match std::fs::write(&out_path, srt_content.as_bytes()) {
+            match std::fs::write(&out_path, serialized.as_bytes()) {
                 Ok(()) => {
                     let preview: Vec<String> = converted
                         .iter()
@@ -411,12 +573,12 @@ impl SubtitleConvertDialog {
                     p.completed_cues = total;
                     p.output_path = Some(out_path);
                     p.preview_lines = preview;
-                    p.status = format!("✓ Ready ({} cues)", total);
+                    p.status = format!("✓ Ready ({} cues, .{})", total, output_format.ext());
                 }
                 Err(e) => {
                     let mut p = progress_arc.lock().unwrap();
                     p.is_running = false;
-                    p.error = Some(format!("Failed to write .srt file: {}", e));
+                    p.error = Some(format!("Failed to write .{} file: {}", output_format.ext(), e));
                 }
             }
             egui_ctx.request_repaint();
@@ -435,7 +597,6 @@ impl SubtitleConvertDialog {
             return None;
         }
 
-        // Check auto-apply on completion
         let prog_snapshot = self.progress.lock().unwrap().clone();
         if !prog_snapshot.is_running {
             if let Some(ref out_path) = prog_snapshot.output_path {
@@ -460,7 +621,7 @@ impl SubtitleConvertDialog {
             ctx,
             "vortex_subtitle_convert_window",
             "Convert / Translate Whole Subtitle",
-            Vec2::new(560.0, 440.0),
+            Vec2::new(570.0, 470.0),
             false,
             &mut open,
             |ui| {
@@ -499,14 +660,14 @@ impl SubtitleConvertDialog {
                         });
                     });
 
-                // Target language & options
+                // Target language, format & options
                 egui::Frame::new()
                     .fill(skin.bg_panel)
                     .stroke(Stroke::new(1.0, skin.border_dark))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Target Language & Output").size(12.0).strong().color(skin.text_primary));
+                        ui.label(RichText::new("Target Language & Output Format").size(12.0).strong().color(skin.text_primary));
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Convert To:").color(skin.text_secondary));
                             let cur_label = CONVERT_TARGET_LANGUAGES
@@ -530,9 +691,28 @@ impl SubtitleConvertDialog {
                             );
                         });
 
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Output Format:").color(skin.text_secondary));
+                            egui::ComboBox::from_id_salt("sub_convert_output_fmt")
+                                .selected_text(self.output_format.label())
+                                .width(200.0)
+                                .show_ui(ui, |ui| {
+                                    for fmt in [
+                                        SubtitleOutputFormat::Srt,
+                                        SubtitleOutputFormat::Vtt,
+                                        SubtitleOutputFormat::Ass,
+                                    ] {
+                                        ui.selectable_value(&mut self.output_format, fmt, fmt.label());
+                                    }
+                                });
+                        });
+
                         ui.checkbox(&mut self.apply_on_fly, "Apply immediately to video on the fly");
                         ui.checkbox(&mut self.as_secondary, "Load as Secondary Subtitle (keep original visible)");
-                        ui.checkbox(&mut self.save_next_to_media, "Save converted .srt alongside video file");
+                        ui.checkbox(
+                            &mut self.save_next_to_media,
+                            format!("Save converted .{} alongside video file", self.output_format.ext()),
+                        );
                     });
 
                 // Progress / Status
@@ -551,7 +731,14 @@ impl SubtitleConvertDialog {
                         } else if !prog_snapshot.status.is_empty() {
                             ui.label(RichText::new(&prog_snapshot.status).size(11.0).color(skin.accent_primary));
                         } else {
-                            ui.label(RichText::new("Ready to convert whole subtitle track into synced .SRT.").size(11.0).color(skin.text_muted));
+                            ui.label(
+                                RichText::new(format!(
+                                    "Ready to convert whole subtitle track into synced .{}.",
+                                    self.output_format.ext()
+                                ))
+                                .size(11.0)
+                                .color(skin.text_muted),
+                            );
                         }
 
                         if !prog_snapshot.preview_lines.is_empty() {
@@ -617,9 +804,10 @@ impl SubtitleConvertDialog {
         }
         if save_as_clicked {
             if let Some(ref src_out) = prog_snapshot.output_path {
+                let ext = src_out.extension().and_then(|e| e.to_str()).unwrap_or("srt");
                 if let Some(dest) = rfd::FileDialog::new()
-                    .add_filter("SubRip Subtitle (*.srt)", &["srt"])
-                    .set_file_name("converted.srt")
+                    .add_filter("Subtitle File", &[ext, "srt", "vtt", "ass"])
+                    .set_file_name(format!("converted.{}", ext))
                     .save_file()
                 {
                     let _ = std::fs::copy(src_out, dest);
@@ -627,7 +815,6 @@ impl SubtitleConvertDialog {
             }
         }
 
-        // Also keep parse_subtitles_from_content referenced cleanly if unused elsewhere
         let _ = parse_subtitles_from_content;
 
         rect
@@ -650,6 +837,30 @@ mod tests {
     }
 
     #[test]
+    fn vtt_and_ass_serialization_produce_valid_headers_and_cues() {
+        let cues = vec![(1.5, 4.0, "Line one\nLine two".to_string())];
+        let vtt = SubtitleConvertDialog::serialize_cues_to_vtt(&cues);
+        assert!(vtt.starts_with("WEBVTT\n\n"));
+        assert!(vtt.contains("00:00:01.500 --> 00:00:04.000\nLine one\nLine two"));
+
+        let ass = SubtitleConvertDialog::serialize_cues_to_ass(&cues);
+        assert!(ass.contains("[Script Info]"));
+        assert!(ass.contains("[V4+ Styles]"));
+        assert!(ass.contains("Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,,Line one\\NLine two"));
+    }
+
+    #[test]
+    fn ass_rewrite_preserves_styles_and_leading_override_tags() {
+        let raw = "[Script Info]\nTitle: Test\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(960,80)}Hello world\n";
+        let out = SubtitleConvertDialog::rewrite_ass_with_translated_cues(
+            raw,
+            &["नमस्ते दुनिया".to_string()],
+        );
+        assert!(out.contains("Title: Test"));
+        assert!(out.contains("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(960,80)}नमस्ते दुनिया"));
+    }
+
+    #[test]
     fn gtx_json_parser_concatenates_segments() {
         let raw = r#"[[["Hola ","Hello ",null,null,1],["mundo","world",null,null,1]],null,"en"]"#;
         let parsed = SubtitleConvertDialog::parse_gtx_translation_text(raw).unwrap();
@@ -657,13 +868,14 @@ mod tests {
     }
 
     #[test]
-    fn output_path_uses_media_stem_and_lang_tag() {
+    fn output_path_uses_media_stem_lang_tag_and_format() {
         let out = SubtitleConvertDialog::build_convert_output_path(
             Some(Path::new("C:/Videos/Anime.mkv")),
             None,
             "hi",
+            SubtitleOutputFormat::Ass,
             true,
         );
-        assert_eq!(out, PathBuf::from("C:/Videos/Anime.hi.srt"));
+        assert_eq!(out, PathBuf::from("C:/Videos/Anime.hi.ass"));
     }
 }

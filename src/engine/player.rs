@@ -646,11 +646,9 @@ impl Player {
         {
             Self::set_opt_str(&ffi, ctx, "ao", "pipewire,alsa,pulse"); // Native Linux PipeWire & ALSA 5.1/7.1 direct audio
             if std::env::var_os("VORTEX_EGL_FALLBACK").is_some() {
-                // Software OpenGL (Mesa llvmpipe) fallback: avoid expensive rgba16f FBO & multi-tap shaders
+                // Software OpenGL (Mesa llvmpipe) fallback: use fast bilinear scaling
                 Self::set_opt_str(&ffi, ctx, "scale", "bilinear");
                 Self::set_opt_str(&ffi, ctx, "dscale", "bilinear");
-                Self::set_opt_str(&ffi, ctx, "fbo-format", "rgba8");
-                Self::set_opt_str(&ffi, ctx, "dither-depth", "no");
                 Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes");
             }
         }

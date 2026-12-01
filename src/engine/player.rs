@@ -584,6 +584,8 @@ impl Player {
             let _ = allow_cuda_interop;
             match mode {
                 "auto" => "auto-safe".to_string(),
+                "d3d11va" | "d3d11va-copy" => "auto-copy".to_string(),
+                "nvdec" if !allow_cuda_interop => "nvdec".to_string(),
                 other => other.to_string(),
             }
         }
@@ -645,11 +647,11 @@ impl Player {
         #[cfg(not(windows))]
         {
             Self::set_opt_str(&ffi, ctx, "ao", "pipewire,alsa,pulse"); // Native Linux PipeWire & ALSA 5.1/7.1 direct audio
+            Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes"); // Fast video decoding on Linux too
             if std::env::var_os("VORTEX_EGL_FALLBACK").is_some() {
                 // Software OpenGL (Mesa llvmpipe) fallback: use fast bilinear scaling
                 Self::set_opt_str(&ffi, ctx, "scale", "bilinear");
                 Self::set_opt_str(&ffi, ctx, "dscale", "bilinear");
-                Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes");
             }
         }
         Self::set_opt_str(&ffi, ctx, "audio-channels", "auto"); // Native multichannel audio passthrough (5.1/7.1)
@@ -688,7 +690,7 @@ impl Player {
         Self::set_opt_str(&ffi, ctx, "cache-pause-initial", "no"); // Prevent artificial pause stall at startup
         Self::set_opt_str(&ffi, ctx, "cache-pause-wait", "0.2");
         Self::set_opt_str(&ffi, ctx, "audio-buffer", "0.2"); // Prevent WASAPI audio underruns on start
-        Self::set_opt_str(&ffi, ctx, "vd-lavc-threads", "4"); // Bounded SW fallback threads to prevent 16-thread frame buffer bloat
+        Self::set_opt_str(&ffi, ctx, "vd-lavc-threads", "8"); // Bounded SW fallback threads for smooth 4K HDR without 16-thread bloat
         Self::set_opt_str(&ffi, ctx, "hr-seek", "default");
         Self::set_opt_str(&ffi, ctx, "hr-seek-framedrop", "yes"); // Allow decoder to drop pre-target frames on seek for instant resume
         Self::set_opt_str(&ffi, ctx, "video-sync", "audio");

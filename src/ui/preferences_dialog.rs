@@ -454,7 +454,7 @@ pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "Playback", sub_category: "Time & Seeking", title: "Seek Step Durations", description: "Configure Left/Right arrow jump intervals in seconds", keywords: "seek skip arrows jump step interval seconds" },
     SearchEntry { category: "Playback", sub_category: "Speed & Pitch", title: "Playback Speed & Pitch Correction", description: "Maintain natural voice pitch when speeding up or slowing down", keywords: "speed pitch scaletempo fast slow rate audio" },
     SearchEntry { category: "Playback", sub_category: "Auto-Skip & Chapters", title: "Intro & Outro Auto-Skip", description: "Automatically jump over anime openings and episode intros", keywords: "skip intro opening op ed outro chapters" },
-    SearchEntry { category: "Video", sub_category: "Hardware Video Decoder", title: "Hardware Acceleration (D3D11VA / NVDEC)", description: "GPU hardware accelerated decoding pipeline", keywords: "hwdec gpu nvdec d3d11va cuda dxva intel nvidia acceleration" },
+    SearchEntry { category: "Video", sub_category: "Hardware Video Decoder", title: if cfg!(windows) { "Hardware Acceleration (D3D11VA / NVDEC)" } else { "Hardware Acceleration (VA-API / NVDEC)" }, description: "GPU hardware accelerated decoding pipeline", keywords: "hwdec gpu nvdec vaapi d3d11va cuda dxva intel amd nvidia acceleration" },
     SearchEntry { category: "Video", sub_category: "Pixel Scalers & Anime4K", title: "Upscaling & Downscaling Filters", description: "Lanczos, EWA Spline, Bicubic scaling algorithms and deband", keywords: "scaler upscaler lanczos spline bicubic anime4k deband" },
     SearchEntry { category: "Video", sub_category: "Color Adjustments", title: "Brightness, Contrast, Saturation & Gamma", description: "Real-time picture adjustment controls with live preview test card", keywords: "color brightness contrast saturation gamma hue picture" },
     SearchEntry { category: "Audio", sub_category: "Output Device", title: if cfg!(windows) { "Audio Endpoint & WASAPI Exclusive" } else { "Audio Endpoint & Linux Exclusive" }, description: if cfg!(windows) { "Select sound output card and bit-perfect WASAPI mode" } else { "Select sound output card and bit-perfect Linux Exclusive mode" }, keywords: "wasapi linux pipewire alsa exclusive dac soundcard headphones spdif device audio" },
@@ -584,7 +584,8 @@ impl PreferencesDialog {
     ) {
         match profile_id {
             "gpu" => {
-                config.hardware_decoding = "d3d11va-copy".to_string();
+                let gpu_hw = if cfg!(windows) { "d3d11va-copy" } else { "nvdec" };
+                config.hardware_decoding = gpu_hw.to_string();
                 config.cache_demuxer_sec = 20.0;
                 config.cache_demuxer_mb = 64;
                 config.video_deband = true;
@@ -592,7 +593,7 @@ impl PreferencesDialog {
                 config.video_sync_mode = "display-resample".to_string();
                 config.framedrop_mode = "vo".to_string();
                 if let Some(p) = player {
-                    p.set_hwdec("d3d11va-copy");
+                    p.set_hwdec(gpu_hw);
                     p.set_property_string("deband", "yes");
                 }
                 self.feedback_message = "Dedicated GPU profile applied".to_string();
@@ -1503,10 +1504,17 @@ impl PreferencesDialog {
                                                     .selected_text(&config.hardware_decoding)
                                                     .show_ui(ui, |ui| {
                                                         ui.selectable_value(&mut config.hardware_decoding, "auto-copy".to_string(), "Auto Copy (Safe GPU Decode • Recommended)");
+                                                        #[cfg(windows)]
                                                         ui.selectable_value(&mut config.hardware_decoding, "d3d11va-copy".to_string(), "Direct3D 11 Copy (Optimal RAM & Speed)");
+                                                        ui.selectable_value(&mut config.hardware_decoding, "nvdec".to_string(), "NVIDIA NVDEC Direct (CUDA • Best 4K HDR, Restart)");
                                                         ui.selectable_value(&mut config.hardware_decoding, "nvdec-copy".to_string(), "NVIDIA NVDEC Copy (CUDA)");
-                                                        ui.selectable_value(&mut config.hardware_decoding, "nvdec".to_string(), "NVIDIA NVDEC Direct (CUDA • +RAM, Restart)");
+                                                        #[cfg(windows)]
                                                         ui.selectable_value(&mut config.hardware_decoding, "d3d11va".to_string(), "Direct3D 11 (Uses Safe Copy on OpenGL)");
+                                                        #[cfg(not(windows))]
+                                                        {
+                                                            ui.selectable_value(&mut config.hardware_decoding, "vaapi".to_string(), "VA-API Direct (Intel / AMD)");
+                                                            ui.selectable_value(&mut config.hardware_decoding, "vaapi-copy".to_string(), "VA-API Copy (Intel / AMD)");
+                                                        }
                                                         ui.selectable_value(&mut config.hardware_decoding, "auto-safe".to_string(), "Auto Safe (Legacy)");
                                                         ui.selectable_value(&mut config.hardware_decoding, "no".to_string(), "Software Decoding (CPU)");
                                                     });
@@ -1515,11 +1523,21 @@ impl PreferencesDialog {
                                         ui.add_space(8.0);
                                         settings_card(ui, |ui| {
                                             ui.label(RichText::new("Intelligent Decoder Failover").size(12.0).strong().color(VortexTheme::current_skin().accent_primary));
-                                            ui.label(RichText::new("'Auto Safe' automatically selects Direct3D 11 / NVDEC hardware pipelines. If unsupported 12-bit or damaged bitstreams occur, it automatically and silently falls back to multi-threaded CPU software decoding.").size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
+                                            let failover_msg = if cfg!(windows) {
+                                                "'Auto Copy' automatically selects Direct3D 11 / NVDEC hardware pipelines. For 4K UHD HDR on NVIDIA, use 'NVIDIA NVDEC Direct (CUDA)' for zero-copy VRAM playback."
+                                            } else {
+                                                "'Auto Copy' automatically selects VA-API / NVDEC hardware pipelines. For 4K UHD HDR on NVIDIA, use 'NVIDIA NVDEC Direct (CUDA)' for zero-copy VRAM playback."
+                                            };
+                                            ui.label(RichText::new(failover_msg).size(10.5).color(crate::ui::theme::VortexTheme::current_skin().text_muted));
                                         });
                                     }
                                     ("Video", "Renderer & Presentation") => {
-                                        section_header(ui, "Video  ›  Renderer & Presentation", "Renderer & Presentation", "Direct3D 11 presentation pipeline, sync pacing, and frame drops.");
+                                        let rend_desc = if cfg!(windows) {
+                                            "Direct3D 11 presentation pipeline, sync pacing, and frame drops."
+                                        } else {
+                                            "OpenGL / EGL presentation pipeline, sync pacing, and frame drops."
+                                        };
+                                        section_header(ui, "Video  ›  Renderer & Presentation", "Renderer & Presentation", rend_desc);
                                         settings_card(ui, |ui| {
                                             settings_row(ui, "A/V Sync Mode", "Audio vs display presentation synchronization strategy", |ui| {
                                                 egui::ComboBox::from_id_salt("video_sync_pref")

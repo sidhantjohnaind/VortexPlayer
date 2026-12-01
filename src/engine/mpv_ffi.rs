@@ -379,6 +379,102 @@ pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_
 
 #[cfg(not(windows))]
 pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    use std::ffi::CStr;
+    use std::sync::OnceLock;
+
+    type FnGetProc = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+
+    struct GlLookups {
+        egl_get_proc: Option<FnGetProc>,
+        glx_get_proc: Option<FnGetProc>,
+        lib_gl: Option<libloading::Library>,
+        lib_opengl: Option<libloading::Library>,
+        lib_egl: Option<libloading::Library>,
+    }
+
+    // Keep libraries alive for the lifetime of the process
+    static LOOKUPS: OnceLock<GlLookups> = OnceLock::new();
+    let l = LOOKUPS.get_or_init(|| unsafe {
+        let lib_egl = libloading::Library::new("libEGL.so.1")
+            .or_else(|_| libloading::Library::new("libEGL.so"))
+            .ok();
+        let egl_get_proc = lib_egl
+            .as_ref()
+            .and_then(|lib| lib.get::<FnGetProc>(b"eglGetProcAddress\0").ok())
+            .map(|s| *s);
+
+        let lib_gl = libloading::Library::new("libGL.so.1")
+            .or_else(|_| libloading::Library::new("libGL.so"))
+            .ok();
+        let glx_get_proc = lib_gl
+            .as_ref()
+            .and_then(|lib| {
+                lib.get::<FnGetProc>(b"glXGetProcAddressARB\0")
+                    .or_else(|_| lib.get::<FnGetProc>(b"glXGetProcAddress\0"))
+                    .ok()
+            })
+            .map(|s| *s);
+
+        let lib_opengl = libloading::Library::new("libOpenGL.so.0")
+            .or_else(|_| libloading::Library::new("libOpenGL.so"))
+            .ok();
+
+        GlLookups {
+            egl_get_proc,
+            glx_get_proc,
+            lib_gl,
+            lib_opengl,
+            lib_egl,
+        }
+    });
+
+    if name.is_null() {
+        return std::ptr::null_mut();
+    }
+
+    let name_bytes = unsafe { CStr::from_ptr(name).to_bytes_with_nul() };
+
+    if let Some(egl_fn) = l.egl_get_proc {
+        let p = unsafe { egl_fn(name) };
+        if !p.is_null() {
+            return p;
+        }
+    }
+
+    if let Some(glx_fn) = l.glx_get_proc {
+        let p = unsafe { glx_fn(name) };
+        if !p.is_null() {
+            return p;
+        }
+    }
+
+    if let Some(ref lib) = l.lib_gl {
+        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
+            let p = *sym;
+            if !p.is_null() {
+                return p;
+            }
+        }
+    }
+
+    if let Some(ref lib) = l.lib_opengl {
+        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
+            let p = *sym;
+            if !p.is_null() {
+                return p;
+            }
+        }
+    }
+
+    if let Some(ref lib) = l.lib_egl {
+        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
+            let p = *sym;
+            if !p.is_null() {
+                return p;
+            }
+        }
+    }
+
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }

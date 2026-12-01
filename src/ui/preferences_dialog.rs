@@ -649,13 +649,14 @@ impl PreferencesDialog {
         self.save_feedback_time = now_time;
     }
 
-    pub fn render(&mut self, ctx: &egui::Context, is_open: &mut bool, config: &mut AppConfig, player: Option<&crate::engine::Player>) {
+    pub fn render(&mut self, ctx: &egui::Context, is_open: &mut bool, config: &mut AppConfig, player: Option<&crate::engine::Player>) -> Option<Rect> {
         if !*is_open {
             self.backup_config = None;
-            return;
+            return None;
         }
 
-        if self.backup_config.is_none() {
+        let just_opened = self.backup_config.is_none();
+        if just_opened {
             self.backup_config = Some(config.clone());
         }
 
@@ -663,13 +664,19 @@ impl PreferencesDialog {
 
         let mut should_close = false;
         let skin = VortexTheme::current_skin();
+        let screen = ctx.content_rect();
+        let win_w = (screen.width() - 48.0).clamp(680.0, 980.0);
+        let win_h = (screen.height() - 48.0).clamp(480.0, 680.0);
+        let default_pos = Pos2::new(
+            (screen.center().x - win_w * 0.5).max(screen.left() + 8.0),
+            (screen.center().y - win_h * 0.5).max(screen.top() + 8.0),
+        );
 
-        egui::Window::new("Preferences (F5)")
+        let win_resp = egui::Window::new("Preferences (F5)")
             .id(egui::Id::new("vortex_preferences_studio_window"))
             .open(is_open)
-            .default_pos(ctx.content_rect().center())
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_size([980.0, 680.0])
+            .default_pos(default_pos)
+            .default_size([win_w, win_h])
             .min_size([680.0, 480.0])
             .resizable(true)
             .collapsible(false)
@@ -690,6 +697,9 @@ impl PreferencesDialog {
                     }),
             )
             .show(ctx, |ui| {
+                if just_opened {
+                    ui.set_min_size(Vec2::new((win_w - 28.0).max(652.0), (win_h - 28.0).max(452.0)));
+                }
                 if self.shortcut_editor.capturing_action_id.is_none()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
@@ -735,7 +745,7 @@ impl PreferencesDialog {
                                 });
 
                             // Search Input Pill
-                            let search_w = (ui.available_width() - 185.0).clamp(180.0, 380.0);
+                            let search_w = (ui.available_width() - 155.0).clamp(120.0, 360.0);
                             egui::Frame::new()
                                 .fill(skin.bg_canvas)
                                 .stroke(Stroke::new(1.0, skin.border_dark))
@@ -798,7 +808,7 @@ impl PreferencesDialog {
                     });
                 ui.add_space(6.0);
 
-                let available_h = (ui.available_height() - 48.0).max(340.0);
+                let available_h = (ui.available_height() - 52.0).max(280.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), available_h),
                     egui::Layout::left_to_right(egui::Align::TOP),
@@ -812,6 +822,7 @@ impl PreferencesDialog {
                             .show(ui, |ui| {
                                 ui.set_width(214.0);
                                 ui.set_min_height(available_h - 16.0);
+                                ui.set_max_height(available_h - 16.0);
                                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
 
                                 let tree_sections: &[(&str, &[&str])] = &[
@@ -827,6 +838,7 @@ impl PreferencesDialog {
 
                                 egui::ScrollArea::vertical()
                                     .id_salt("pref_tree_scroll")
+                                    .max_height(available_h - 20.0)
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
                                         for (idx, (section, sub_items)) in tree_sections.iter().enumerate() {
@@ -943,10 +955,12 @@ impl PreferencesDialog {
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
                             ui.set_min_height(available_h);
+                            ui.set_max_height(available_h);
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
 
                             egui::ScrollArea::vertical()
                                 .id_salt("pref_content_scroll")
+                                .max_height(available_h)
                                 .auto_shrink([false, false])
                                 .min_scrolled_height(available_h)
                                 .show(ui, |ui| {
@@ -3358,5 +3372,7 @@ impl PreferencesDialog {
             }
             *is_open = false;
         }
+
+        win_resp.map(|r| r.response.rect)
     }
 }

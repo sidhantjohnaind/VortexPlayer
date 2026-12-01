@@ -62,6 +62,7 @@ pub struct ControlBarActions {
     pub toggle_lyrics: bool,
     pub toggle_lyrics_expanded: bool,
     pub toggle_word_lookup: bool,
+    pub toggle_pip: bool,
 }
 
 impl ControlBar {
@@ -130,6 +131,7 @@ impl ControlBar {
             toggle_lyrics: false,
             toggle_lyrics_expanded: false,
             toggle_word_lookup: false,
+            toggle_pip: false,
         };
 
         let mut hovered_tooltip: Option<(Rect, String)> = None;
@@ -1405,6 +1407,18 @@ impl ControlBar {
                 p.text(r.center(), Align2::CENTER_CENTER, "Aa", FontId::proportional(11.5), col);
             }) {
                 actions.toggle_word_lookup = true;
+            }
+
+            if make_right_tile("tile_pip", 26.0, "Picture-in-Picture Mode (Alt+P)", &|p, r, c| {
+                let outer = Rect::from_center_size(r.center(), Vec2::new(15.0, 11.0));
+                p.rect_stroke(outer, CornerRadius::same(2), Stroke::new(1.3, c), StrokeKind::Inside);
+                let inner = Rect::from_min_max(
+                    Pos2::new(outer.right() - 7.0, outer.bottom() - 5.5),
+                    Pos2::new(outer.right() - 1.5, outer.bottom() - 1.5),
+                );
+                p.rect_filled(inner, CornerRadius::same(1), skin.accent_primary);
+            }) {
+                actions.toggle_pip = true;
             }
         }
 

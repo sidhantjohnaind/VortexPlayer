@@ -111,6 +111,7 @@ pub struct VortexApp {
     pub update_dialog: UpdateDialog,
     pub show_surround_eq_dialog: bool,
     pub surround_eq_dialog: SurroundEqDialog,
+    subtitle_convert_dialog: crate::ui::SubtitleConvertDialog,
     show_library_view: bool,
     show_bookmark_overlay: bool,
     show_capture_dialog: bool,
@@ -451,6 +452,7 @@ impl VortexApp {
             pip_mode: PipModeView::new(),
             music_view: MusicBackgroundView::new(),
             stream_url_dialog: StreamUrlDialog::new(),
+            subtitle_convert_dialog: crate::ui::SubtitleConvertDialog::new(),
             track_priority,
             last_priority_track_path: String::new(),
             auto_skip_dialog: AutoSkipDialog::new(),
@@ -4845,6 +4847,9 @@ impl eframe::App for VortexApp {
                         if actions.toggle_word_lookup {
                             self.toggle_subtitle_word_hud(&ctx, &stats, true);
                         }
+                        if actions.toggle_pip {
+                            self.toggle_pip(&ctx);
+                        }
                         if actions.cycle_repeat {
                             let mode = self.playlist.lock().unwrap().cycle_repeat_mode();
                             self.config.playlist_repeat_mode = match mode {
@@ -6595,6 +6600,10 @@ impl eframe::App for VortexApp {
                             self.show_main_menu = false;
                             self.subtitle_studio.is_open = true;
                         }
+                        if menu_actions.open_subtitle_convert {
+                            self.show_main_menu = false;
+                            self.subtitle_convert_dialog.is_open = true;
+                        }
                         if menu_actions.toggle_screen_capture {
                             self.show_main_menu = false;
                             self.screen_capture.is_open = true;
@@ -7327,12 +7336,46 @@ impl eframe::App for VortexApp {
 
         if self.show_preferences {
             let player_ref = self.player.as_ref().map(|p| &**p).ok();
-            self.preferences_dialog.render(
+            if let Some(r) = self.preferences_dialog.render(
                 &ctx,
                 &mut self.show_preferences,
                 &mut self.config,
                 player_ref,
-            );
+            ) {
+                self.active_popup_rects.push(r);
+            }
+        }
+
+        if self.subtitle_convert_dialog.is_open {
+            let player_ref = self.player.as_ref().map(|p| &**p).ok();
+            let media_path = if stats.file_path.is_empty() {
+                None
+            } else {
+                Some(std::path::Path::new(&stats.file_path))
+            };
+            if let Some(r) = self.subtitle_convert_dialog.render(
+                &ctx,
+                media_path,
+                &stats,
+                &self.subtitle_explorer.lines,
+                player_ref,
+            ) {
+                self.active_popup_rects.push(r);
+            }
+            if let Some(pending) = self.subtitle_convert_dialog.pending_apply.take() {
+                if let Ok(ref p) = self.player {
+                    Self::load_subtitle_file_into_player(p, &pending.path, pending.as_secondary);
+                    if pending.as_secondary {
+                        p.set_secondary_subtitle_pos(self.config.subtitle_secondary_pos);
+                    }
+                    let fname = pending
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "converted.srt".to_string());
+                    self.osd.show(format!("Loaded converted subtitle: {}", fname), 2200);
+                }
+            }
         }
 
         if self.show_bookmark_overlay {

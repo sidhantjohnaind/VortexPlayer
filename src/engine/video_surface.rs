@@ -7,6 +7,8 @@ pub struct VideoSurface {
     pub width: i32,
     pub height: i32,
     pub has_rendered_any_frame: bool,
+    blit_program: Option<glow::Program>,
+    blit_vao: Option<glow::VertexArray>,
 }
 
 impl Default for VideoSurface {
@@ -23,6 +25,8 @@ impl VideoSurface {
             width: 0,
             height: 0,
             has_rendered_any_frame: false,
+            blit_program: None,
+            blit_vao: None,
         }
     }
 
@@ -106,8 +110,105 @@ impl VideoSurface {
         fbo.0.get() as i32
     }
 
+    fn ensure_blit_pipeline(&mut self, gl: &glow::Context) {
+        if self.blit_program.is_some() && self.blit_vao.is_some() {
+            return;
+        }
+        unsafe {
+            let vert_src = r#"#version 150
+out vec2 v_uv;
+void main() {
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    v_uv = pos * 0.5 + 0.5;
+    gl_Position = vec4(pos, 0.0, 1.0);
+}
+"#;
+            let frag_src = r#"#version 150
+in vec2 v_uv;
+uniform sampler2D u_tex;
+out vec4 o_color;
+void main() {
+    o_color = vec4(texture(u_tex, v_uv).rgb, 1.0);
+}
+"#;
+            let Ok(program) = gl.create_program() else { return };
+            let Ok(vs) = gl.create_shader(glow::VERTEX_SHADER) else {
+                gl.delete_program(program);
+                return;
+            };
+            let Ok(fs) = gl.create_shader(glow::FRAGMENT_SHADER) else {
+                gl.delete_shader(vs);
+                gl.delete_program(program);
+                return;
+            };
+            gl.shader_source(vs, vert_src);
+            gl.compile_shader(vs);
+            gl.shader_source(fs, frag_src);
+            gl.compile_shader(fs);
+            if !gl.get_shader_compile_status(vs) || !gl.get_shader_compile_status(fs) {
+                gl.delete_shader(vs);
+                gl.delete_shader(fs);
+                gl.delete_program(program);
+                return;
+            }
+            gl.attach_shader(program, vs);
+            gl.attach_shader(program, fs);
+            gl.link_program(program);
+            gl.delete_shader(vs);
+            gl.delete_shader(fs);
+            if !gl.get_program_link_status(program) {
+                gl.delete_program(program);
+                return;
+            }
+            let Ok(vao) = gl.create_vertex_array() else {
+                gl.delete_program(program);
+                return;
+            };
+            self.blit_program = Some(program);
+            self.blit_vao = Some(vao);
+        }
+    }
+
     /// Copy the rendered frame to the screen at the given destination.
-    pub fn blit_to_screen(&self, gl: &glow::Context, dst_x: i32, dst_y: i32, dst_w: i32, dst_h: i32) {
+    pub fn blit_to_screen(&mut self, gl: &glow::Context, dst_x: i32, dst_y: i32, dst_w: i32, dst_h: i32) {
+        self.ensure_blit_pipeline(gl);
+        if let (Some(tex), Some(program), Some(vao)) = (self.texture, self.blit_program, self.blit_vao) {
+            unsafe {
+                let mut prev_vp = [0i32; 4];
+                gl.get_parameter_i32_slice(glow::VIEWPORT, &mut prev_vp);
+                let scissor_was = gl.is_enabled(glow::SCISSOR_TEST);
+                let blend_was = gl.is_enabled(glow::BLEND);
+                let depth_was = gl.is_enabled(glow::DEPTH_TEST);
+                let cull_was = gl.is_enabled(glow::CULL_FACE);
+
+                if scissor_was { gl.disable(glow::SCISSOR_TEST); }
+                if blend_was { gl.disable(glow::BLEND); }
+                if depth_was { gl.disable(glow::DEPTH_TEST); }
+                if cull_was { gl.disable(glow::CULL_FACE); }
+
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+                gl.viewport(dst_x, dst_y, dst_w, dst_h);
+                gl.use_program(Some(program));
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                if let Some(loc) = gl.get_uniform_location(program, "u_tex") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                gl.bind_vertex_array(Some(vao));
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.bind_vertex_array(None);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                gl.use_program(None);
+
+                gl.viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+                if scissor_was { gl.enable(glow::SCISSOR_TEST); }
+                if blend_was { gl.enable(glow::BLEND); }
+                if depth_was { gl.enable(glow::DEPTH_TEST); }
+                if cull_was { gl.enable(glow::CULL_FACE); }
+                return;
+            }
+        }
+
         if let Some(fbo) = self.fbo {
             unsafe {
                 let scissor_was_enabled = gl.is_enabled(glow::SCISSOR_TEST);

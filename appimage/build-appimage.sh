@@ -45,8 +45,9 @@ chmod +x "$APPDIR/usr/bin/vortex-player-egui"
 # ---------------------------------------------------------------------------
 if [ -f "$PROJECT_ROOT/assets/icon.png" ]; then
     cp "$PROJECT_ROOT/assets/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/vortex-player.png"
-    # Root icon for AppImage thumbnail
+    # Root icon and .DirIcon for AppImage thumbnail / file manager icon
     cp "$PROJECT_ROOT/assets/icon.png" "$APPDIR/vortex-player.png"
+    ln -sf vortex-player.png "$APPDIR/.DirIcon"
 fi
 if [ -f "$PROJECT_ROOT/assets/icon.svg" ]; then
     cp "$PROJECT_ROOT/assets/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/vortex-player.svg"
@@ -65,7 +66,7 @@ Terminal=false
 Type=Application
 Categories=AudioVideo;Player;Video;Audio;
 MimeType=video/mp4;video/mkv;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-flv;video/3gpp;audio/flac;audio/mpeg;audio/mp3;audio/aac;audio/ogg;audio/wav;audio/x-wav;audio/opus;
-StartupWMClass=vortex-player-egui
+StartupWMClass=vortex-player
 DESKTOP
 ln -sf usr/share/applications/vortex-player.desktop "$APPDIR/vortex-player.desktop"
 

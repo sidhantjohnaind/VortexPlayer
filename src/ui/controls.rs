@@ -1291,10 +1291,12 @@ impl ControlBar {
                     BadgeKind::AudioCodec => {
                         let r = ui.interact(b_rect, ui.id().with(format!("badge_acodec_{}", idx)), Sense::click());
                         let is_exclusive = stats.is_wasapi_exclusive;
+                        let excl_upper = if cfg!(windows) { "WASAPI EXCLUSIVE" } else { "LINUX EXCLUSIVE" };
+                        let excl_title = if cfg!(windows) { "WASAPI Exclusive" } else { "Linux Exclusive" };
                         let tip = if is_exclusive {
-                            format!("Audio: {} [WASAPI EXCLUSIVE: ON]\nClick to switch to Shared Mode\nRight-click for Media Info", stats.audio_codec)
+                            format!("Audio: {} [{}: ON]\nClick to switch to Shared Mode\nRight-click for Media Info", stats.audio_codec, excl_upper)
                         } else {
-                            format!("Audio: {} [Shared Mode]\nClick for Bit-Perfect WASAPI Exclusive\nRight-click for Media Info", stats.audio_codec)
+                            format!("Audio: {} [Shared Mode]\nClick for Bit-Perfect {}\nRight-click for Media Info", stats.audio_codec, excl_title)
                         };
                         let (bg, stroke, text) = if is_exclusive {
                             (Color32::from_rgb(52, 38, 12), Color32::from_rgb(180, 130, 24), skin.accent_primary)

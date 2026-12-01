@@ -199,9 +199,17 @@ fn main() {
     #[cfg(not(windows))]
     let (init_pos, init_size) = ([100.0, 80.0], [config.window_width, config.window_height]);
 
+    #[cfg(windows)]
+    let app_id = "VortexPlayer.AudioVideoPlayer.1";
+    #[cfg(not(windows))]
+    let app_id = {
+        crate::platform::ensure_desktop_icon();
+        "vortex-player"
+    };
+
     let mut viewport = ViewportBuilder::default()
         .with_title("VortexPlayer - egui")
-        .with_app_id("VortexPlayer.AudioVideoPlayer.1")
+        .with_app_id(app_id)
         .with_inner_size(init_size)
         .with_min_inner_size([380.0, 180.0])
         .with_position(init_pos)
@@ -268,6 +276,25 @@ fn main() {
     log_step(&format!("8. eframe::run_native exited with result: {:?}", res.as_ref().map(|_| ())));
 
     if let Err(e) = res {
+        #[cfg(target_os = "linux")]
+        {
+            if std::env::var_os("VORTEX_EGL_FALLBACK").is_none()
+                && format!("{:?}", e).contains("BadDisplay")
+            {
+                let mesa_icd = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+                if std::path::Path::new(mesa_icd).is_file() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        use std::os::unix::process::CommandExt;
+                        let mut cmd = std::process::Command::new(exe);
+                        cmd.args(std::env::args_os().skip(1));
+                        cmd.env("VORTEX_EGL_FALLBACK", "1");
+                        cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa_icd);
+                        let _ = cmd.exec();
+                    }
+                }
+            }
+        }
+
         let err_msg = format!(
             "VortexPlayer failed to initialize display window.\n\nError code: {:?}\n\nPlease check display driver and GPU support.",
             e

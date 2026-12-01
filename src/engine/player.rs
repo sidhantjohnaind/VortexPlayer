@@ -243,8 +243,120 @@ pub mod sys_metrics {
 
 #[cfg(not(windows))]
 pub mod sys_metrics {
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    pub struct SystemMetricsSampler {
+        last_sample: Instant,
+        prev_total: u64,
+        prev_idle: u64,
+        prev_proc_ticks: u64,
+        num_cpus: f64,
+        pub sys_cpu: f64,
+        pub proc_cpu: f64,
+        pub used_ram_gb: f64,
+        pub total_ram_gb: f64,
+    }
+
+    impl SystemMetricsSampler {
+        pub fn new() -> Self {
+            let num_cpus = std::thread::available_parallelism()
+                .map(|n| n.get() as f64)
+                .unwrap_or(1.0);
+            let mut sampler = Self {
+                last_sample: Instant::now() - std::time::Duration::from_secs(1),
+                prev_total: 0,
+                prev_idle: 0,
+                prev_proc_ticks: 0,
+                num_cpus,
+                sys_cpu: 0.0,
+                proc_cpu: 0.0,
+                used_ram_gb: 0.0,
+                total_ram_gb: 16.0,
+            };
+            sampler.sample();
+            sampler
+        }
+
+        pub fn sample(&mut self) {
+            let now = Instant::now();
+            if now.duration_since(self.last_sample).as_millis() < 300 {
+                return;
+            }
+            self.last_sample = now;
+
+            // System CPU from /proc/stat
+            let mut total_delta: u64 = 0;
+            if let Ok(stat) = std::fs::read_to_string("/proc/stat") {
+                if let Some(cpu_line) = stat.lines().next() {
+                    let nums: Vec<u64> = cpu_line
+                        .split_whitespace()
+                        .skip(1)
+                        .filter_map(|s| s.parse::<u64>().ok())
+                        .collect();
+                    if nums.len() >= 4 {
+                        let idle = nums[3] + nums.get(4).copied().unwrap_or(0);
+                        let total: u64 = nums.iter().sum();
+                        if self.prev_total > 0 && total > self.prev_total {
+                            total_delta = total - self.prev_total;
+                            let idle_delta = idle.saturating_sub(self.prev_idle);
+                            let busy = total_delta.saturating_sub(idle_delta);
+                            self.sys_cpu = (busy as f64 / total_delta as f64 * 100.0).clamp(0.0, 100.0);
+                        }
+                        self.prev_total = total;
+                        self.prev_idle = idle;
+                    }
+                }
+            }
+
+            // Process CPU from /proc/self/stat (fields 14=utime, 15=stime after comm)
+            if let Ok(pstat) = std::fs::read_to_string("/proc/self/stat") {
+                if let Some(rparen) = pstat.rfind(')') {
+                    let rest: Vec<&str> = pstat[rparen + 1..].split_whitespace().collect();
+                    // rest[0] is state (field 3), so field 14 is index 11, field 15 is index 12
+                    if rest.len() > 12 {
+                        let utime = rest[11].parse::<u64>().unwrap_or(0);
+                        let stime = rest[12].parse::<u64>().unwrap_or(0);
+                        let proc_ticks = utime + stime;
+                        if self.prev_proc_ticks > 0 && total_delta > 0 {
+                            let proc_delta = proc_ticks.saturating_sub(self.prev_proc_ticks);
+                            let _ = self.num_cpus;
+                            self.proc_cpu = (proc_delta as f64 / total_delta as f64 * 100.0).clamp(0.0, 100.0);
+                        }
+                        self.prev_proc_ticks = proc_ticks;
+                    }
+                }
+            }
+
+            // Memory from /proc/meminfo
+            if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+                let mut total_kb: u64 = 0;
+                let mut avail_kb: u64 = 0;
+                for line in meminfo.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        total_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                        avail_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    }
+                }
+                if total_kb > 0 {
+                    self.total_ram_gb = (total_kb as f64 / 1_048_576.0).max(1.0);
+                    self.used_ram_gb = (total_kb.saturating_sub(avail_kb) as f64 / 1_048_576.0).max(0.1);
+                }
+            }
+        }
+    }
+
+    pub static METRICS: Mutex<Option<SystemMetricsSampler>> = Mutex::new(None);
+
     pub fn get_metrics() -> (f64, f64, f64, f64) {
-        (1.0, 4.0, 3.0, 16.0)
+        if let Ok(mut lock) = METRICS.lock() {
+            let sampler = lock.get_or_insert_with(SystemMetricsSampler::new);
+            sampler.sample();
+            (sampler.proc_cpu, sampler.sys_cpu, sampler.used_ram_gb, sampler.total_ram_gb)
+        } else {
+            (0.0, 0.0, 0.0, 16.0)
+        }
     }
 }
 

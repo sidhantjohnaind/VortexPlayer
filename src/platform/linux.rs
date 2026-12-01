@@ -164,16 +164,184 @@ pub enum AssocCategory {
     All,
 }
 
-pub const VIDEO_EXTENSIONS: &[&str] = &[".mkv", ".mp4", ".avi", ".mov", ".webm"];
-pub const AUDIO_EXTENSIONS: &[&str] = &[".mp3", ".flac", ".wav", ".aac", ".ogg"];
-pub const PLAYLIST_EXTENSIONS: &[&str] = &[".m3u", ".m3u8", ".dpl", ".pls"];
+pub const VIDEO_EXTENSIONS: &[&str] = &[".mkv", ".mp4", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v", ".ts", ".mpg"];
+pub const AUDIO_EXTENSIONS: &[&str] = &[".mp3", ".flac", ".wav", ".aac", ".ogg", ".opus", ".m4a", ".wma", ".alac"];
+pub const PLAYLIST_EXTENSIONS: &[&str] = &[".m3u", ".m3u8", ".dpl", ".pls", ".xspf"];
 
-pub fn register_file_associations(_category: AssocCategory) -> Result<usize, String> {
-    Err("File association registration is only implemented on Windows".to_string())
+const VIDEO_MIMES: &[&str] = &[
+    "video/mp4",
+    "video/x-matroska",
+    "video/webm",
+    "video/quicktime",
+    "video/x-msvideo",
+    "video/x-flv",
+    "video/x-ms-wmv",
+    "video/mp2t",
+    "video/mpeg",
+    "video/3gpp",
+];
+
+const AUDIO_MIMES: &[&str] = &[
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/flac",
+    "audio/x-flac",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/aac",
+    "audio/ogg",
+    "audio/opus",
+    "audio/mp4",
+    "audio/x-ms-wma",
+];
+
+const PLAYLIST_MIMES: &[&str] = &[
+    "audio/x-mpegurl",
+    "application/vnd.apple.mpegurl",
+    "audio/x-scpls",
+    "application/xspf+xml",
+];
+
+fn xdg_data_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::data_local_dir())
+}
+
+/// Ensures `vortex-player.png` and `vortex-player.desktop` exist in `~/.local/share/`
+/// so Wayland & X11 docks/taskbars display the VortexPlayer icon for the running binary.
+pub fn ensure_desktop_icon() {
+    const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+    let Some(data_home) = xdg_data_home() else { return };
+
+    let icon_path = data_home
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps")
+        .join("vortex-player.png");
+    if !icon_path.is_file() {
+        if let Some(parent) = icon_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&icon_path, ICON_PNG);
+    }
+
+    let desktop_path = data_home.join("applications").join("vortex-player.desktop");
+    if !desktop_path.is_file() {
+        if let Some(parent) = desktop_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let exec_path = std::env::var_os("APPIMAGE")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from("vortex-player-egui"));
+        let desktop_content = format!(
+            "[Desktop Entry]\n\
+             Name=VortexPlayer\n\
+             Comment=High-Performance Modern Rust Media Player\n\
+             Exec=\"{}\" %U\n\
+             Icon=vortex-player\n\
+             Terminal=false\n\
+             Type=Application\n\
+             Categories=AudioVideo;Player;Video;Audio;\n\
+             StartupWMClass=vortex-player\n",
+            exec_path.display()
+        );
+        let _ = std::fs::write(&desktop_path, desktop_content);
+    }
+}
+
+fn desktop_file_path() -> Result<std::path::PathBuf, String> {
+    let data_home = xdg_data_home()
+        .ok_or_else(|| "Could not resolve XDG data directory".to_string())?;
+    Ok(data_home.join("applications").join("vortex-player.desktop"))
+}
+
+pub fn register_file_associations(category: AssocCategory) -> Result<usize, String> {
+    let desktop_path = desktop_file_path()?;
+    if let Some(parent) = desktop_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create applications directory: {}", e))?;
+    }
+
+    // Use APPIMAGE path if running inside an AppImage, otherwise current_exe()
+    let exec_path = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("vortex-player-egui"));
+
+    let mut mimes: Vec<&str> = Vec::new();
+    match category {
+        AssocCategory::Video => mimes.extend_from_slice(VIDEO_MIMES),
+        AssocCategory::Audio => mimes.extend_from_slice(AUDIO_MIMES),
+        AssocCategory::Playlists => mimes.extend_from_slice(PLAYLIST_MIMES),
+        AssocCategory::All => {
+            mimes.extend_from_slice(VIDEO_MIMES);
+            mimes.extend_from_slice(AUDIO_MIMES);
+            mimes.extend_from_slice(PLAYLIST_MIMES);
+        }
+    }
+
+    let all_mimes = [VIDEO_MIMES, AUDIO_MIMES, PLAYLIST_MIMES]
+        .concat()
+        .join(";");
+
+    let desktop_content = format!(
+        "[Desktop Entry]\n\
+         Name=VortexPlayer\n\
+         Comment=High-Performance Modern Rust Media Player\n\
+         Exec=\"{}\" %U\n\
+         Icon=vortex-player\n\
+         Terminal=false\n\
+         Type=Application\n\
+         Categories=AudioVideo;Player;Video;Audio;\n\
+         MimeType={};\n\
+         StartupWMClass=vortex-player\n",
+        exec_path.display(),
+        all_mimes
+    );
+
+    std::fs::write(&desktop_path, desktop_content)
+        .map_err(|e| format!("Failed to write {}: {}", desktop_path.display(), e))?;
+
+    let mut registered = 0usize;
+    for mime in &mimes {
+        if let Ok(status) = std::process::Command::new("xdg-mime")
+            .args(["default", "vortex-player.desktop", mime])
+            .status()
+        {
+            if status.success() {
+                registered += 1;
+            }
+        }
+    }
+
+    if let Some(apps_dir) = desktop_path.parent() {
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(apps_dir)
+            .status();
+    }
+
+    if registered == 0 {
+        return Err("xdg-mime not available or failed to register MIME types".to_string());
+    }
+
+    Ok(registered)
 }
 
 pub fn unregister_file_associations() -> Result<(), String> {
-    Err("File association unregistration is only implemented on Windows".to_string())
+    let desktop_path = desktop_file_path()?;
+    if desktop_path.exists() {
+        std::fs::remove_file(&desktop_path)
+            .map_err(|e| format!("Failed to remove {}: {}", desktop_path.display(), e))?;
+    }
+    if let Some(apps_dir) = desktop_path.parent() {
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(apps_dir)
+            .status();
+    }
+    Ok(())
 }
 
 pub fn open_windows_default_apps() {}

@@ -307,13 +307,13 @@ void main() {
                         } else {
                             self.jitter_ema_ms * 0.85 + jitter * 0.15
                         };
-                        let inst_fps = 1000.0 / dt_ms;
+                        let inst_fps = (1000.0 / dt_ms).min(if video_fps > 1.0 { video_fps * 1.15 } else { 120.0 });
                         self.present_fps_ema = if self.present_fps_ema == 0.0 {
                             inst_fps
                         } else {
-                            self.present_fps_ema * 0.85 + inst_fps * 0.15
+                            self.present_fps_ema * 0.96 + inst_fps * 0.04
                         };
-                        if dt_ms > target_ms * 1.75 {
+                        if dt_ms > target_ms * 2.2 {
                             let missed = ((dt_ms / target_ms).floor() as i64 - 1).max(1);
                             self.present_drops += missed;
                         }

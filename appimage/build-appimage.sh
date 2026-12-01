@@ -49,9 +49,6 @@ if [ -f "$PROJECT_ROOT/assets/icon.png" ]; then
     cp "$PROJECT_ROOT/assets/icon.png" "$APPDIR/vortex-player.png"
     ln -sf vortex-player.png "$APPDIR/.DirIcon"
 fi
-if [ -f "$PROJECT_ROOT/assets/icon.svg" ]; then
-    cp "$PROJECT_ROOT/assets/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/vortex-player.svg"
-fi
 
 # ---------------------------------------------------------------------------
 # 4. Desktop file (root symlink required by AppImage spec)

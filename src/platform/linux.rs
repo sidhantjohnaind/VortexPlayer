@@ -220,11 +220,28 @@ pub fn ensure_desktop_icon() {
         .join("256x256")
         .join("apps")
         .join("vortex-player.png");
-    if !icon_path.is_file() {
+    let needs_icon_update = std::fs::metadata(&icon_path)
+        .map(|m| m.len() != ICON_PNG.len() as u64)
+        .unwrap_or(true);
+    if needs_icon_update {
         if let Some(parent) = icon_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(&icon_path, ICON_PNG);
+    }
+
+    let legacy_icon = data_home.join("icons").join("vortex-player.png");
+    if legacy_icon.is_file()
+        && std::fs::metadata(&legacy_icon)
+            .map(|m| m.len() != ICON_PNG.len() as u64)
+            .unwrap_or(false)
+    {
+        let _ = std::fs::write(&legacy_icon, ICON_PNG);
+    }
+
+    let legacy_desktop = data_home.join("applications").join("vortexplayer.desktop");
+    if legacy_desktop.is_file() {
+        let _ = std::fs::remove_file(&legacy_desktop);
     }
 
     let desktop_path = data_home.join("applications").join("vortex-player.desktop");

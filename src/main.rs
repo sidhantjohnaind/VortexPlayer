@@ -278,18 +278,33 @@ fn main() {
     if let Err(e) = res {
         #[cfg(target_os = "linux")]
         {
-            if std::env::var_os("VORTEX_EGL_FALLBACK").is_none()
-                && format!("{:?}", e).contains("BadDisplay")
-            {
-                let mesa_icd = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
-                if std::path::Path::new(mesa_icd).is_file() {
+            if format!("{:?}", e).contains("BadDisplay") {
+                if std::env::var_os("VORTEX_X11_FALLBACK").is_none()
+                    && std::env::var_os("DISPLAY").is_some()
+                {
                     if let Ok(exe) = std::env::current_exe() {
                         use std::os::unix::process::CommandExt;
                         let mut cmd = std::process::Command::new(exe);
                         cmd.args(std::env::args_os().skip(1));
-                        cmd.env("VORTEX_EGL_FALLBACK", "1");
-                        cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa_icd);
+                        cmd.env("VORTEX_X11_FALLBACK", "1");
+                        cmd.env("WINIT_UNIX_BACKEND", "x11");
+                        cmd.env_remove("WAYLAND_DISPLAY");
+                        cmd.env_remove("EGL_PLATFORM");
                         let _ = cmd.exec();
+                    }
+                }
+
+                if std::env::var_os("VORTEX_EGL_FALLBACK").is_none() {
+                    let mesa_icd = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+                    if std::path::Path::new(mesa_icd).is_file() {
+                        if let Ok(exe) = std::env::current_exe() {
+                            use std::os::unix::process::CommandExt;
+                            let mut cmd = std::process::Command::new(exe);
+                            cmd.args(std::env::args_os().skip(1));
+                            cmd.env("VORTEX_EGL_FALLBACK", "1");
+                            cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa_icd);
+                            let _ = cmd.exec();
+                        }
                     }
                 }
             }

@@ -70,6 +70,7 @@ pub struct MenuActions {
     pub toggle_gif_maker: bool,
     pub toggle_device_capture: bool,
     pub toggle_subtitle_lookup: bool,
+    pub open_subtitle_convert: bool,
     pub toggle_shader_studio: bool,
     pub toggle_broadcast: bool,
     pub toggle_contact_sheet: bool,
@@ -1076,6 +1077,10 @@ impl VortexMenu {
                 actions.toggle_subtitle_lookup = true;
                 ui.close();
             }
+            if menu_item(ui, &skin, "🌐", "Translate / Convert Whole Subtitle...", "", false, false).clicked() {
+                actions.open_subtitle_convert = true;
+                ui.close();
+            }
             menu_separator(ui);
 
             if menu_item(ui, &skin, "🎙", "Synchronized Lyrics / Karaoke", "Ctrl+Shift+L", false, false).clicked() {
@@ -1760,41 +1765,8 @@ impl VortexMenu {
         menu_section_header(ui, "AUDIO & VIDEO PROCESSING");
         submenu_item(ui, &skin, "🔊", "Audio", |ui| {
             ui.set_min_width(380.0);
-            if menu_item(ui, &skin, "🎤", "Karaoke Studio...", "Ctrl+K", false, false).clicked() {
-                actions.toggle_karaoke = true;
-                ui.close();
-            }
-            submenu_item(ui, &skin, "📊", "Audio Visualizer Suite", |ui| {
-                ui.set_min_width(260.0);
-                if menu_item(ui, &skin, "👁", "Toggle Visualizer Overlay", "Ctrl+Shift+V", false, false).clicked() {
-                    actions.toggle_visualizer = true;
-                    ui.close();
-                }
-                if menu_item(ui, &skin, "🔄", "Cycle Mode (FFT/Scope/Phase/LUFS)", "", false, false).clicked() {
-                    actions.cycle_visualizer_mode = true;
-                    ui.close();
-                }
-                menu_separator(ui);
-                for m in crate::ui::visualizer::VisualizerMode::ALL {
-                    if menu_item(ui, &skin, "•", m.display_name(), "", false, false).clicked() {
-                        actions.set_visualizer_mode = Some(m);
-                        ui.close();
-                    }
-                }
-            });
-            if menu_item(ui, &skin, "🔄", "Cycle Audio Stream", "Alt+A", false, false).clicked() {
-                if let Some(p) = player {
-                    p.cycle_audio_track();
-                }
-                ui.close();
-            }
-            if menu_item(ui, &skin, "🎵", "Load External Audio Track (Add Dub)...", "", false, false).clicked() {
-                actions.load_audio = true;
-                ui.close();
-            }
 
-
-            // EXACT VORTEX AUDIO STREAM SELECTION SUBMENU
+            // EXACT VORTEX AUDIO STREAM SELECTION SUBMENU (at top)
             submenu_item(ui, &skin, "🎧", "Select Audio Stream", |ui| {
                 ui.set_min_width(260.0);
                 if menu_item(ui, &skin, "🔄", "Cycle Audio Stream", "Alt+A", false, false).clicked() {
@@ -1850,6 +1822,39 @@ impl VortexMenu {
                         }
                         let _ = config.save();
                         actions.close_menu = true;
+                        ui.close();
+                    }
+                }
+            });
+            if menu_item(ui, &skin, "🔄", "Cycle Audio Stream", "Alt+A", false, false).clicked() {
+                if let Some(p) = player {
+                    p.cycle_audio_track();
+                }
+                ui.close();
+            }
+            if menu_item(ui, &skin, "🎵", "Load External Audio Track (Add Dub)...", "", false, false).clicked() {
+                actions.load_audio = true;
+                ui.close();
+            }
+            menu_separator(ui);
+            if menu_item(ui, &skin, "🎤", "Karaoke Studio...", "Ctrl+K", false, false).clicked() {
+                actions.toggle_karaoke = true;
+                ui.close();
+            }
+            submenu_item(ui, &skin, "📊", "Audio Visualizer Suite", |ui| {
+                ui.set_min_width(260.0);
+                if menu_item(ui, &skin, "👁", "Toggle Visualizer Overlay", "Ctrl+Shift+V", false, false).clicked() {
+                    actions.toggle_visualizer = true;
+                    ui.close();
+                }
+                if menu_item(ui, &skin, "🔄", "Cycle Mode (FFT/Scope/Phase/LUFS)", "", false, false).clicked() {
+                    actions.cycle_visualizer_mode = true;
+                    ui.close();
+                }
+                menu_separator(ui);
+                for m in crate::ui::visualizer::VisualizerMode::ALL {
+                    if menu_item(ui, &skin, "•", m.display_name(), "", false, false).clicked() {
+                        actions.set_visualizer_mode = Some(m);
                         ui.close();
                     }
                 }

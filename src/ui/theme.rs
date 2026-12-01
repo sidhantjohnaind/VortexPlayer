@@ -453,42 +453,77 @@ impl VortexTheme {
         ctx.set_fonts(Self::build_base_fonts());
     }
 
-    /// Lazily load CJK fallback font (~19MB) only if CJK/Kana/Hangul characters actually appear.
+    /// Lazily load CJK (~19MB) and/or Indic/Devanagari (~5MB) fallback fonts only when needed.
     pub fn ensure_cjk_fonts_for_text(ctx: &egui::Context, text: &str) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static CJK_LOADED: AtomicBool = AtomicBool::new(false);
-        if CJK_LOADED.load(Ordering::Relaxed) || !text.chars().any(|c| c >= '\u{2E80}') {
+        static INDIC_LOADED: AtomicBool = AtomicBool::new(false);
+
+        let needs_cjk = !CJK_LOADED.load(Ordering::Relaxed) && text.chars().any(|c| c >= '\u{2E80}');
+        let needs_indic = !INDIC_LOADED.load(Ordering::Relaxed)
+            && text.chars().any(|c| ('\u{0900}'..='\u{0DFF}').contains(&c));
+
+        if !needs_cjk && !needs_indic {
             return;
         }
-        if CJK_LOADED.swap(true, Ordering::AcqRel) {
-            return;
+
+        if needs_cjk {
+            CJK_LOADED.store(true, Ordering::Release);
         }
+        if needs_indic {
+            INDIC_LOADED.store(true, Ordering::Release);
+        }
+
         let mut fonts = Self::build_base_fonts();
-        let cjk_candidates = [
-            "C:\\Windows\\Fonts\\msyh.ttc",
-            "C:\\Windows\\Fonts\\msyh.ttf",
-            "C:\\Windows\\Fonts\\malgun.ttf",
-            "C:\\Windows\\Fonts\\msgothic.ttc",
-            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        ];
-        for path in cjk_candidates {
-            if let Ok(data) = std::fs::read(path) {
-                fonts.font_data.insert(
-                    "unicode_cjk_fallback".to_owned(),
-                    std::sync::Arc::new(egui::FontData::from_owned(data)),
-                );
-                if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                    prop.push("unicode_cjk_fallback".to_owned());
+        let mut added_any = false;
+
+        let push_fallback = |fonts: &mut egui::FontDefinitions, key: &str, candidates: &[&str]| -> bool {
+            for path in candidates {
+                if let Ok(data) = std::fs::read(path) {
+                    fonts.font_data.insert(
+                        key.to_owned(),
+                        std::sync::Arc::new(egui::FontData::from_owned(data)),
+                    );
+                    if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                        prop.push(key.to_owned());
+                    }
+                    if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                        mono.push(key.to_owned());
+                    }
+                    return true;
                 }
-                if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-                    mono.push("unicode_cjk_fallback".to_owned());
-                }
-                ctx.set_fonts(fonts);
-                break;
             }
+            false
+        };
+
+        if INDIC_LOADED.load(Ordering::Acquire) {
+            let indic_candidates = [
+                "C:\\Windows\\Fonts\\Nirmala.ttc",
+                "C:\\Windows\\Fonts\\Nirmala.ttf",
+                "C:\\Windows\\Fonts\\mangal.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+            ];
+            added_any |= push_fallback(&mut fonts, "unicode_indic_fallback", &indic_candidates);
+        }
+
+        if CJK_LOADED.load(Ordering::Acquire) {
+            let cjk_candidates = [
+                "C:\\Windows\\Fonts\\msyh.ttc",
+                "C:\\Windows\\Fonts\\msyh.ttf",
+                "C:\\Windows\\Fonts\\malgun.ttf",
+                "C:\\Windows\\Fonts\\msgothic.ttc",
+                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            ];
+            added_any |= push_fallback(&mut fonts, "unicode_cjk_fallback", &cjk_candidates);
+        }
+
+        if added_any {
+            ctx.set_fonts(fonts);
         }
     }
 }

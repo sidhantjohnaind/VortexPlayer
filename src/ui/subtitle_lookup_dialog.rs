@@ -1783,6 +1783,7 @@ impl SubtitleLookupDialog {
                                                 );
                                             } else if let Some(ref translated) = snapshot.translated_text {
                                                 if !is_same_lang {
+                                                    super::theme::VortexTheme::ensure_cjk_fonts_for_text(ui.ctx(), translated);
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.label(RichText::new("Translation:").size(11.0).strong().color(Color32::from_rgb(125, 225, 180)));
                                                         ui.label(RichText::new(translated).size(12.5).color(Color32::from_rgb(222, 252, 236)));

@@ -110,6 +110,10 @@ impl VideoSurface {
     pub fn blit_to_screen(&self, gl: &glow::Context, dst_x: i32, dst_y: i32, dst_w: i32, dst_h: i32) {
         if let Some(fbo) = self.fbo {
             unsafe {
+                let scissor_was_enabled = gl.is_enabled(glow::SCISSOR_TEST);
+                if scissor_was_enabled {
+                    gl.disable(glow::SCISSOR_TEST);
+                }
                 gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
                 gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
                 gl.blit_framebuffer(
@@ -126,6 +130,9 @@ impl VideoSurface {
                 );
                 gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
                 gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+                if scissor_was_enabled {
+                    gl.enable(glow::SCISSOR_TEST);
+                }
             }
         }
     }
@@ -136,7 +143,7 @@ impl VideoSurface {
         }
         let size_changed = self.width != w || self.height != h;
         let had_rendered = self.has_rendered_any_frame;
-        let force = size_changed && had_rendered;
+        let force = size_changed;
         let _ = self.ensure_surface(gl, w, h);
         let fbo_id = match self.fbo {
             Some(fbo) => Self::fbo_to_i32(fbo),
@@ -162,7 +169,7 @@ impl VideoSurface {
             self.has_rendered_any_frame = had_rendered;
         }
         let got_frame = player.render_to_surface(fbo_id, w, h, force);
-        if got_frame || force {
+        if got_frame || (force && had_rendered) {
             self.has_rendered_any_frame = true;
         }
         if self.has_rendered_any_frame {

@@ -1071,7 +1071,7 @@ impl MediaInfoDialog {
         lines.push(format!("  Video Output: {}", if !stats.current_vo.is_empty() { &stats.current_vo } else { "gpu" }));
         lines.push(format!("  Audio Output: {}", if !stats.current_ao.is_empty() { &stats.current_ao } else { "auto" }));
         lines.push(format!("  Display FPS: {:.1} Hz", stats.display_fps));
-        lines.push(format!("  VSync Jitter: {:.2} ms", stats.vsync_jitter * 1000.0));
+        lines.push(format!("  VSync Jitter: {:.2} ms", if stats.vsync_jitter > 0.0 { stats.vsync_jitter * 1000.0 } else { stats.present_jitter_ms }));
         lines.push(format!("  A/V Delay: {:.3} s", stats.audio_delay));
 
         lines.join("\n")

@@ -4779,9 +4779,17 @@ impl eframe::App for VortexApp {
                                 player.set_wasapi_exclusive(self.config.wasapi_exclusive);
                             }
                             let msg = if self.config.wasapi_exclusive {
-                                "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                                if cfg!(windows) {
+                                    "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                                } else {
+                                    "Linux Exclusive Audio: ON (Bit-Perfect Direct Output)"
+                                }
                             } else {
-                                "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                                if cfg!(windows) {
+                                    "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                                } else {
+                                    "Linux Exclusive Audio: OFF (Shared PipeWire/Pulse Mixer)"
+                                }
                             };
                             self.osd.show(msg.to_string(), 1500);
                         }
@@ -7013,16 +7021,25 @@ impl eframe::App for VortexApp {
                             };
 
                             let is_exclusive = self.config.wasapi_exclusive;
-                            if btn(ui, is_exclusive, "⚡", "WASAPI Exclusive", if is_exclusive { "Bit-Perfect (ON)" } else { "Shared (OFF)" }) {
+                            let excl_label = if cfg!(windows) { "WASAPI Exclusive" } else { "Linux Exclusive" };
+                            if btn(ui, is_exclusive, "⚡", excl_label, if is_exclusive { "Bit-Perfect (ON)" } else { "Shared (OFF)" }) {
                                 self.config.wasapi_exclusive = !self.config.wasapi_exclusive;
                                 if let Ok(ref player) = self.player {
                                     player.set_wasapi_exclusive(self.config.wasapi_exclusive);
                                 }
                                 let _ = self.config.save();
                                 let msg = if self.config.wasapi_exclusive {
-                                    "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                                    if cfg!(windows) {
+                                        "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                                    } else {
+                                        "Linux Exclusive Audio: ON (Bit-Perfect Direct Output)"
+                                    }
                                 } else {
-                                    "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                                    if cfg!(windows) {
+                                        "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                                    } else {
+                                        "Linux Exclusive Audio: OFF (Shared PipeWire/Pulse Mixer)"
+                                    }
                                 };
                                 self.osd.show(msg.to_string(), 1500);
                                 close_channels_popup = true;
@@ -7408,9 +7425,17 @@ impl eframe::App for VortexApp {
                     player.set_wasapi_exclusive(self.config.wasapi_exclusive);
                 }
                 let msg = if self.config.wasapi_exclusive {
-                    "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                    if cfg!(windows) {
+                        "WASAPI Exclusive: ON (Bit-Perfect Direct Output)"
+                    } else {
+                        "Linux Exclusive Audio: ON (Bit-Perfect Direct Output)"
+                    }
                 } else {
-                    "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                    if cfg!(windows) {
+                        "WASAPI Exclusive: OFF (Windows Shared Mixer)"
+                    } else {
+                        "Linux Exclusive Audio: OFF (Shared PipeWire/Pulse Mixer)"
+                    }
                 };
                 self.osd.show(msg.to_string(), 1500);
             }

@@ -639,10 +639,19 @@ impl MediaInfoDialog {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("Audio Info").size(11.5).strong().color(Color32::from_rgb(225, 230, 240)));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let btn_txt = if is_ex { "⚡ WASAPI Exclusive: ON (Bit-Perfect)" } else { "WASAPI Shared (Click to Toggle)" };
+                                        let btn_txt = if is_ex {
+                                            if cfg!(windows) { "⚡ WASAPI Exclusive: ON (Bit-Perfect)" } else { "⚡ Linux Exclusive: ON (Bit-Perfect)" }
+                                        } else {
+                                            if cfg!(windows) { "WASAPI Shared (Click to Toggle)" } else { "Linux Shared (Click to Toggle)" }
+                                        };
                                         let btn_col = if is_ex { VortexTheme::current_skin().accent_primary } else { Color32::from_rgb(150, 155, 175) };
+                                        let hover_txt = if cfg!(windows) {
+                                            "Click to toggle Bit-Perfect Direct WASAPI Exclusive Output"
+                                        } else {
+                                            "Click to toggle Bit-Perfect Direct Linux Exclusive Output"
+                                        };
                                         if ui.button(RichText::new(btn_txt).size(10.5).strong().color(btn_col))
-                                            .on_hover_text("Click to toggle Bit-Perfect Direct WASAPI Exclusive Output")
+                                            .on_hover_text(hover_txt)
                                             .clicked()
                                         {
                                             *toggle_wasapi = true;

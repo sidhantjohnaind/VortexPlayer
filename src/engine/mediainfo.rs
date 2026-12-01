@@ -28,56 +28,65 @@ pub fn is_mediainfo_pending(file_path: &str) -> bool {
     pending.contains(file_path)
 }
 
-/// Locates the `MediaInfo.exe` binary across bundled paths, working directories, and system paths.
+/// Locates the `MediaInfo` CLI binary (`MediaInfo.exe` on Windows, `mediainfo` on Linux/macOS)
+/// across bundled paths, working directories, and system paths.
 pub fn find_mediainfo_exe() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let bin_names: &[&str] = &["MediaInfo.exe", "mediainfo.exe"];
+    #[cfg(not(windows))]
+    let bin_names: &[&str] = &["mediainfo", "MediaInfo"];
+
     // 1. Next to current running executable
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(parent) = exe_path.parent() {
-            let candidate = parent.join("MediaInfo.exe");
-            if candidate.is_file() {
-                return Some(candidate);
+            for name in bin_names {
+                let candidate = parent.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
 
     // 2. In project root / current working directory
-    let cwd_candidate = PathBuf::from("MediaInfo.exe");
-    if cwd_candidate.is_file() {
-        return Some(cwd_candidate);
-    }
-
-    // 3. Known project directory
-    let proj_candidate = PathBuf::from(r"d:\Programming\VIDPLAYER-egui\MediaInfo.exe");
-    if proj_candidate.is_file() {
-        return Some(proj_candidate);
-    }
-
-    // 4. In target build output folders
-    for target_dir in &["D:\\temp\\rust\\target\\debug\\MediaInfo.exe", "D:\\temp\\rust\\target\\release\\MediaInfo.exe"] {
-        let p = PathBuf::from(target_dir);
-        if p.is_file() {
-            return Some(p);
+    for name in bin_names {
+        let cwd_candidate = PathBuf::from(name);
+        if cwd_candidate.is_file() {
+            return Some(cwd_candidate);
         }
     }
 
-    // 5. In WinGet installation packages directory
-    if let Some(local_app_data) = dirs::data_local_dir() {
-        let winget_path = local_app_data.join(r"Microsoft\WinGet\Packages\MediaArea.MediaInfo_Microsoft.Winget.Source_8wekyb3d8bbwe\MediaInfo.exe");
-        if winget_path.is_file() {
-            return Some(winget_path);
+    // 3. Windows-specific paths (project root, build output, WinGet)
+    #[cfg(windows)]
+    {
+        let proj_candidate = PathBuf::from(r"d:\Programming\VIDPLAYER-egui\MediaInfo.exe");
+        if proj_candidate.is_file() {
+            return Some(proj_candidate);
+        }
+
+        for target_dir in &["D:\\temp\\rust\\target\\debug\\MediaInfo.exe", "D:\\temp\\rust\\target\\release\\MediaInfo.exe"] {
+            let p = PathBuf::from(target_dir);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+
+        if let Some(local_app_data) = dirs::data_local_dir() {
+            let winget_path = local_app_data.join(r"Microsoft\WinGet\Packages\MediaArea.MediaInfo_Microsoft.Winget.Source_8wekyb3d8bbwe\MediaInfo.exe");
+            if winget_path.is_file() {
+                return Some(winget_path);
+            }
         }
     }
 
-    // 6. In PATH environment variable
+    // 4. In PATH environment variable
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let p1 = dir.join("MediaInfo.exe");
-            if p1.is_file() {
-                return Some(p1);
-            }
-            let p2 = dir.join("mediainfo.exe");
-            if p2.is_file() {
-                return Some(p2);
+            for name in bin_names {
+                let p = dir.join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
             }
         }
     }
@@ -157,9 +166,9 @@ pub fn get_mediainfo_text(file_path: &str, stats: &MediaStats) -> String {
                 None
             };
 
-            let final_output = cli_result.unwrap_or_else(|| {
-                generate_synthesized_file_info(&stats_clone)
-            });
+            let final_output = cli_result
+                .or_else(|| query_ffprobe_info(&file_path_owned))
+                .unwrap_or_else(|| generate_synthesized_file_info(&stats_clone));
 
             // Store in cache
             {
@@ -527,4 +536,312 @@ fn format_thousands(n: u64) -> String {
         result.push(c);
     }
     result
+}
+
+fn format_duration_mi(secs: f64) -> String {
+    let total = secs.max(0.0) as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{} h {} min {} s", h, m, s)
+    } else if m > 0 {
+        format!("{} min {} s", m, s)
+    } else {
+        format!("{} s", s)
+    }
+}
+
+fn format_bytes_mi(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{} bytes", bytes)
+    }
+}
+
+fn parse_fps_str(s: &str) -> Option<f64> {
+    if let Some((num, den)) = s.split_once('/') {
+        let n = num.trim().parse::<f64>().ok()?;
+        let d = den.trim().parse::<f64>().ok()?;
+        if d > 0.0 && n > 0.0 {
+            return Some(n / d);
+        }
+    }
+    s.trim().parse::<f64>().ok().filter(|&v| v > 0.0)
+}
+
+/// Queries `ffprobe` for full container, stream, tag, and chapter metadata and formats it
+/// in MediaInfo's 31-character column layout when the `mediainfo` binary is not installed.
+pub fn query_ffprobe_info(file_path: &str) -> Option<String> {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v", "quiet",
+        "-print_format", "json",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+        file_path,
+    ]);
+
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let root: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let format = root.get("format")?;
+    let streams = root.get("streams").and_then(|v| v.as_array());
+    let chapters = root.get("chapters").and_then(|v| v.as_array());
+
+    let mut out: Vec<String> = Vec::new();
+
+    // ── GENERAL ───────────────────────────────────────────────────────────────
+    out.push("General".to_string());
+    out.push(format!("{:<31}: {}", "Complete name", file_path));
+
+    if let Some(fmt_long) = format.get("format_long_name").and_then(|v| v.as_str()) {
+        out.push(format!("{:<31}: {}", "Format", fmt_long));
+    } else if let Some(fmt_name) = format.get("format_name").and_then(|v| v.as_str()) {
+        out.push(format!("{:<31}: {}", "Format", fmt_name));
+    }
+
+    let file_size_bytes = format
+        .get("size")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| std::fs::metadata(file_path).ok().map(|m| m.len()))
+        .unwrap_or(0);
+    if file_size_bytes > 0 {
+        out.push(format!("{:<31}: {}", "File size", format_bytes_mi(file_size_bytes)));
+    }
+
+    let duration_secs = format
+        .get("duration")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    if duration_secs > 0.0 {
+        out.push(format!("{:<31}: {}", "Duration", format_duration_mi(duration_secs)));
+    }
+
+    if let Some(br_str) = format.get("bit_rate").and_then(|v| v.as_str()) {
+        if let Ok(br) = br_str.parse::<u64>() {
+            if br > 0 {
+                out.push(format!("{:<31}: {} kb/s", "Overall bit rate", format_thousands((br + 500) / 1000)));
+            }
+        }
+    }
+
+    if let Some(nb) = format.get("nb_streams").and_then(|v| v.as_u64()) {
+        out.push(format!("{:<31}: {}", "Stream count", nb));
+    }
+
+    if let Some(tags) = format.get("tags").and_then(|v| v.as_object()) {
+        for (tag_key, mi_label) in [
+            ("title", "Title"),
+            ("TITLE", "Title"),
+            ("artist", "Performer"),
+            ("ARTIST", "Performer"),
+            ("album", "Album"),
+            ("ALBUM", "Album"),
+            ("date", "Recorded date"),
+            ("DATE", "Recorded date"),
+            ("encoder", "Writing application"),
+            ("ENCODER", "Writing application"),
+            ("writing_library", "Writing library"),
+            ("creation_time", "Encoded date"),
+        ] {
+            if let Some(val) = tags.get(tag_key).and_then(|v| v.as_str()) {
+                if !val.trim().is_empty() {
+                    out.push(format!("{:<31}: {}", mi_label, val.trim()));
+                }
+            }
+        }
+    }
+
+    // ── STREAMS ───────────────────────────────────────────────────────────────
+    if let Some(streams) = streams {
+        let mut v_idx = 0usize;
+        let mut a_idx = 0usize;
+        let mut s_idx = 0usize;
+
+        let total_v = streams.iter().filter(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("video")).count();
+        let total_a = streams.iter().filter(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("audio")).count();
+        let total_s = streams.iter().filter(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("subtitle")).count();
+
+        for st in streams {
+            let ctype = st.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
+            let tags = st.get("tags").and_then(|v| v.as_object());
+            let disp = st.get("disposition").and_then(|v| v.as_object());
+            let is_default = disp.and_then(|d| d.get("default")).and_then(|v| v.as_i64()) == Some(1);
+            let is_forced = disp.and_then(|d| d.get("forced")).and_then(|v| v.as_i64()) == Some(1);
+
+            match ctype {
+                "video" => {
+                    v_idx += 1;
+                    out.push(String::new());
+                    out.push(if total_v > 1 { format!("Video #{}", v_idx) } else { "Video".to_string() });
+                    if let Some(idx) = st.get("index").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {}", "ID", idx + 1));
+                    }
+                    if let Some(cname) = st.get("codec_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format", cname.to_uppercase()));
+                    }
+                    if let Some(clong) = st.get("codec_long_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format/Info", clong));
+                    }
+                    if let Some(prof) = st.get("profile").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format profile", prof));
+                    }
+                    if let Some(ctag) = st.get("codec_tag_string").and_then(|v| v.as_str()) {
+                        if ctag != "[0][0][0][0]" && !ctag.is_empty() {
+                            out.push(format!("{:<31}: {}", "Codec ID", ctag));
+                        }
+                    }
+                    if let Some(br) = st.get("bit_rate").and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()) {
+                        if br > 0 {
+                            out.push(format!("{:<31}: {} kb/s", "Bit rate", format_thousands((br + 500) / 1000)));
+                        }
+                    }
+                    if let Some(w) = st.get("width").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {} pixels", "Width", format_thousands(w)));
+                    }
+                    if let Some(h) = st.get("height").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {} pixels", "Height", format_thousands(h)));
+                    }
+                    if let Some(dar) = st.get("display_aspect_ratio").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Display aspect ratio", dar));
+                    }
+                    if let Some(fps) = st.get("r_frame_rate").and_then(|v| v.as_str()).and_then(parse_fps_str) {
+                        out.push(format!("{:<31}: {:.3} FPS", "Frame rate", fps));
+                    }
+                    if let Some(pix) = st.get("pix_fmt").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Pixel format", pix));
+                    }
+                    if let Some(bpc) = st.get("bits_per_raw_sample").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {} bits", "Bit depth", bpc));
+                    }
+                    if let Some(cs) = st.get("color_space").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Color space", cs));
+                    }
+                    if let Some(cp) = st.get("color_primaries").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Color primaries", cp));
+                    }
+                    if let Some(ct) = st.get("color_transfer").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Transfer characteristics", ct));
+                    }
+                    if let Some(t) = tags.and_then(|m| m.get("title")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Title", t));
+                    }
+                    if let Some(l) = tags.and_then(|m| m.get("language")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Language", l));
+                    }
+                    out.push(format!("{:<31}: {}", "Default", if is_default { "Yes" } else { "No" }));
+                    out.push(format!("{:<31}: {}", "Forced", if is_forced { "Yes" } else { "No" }));
+                }
+                "audio" => {
+                    a_idx += 1;
+                    out.push(String::new());
+                    out.push(if total_a > 1 { format!("Audio #{}", a_idx) } else { "Audio".to_string() });
+                    if let Some(idx) = st.get("index").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {}", "ID", idx + 1));
+                    }
+                    if let Some(cname) = st.get("codec_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format", cname.to_uppercase()));
+                    }
+                    if let Some(clong) = st.get("codec_long_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format/Info", clong));
+                    }
+                    if let Some(br) = st.get("bit_rate").and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()) {
+                        if br > 0 {
+                            out.push(format!("{:<31}: {} kb/s", "Bit rate", format_thousands((br + 500) / 1000)));
+                        }
+                    }
+                    if let Some(ch) = st.get("channels").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {} channels", "Channel(s)", ch));
+                    }
+                    if let Some(cl) = st.get("channel_layout").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Channel layout", cl));
+                    }
+                    if let Some(sr) = st.get("sample_rate").and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()) {
+                        out.push(format!("{:<31}: {:.1} kHz", "Sampling rate", sr as f64 / 1000.0));
+                    }
+                    if let Some(bd) = st.get("bits_per_raw_sample").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {} bits", "Bit depth", bd));
+                    } else if let Some(bd) = st.get("bits_per_sample").and_then(|v| v.as_u64()) {
+                        if bd > 0 {
+                            out.push(format!("{:<31}: {} bits", "Bit depth", bd));
+                        }
+                    }
+                    if let Some(t) = tags.and_then(|m| m.get("title")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Title", t));
+                    }
+                    if let Some(l) = tags.and_then(|m| m.get("language")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Language", l));
+                    }
+                    out.push(format!("{:<31}: {}", "Default", if is_default { "Yes" } else { "No" }));
+                    out.push(format!("{:<31}: {}", "Forced", if is_forced { "Yes" } else { "No" }));
+                }
+                "subtitle" => {
+                    s_idx += 1;
+                    out.push(String::new());
+                    out.push(if total_s > 1 { format!("Text #{}", s_idx) } else { "Text".to_string() });
+                    if let Some(idx) = st.get("index").and_then(|v| v.as_u64()) {
+                        out.push(format!("{:<31}: {}", "ID", idx + 1));
+                    }
+                    if let Some(cname) = st.get("codec_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format", cname.to_uppercase()));
+                    }
+                    if let Some(clong) = st.get("codec_long_name").and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Format/Info", clong));
+                    }
+                    if let Some(t) = tags.and_then(|m| m.get("title")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Title", t));
+                    }
+                    if let Some(l) = tags.and_then(|m| m.get("language")).and_then(|v| v.as_str()) {
+                        out.push(format!("{:<31}: {}", "Language", l));
+                    }
+                    out.push(format!("{:<31}: {}", "Default", if is_default { "Yes" } else { "No" }));
+                    out.push(format!("{:<31}: {}", "Forced", if is_forced { "Yes" } else { "No" }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // ── CHAPTERS / MENU ───────────────────────────────────────────────────────
+    if let Some(chapters) = chapters {
+        if !chapters.is_empty() {
+            out.push(String::new());
+            out.push("Menu".to_string());
+            for ch in chapters {
+                let start_s = ch
+                    .get("start_time")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                let ch_h = (start_s / 3600.0) as u64;
+                let ch_m = ((start_s % 3600.0) / 60.0) as u64;
+                let ch_s = (start_s % 60.0) as u64;
+                let ch_ms = (start_s.fract() * 1000.0) as u64;
+                let ts = format!("{:02}:{:02}:{:02}.{:03}", ch_h, ch_m, ch_s, ch_ms);
+                let title = ch
+                    .get("tags")
+                    .and_then(|t| t.get("title"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Chapter");
+                out.push(format!("{:<31}: {}", ts, title));
+            }
+        }
+    }
+
+    Some(out.join("\n"))
 }

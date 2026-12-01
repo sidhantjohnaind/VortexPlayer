@@ -457,7 +457,7 @@ pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "Video", sub_category: "Hardware Video Decoder", title: "Hardware Acceleration (D3D11VA / NVDEC)", description: "GPU hardware accelerated decoding pipeline", keywords: "hwdec gpu nvdec d3d11va cuda dxva intel nvidia acceleration" },
     SearchEntry { category: "Video", sub_category: "Pixel Scalers & Anime4K", title: "Upscaling & Downscaling Filters", description: "Lanczos, EWA Spline, Bicubic scaling algorithms and deband", keywords: "scaler upscaler lanczos spline bicubic anime4k deband" },
     SearchEntry { category: "Video", sub_category: "Color Adjustments", title: "Brightness, Contrast, Saturation & Gamma", description: "Real-time picture adjustment controls with live preview test card", keywords: "color brightness contrast saturation gamma hue picture" },
-    SearchEntry { category: "Audio", sub_category: "Output Device", title: "Audio Endpoint & WASAPI Exclusive", description: "Select sound output card and bit-perfect WASAPI mode", keywords: "wasapi exclusive dac soundcard headphones spdif device audio" },
+    SearchEntry { category: "Audio", sub_category: "Output Device", title: if cfg!(windows) { "Audio Endpoint & WASAPI Exclusive" } else { "Audio Endpoint & Linux Exclusive" }, description: if cfg!(windows) { "Select sound output card and bit-perfect WASAPI mode" } else { "Select sound output card and bit-perfect Linux Exclusive mode" }, keywords: "wasapi linux pipewire alsa exclusive dac soundcard headphones spdif device audio" },
     SearchEntry { category: "Audio", sub_category: "Channels & Surround Matrix", title: "Audio Channels (Stereo / 5.1 / 7.1)", description: "Downmix or passthrough surround speaker channels", keywords: "stereo surround 5.1 7.1 channels downmix passthrough" },
     SearchEntry { category: "Audio", sub_category: "18-Band Equalizer", title: "Graphic Equalizer Presets & Bands", description: "Fine-tune 18-frequency acoustic spectrum", keywords: "eq equalizer bands bass treble acoustic sound rock pop vocal" },
     SearchEntry { category: "Audio", sub_category: "Language & Track Priority", title: "Audio Language Priority & Track Matching", description: "Preferred spoken language tags, surround audio preference, and commentary filters", keywords: "audio language track priority alang english japanese hindi surround commentary" },
@@ -776,7 +776,8 @@ impl PreferencesDialog {
                                             self.apply_quick_profile("battery", config, player, now);
                                             ui.close();
                                         }
-                                        if ui.button("Audiophile Hi-Fi (WASAPI Exclusive)").clicked() {
+                                        let hifi_label = if cfg!(windows) { "Audiophile Hi-Fi (WASAPI Exclusive)" } else { "Audiophile Hi-Fi (Linux Exclusive)" };
+                                        if ui.button(hifi_label).clicked() {
                                             self.apply_quick_profile("hifi", config, player, now);
                                             ui.close();
                                         }
@@ -1786,7 +1787,13 @@ impl PreferencesDialog {
                                     // 4. AUDIO
                                     // ──────────────────────────────────────────────
                                     ("Audio", "Output Device & WASAPI") | ("Audio", "Output Device") => {
-                                        section_header(ui, "Audio  ›  Output Device", "Output Device & WASAPI", "Configure hardware audio endpoints, WASAPI bitstream, and output formats.");
+                                        let sec_title = if cfg!(windows) { "Output Device & WASAPI" } else { "Output Device & Exclusive Audio" };
+                                        let sec_desc = if cfg!(windows) {
+                                            "Configure hardware audio endpoints, WASAPI bitstream, and output formats."
+                                        } else {
+                                            "Configure hardware audio endpoints, Linux Exclusive direct output, and output formats."
+                                        };
+                                        section_header(ui, "Audio  ›  Output Device", sec_title, sec_desc);
                                         settings_card(ui, |ui| {
                                             settings_row(ui, "Audio Output Device", "Physical audio output endpoint or DAC", |ui| {
                                                 let prev_dev = config.audio_device.clone();
@@ -1825,13 +1832,16 @@ impl PreferencesDialog {
                                                     }
                                                 }
                                             });
-                                            #[cfg(windows)]
-                                            {
-                                                ui.separator();
-                                                settings_row(ui, "WASAPI Exclusive Mode", "Bypass Windows Audio Engine for bit-perfect bitstream", |ui| {
-                                                    fluent_switch(ui, &mut config.wasapi_exclusive);
-                                                });
-                                            }
+                                            ui.separator();
+                                            let excl_title = if cfg!(windows) { "WASAPI Exclusive Mode" } else { "Linux Exclusive Mode" };
+                                            let excl_desc = if cfg!(windows) {
+                                                "Bypass Windows Audio Engine for bit-perfect bitstream"
+                                            } else {
+                                                "Bypass PipeWire/Pulse mixer for bit-perfect direct ALSA/hardware output"
+                                            };
+                                            settings_row(ui, excl_title, excl_desc, |ui| {
+                                                fluent_switch(ui, &mut config.wasapi_exclusive);
+                                            });
                                             ui.separator();
                                             settings_row(ui, "Sample Rate (Resample)", "Audio sampling frequency conversion", |ui| {
                                                 let prev_sr = config.resample_rate;

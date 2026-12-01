@@ -2060,8 +2060,8 @@ impl VortexMenu {
                 actions.close_menu = true;
                 ui.close();
             }
-            #[cfg(windows)]
-            if menu_item(ui, &skin, "🗔", "WASAPI Exclusive", "", config.wasapi_exclusive, false).clicked() {
+            let excl_label = if cfg!(windows) { "WASAPI Exclusive" } else { "Linux Exclusive" };
+            if menu_item(ui, &skin, "🗔", excl_label, "", config.wasapi_exclusive, false).clicked() {
                 config.wasapi_exclusive = !config.wasapi_exclusive;
                 if let Some(p) = player {
                     p.set_wasapi_exclusive(config.wasapi_exclusive);

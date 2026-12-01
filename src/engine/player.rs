@@ -645,6 +645,14 @@ impl Player {
         #[cfg(not(windows))]
         {
             Self::set_opt_str(&ffi, ctx, "ao", "pipewire,alsa,pulse"); // Native Linux PipeWire & ALSA 5.1/7.1 direct audio
+            if std::env::var_os("VORTEX_EGL_FALLBACK").is_some() {
+                // Software OpenGL (Mesa llvmpipe) fallback: avoid expensive rgba16f FBO & multi-tap shaders
+                Self::set_opt_str(&ffi, ctx, "scale", "bilinear");
+                Self::set_opt_str(&ffi, ctx, "dscale", "bilinear");
+                Self::set_opt_str(&ffi, ctx, "fbo-format", "rgba8");
+                Self::set_opt_str(&ffi, ctx, "dither-depth", "no");
+                Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes");
+            }
         }
         Self::set_opt_str(&ffi, ctx, "audio-channels", "auto"); // Native multichannel audio passthrough (5.1/7.1)
         Self::set_opt_str(&ffi, ctx, "audio-samplerate", "0"); // 0 = Bit-perfect native source sample rate (no forced upsampling)
@@ -1142,7 +1150,10 @@ impl Player {
                     },
                 ];
                 unsafe {
-                    (self.ffi.mpv_render_context_render)(render_ctx, params.as_mut_ptr());
+                    let rc = (self.ffi.mpv_render_context_render)(render_ctx, params.as_mut_ptr());
+                    if rc < 0 {
+                        crate::log_step(&format!("mpv_render_context_render error: {}", rc));
+                    }
                     if has_new_frame || force {
                         (self.ffi.mpv_render_context_report_swap)(render_ctx);
                     }

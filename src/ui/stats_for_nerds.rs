@@ -60,7 +60,7 @@ impl StatsForNerdsDialog {
         }
         self.last_sample_time = Some(now);
 
-        let dropped_current = stats.dropped_frames;
+        let dropped_current = stats.dropped_frames + stats.present_drop_count;
         let dropped_delta = if dropped_current >= self.last_dropped_frames {
             dropped_current - self.last_dropped_frames
         } else {
@@ -86,7 +86,9 @@ impl StatsForNerdsDialog {
         let buffer_duration_sec = stats.demuxer_cache_duration.max(0.0);
         let buffer_bytes_mb = (stats.demuxer_cache_bytes as f64) / (1024.0 * 1024.0);
 
-        let current_fps = if stats.estimated_vf_fps > 0.0 {
+        let current_fps = if stats.actual_present_fps > 0.0 && !stats.is_paused {
+            stats.actual_present_fps
+        } else if stats.estimated_vf_fps > 0.0 {
             stats.estimated_vf_fps
         } else if stats.video_fps > 0.0 {
             stats.video_fps
@@ -437,7 +439,12 @@ impl StatsForNerdsDialog {
 
             // ── Graph 3: Frame Graph (Framerate & Dropped Frame Spikes) ─────
             let latest_fps = self.history.back().map(|p| p.fps).unwrap_or(stats.video_fps);
-            let drops_count = stats.dropped_frames;
+            let drops_count = stats.dropped_frames + stats.present_drop_count;
+            let jitter_ms = if stats.vsync_jitter > 0.0 {
+                stats.vsync_jitter * 1000.0
+            } else {
+                stats.present_jitter_ms
+            };
             let drops_label_color = if drops_count > 0 {
                 Color32::from_rgb(255, 95, 95)
             } else {
@@ -460,7 +467,16 @@ impl StatsForNerdsDialog {
                             .color(drops_label_color),
                     );
                     ui.add_space(8.0);
-                    ui.colored_label(skin.text_muted, format!("Jitter: {:.2}ms | VO:{} Dec:{}", stats.vsync_jitter * 1000.0, stats.vo_drop_frame_count, stats.decoder_frame_drop_count));
+                    ui.colored_label(
+                        skin.text_muted,
+                        format!(
+                            "Jitter: {:.2}ms | VO:{} Dec:{} Pres:{}",
+                            jitter_ms,
+                            stats.vo_drop_frame_count,
+                            stats.decoder_frame_drop_count,
+                            stats.present_drop_count
+                        ),
+                    );
                 });
             });
 

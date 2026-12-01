@@ -115,6 +115,9 @@ pub struct MediaStats {
     pub audio_channel_layout: String,
     pub display_fps: f64,
     pub vsync_jitter: f64,
+    pub present_jitter_ms: f64,
+    pub present_drop_count: i64,
+    pub actual_present_fps: f64,
     pub vo_delayed_frame_count: i64,
     pub active_audio_device: String,
     pub current_vo: String,
@@ -1174,6 +1177,14 @@ impl Player {
         self.render_to_surface(fbo, width, height, true)
     }
 
+    pub fn update_presentation_metrics(&self, jitter_ms: f64, drops: i64, actual_fps: f64) {
+        if let Ok(mut stats) = self.stats.try_lock() {
+            stats.present_jitter_ms = jitter_ms;
+            stats.present_drop_count = drops;
+            stats.actual_present_fps = actual_fps;
+        }
+    }
+
     pub fn check_update_flags(&self) -> u64 {
         if let Ok(guard) = self.render_context.lock() {
             if let Some(render_ctx) = *guard {
@@ -1744,9 +1755,13 @@ impl Player {
         let out_br = ((out_sr as u64 * out_ch as u64 * out_bd as u64) / 1000).max(6912);
 
         let vbitrate = if stats.video_bitrate > 0 { stats.video_bitrate / 1000 } else { 0 };
-        let dropped = stats.dropped_frames;
+        let dropped = stats.dropped_frames + stats.present_drop_count;
         let display_hz = stats.display_fps;
-        let jitter_ms = (stats.vsync_jitter * 1000.0).max(0.0).round() as u64;
+        let jitter_ms = if stats.vsync_jitter > 0.0 {
+            (stats.vsync_jitter * 1000.0).max(0.0).round() as u64
+        } else {
+            stats.present_jitter_ms.max(0.0).round() as u64
+        };
 
         let primaries_str = if stats.primaries.is_empty() { "reserved" } else { &stats.primaries };
         let gamma_str = if stats.gamma.is_empty() { "reserved" } else { &stats.gamma };

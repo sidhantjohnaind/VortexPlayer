@@ -9,6 +9,11 @@ pub struct VideoSurface {
     pub has_rendered_any_frame: bool,
     blit_program: Option<glow::Program>,
     blit_vao: Option<glow::VertexArray>,
+    last_frame_instant: Option<std::time::Instant>,
+    last_file_path: String,
+    jitter_ema_ms: f64,
+    present_fps_ema: f64,
+    present_drops: i64,
 }
 
 impl Default for VideoSurface {
@@ -27,6 +32,11 @@ impl VideoSurface {
             has_rendered_any_frame: false,
             blit_program: None,
             blit_vao: None,
+            last_frame_instant: None,
+            last_file_path: String::new(),
+            jitter_ema_ms: 0.0,
+            present_fps_ema: 0.0,
+            present_drops: 0,
         }
     }
 
@@ -270,6 +280,53 @@ void main() {
             self.has_rendered_any_frame = had_rendered;
         }
         let got_frame = player.render_to_surface(fbo_id, w, h, force);
+        if got_frame {
+            let (is_paused, is_seeking, video_fps, file_path) = if let Ok(st) = player.stats.try_lock() {
+                (st.is_paused, st.is_seeking, st.video_fps, st.file_path.clone())
+            } else {
+                (false, false, 0.0, String::new())
+            };
+            if !file_path.is_empty() && file_path != self.last_file_path {
+                self.last_file_path = file_path;
+                self.last_frame_instant = None;
+                self.jitter_ema_ms = 0.0;
+                self.present_fps_ema = 0.0;
+                self.present_drops = 0;
+            }
+            let now = std::time::Instant::now();
+            if is_paused || is_seeking {
+                self.last_frame_instant = None;
+            } else {
+                if let Some(prev) = self.last_frame_instant {
+                    let dt_ms = now.duration_since(prev).as_secs_f64() * 1000.0;
+                    if dt_ms > 1.0 && dt_ms < 500.0 {
+                        let target_ms = if video_fps > 1.0 { 1000.0 / video_fps } else { 1000.0 / 24.0 };
+                        let jitter = (dt_ms - target_ms).abs();
+                        self.jitter_ema_ms = if self.jitter_ema_ms == 0.0 {
+                            jitter
+                        } else {
+                            self.jitter_ema_ms * 0.85 + jitter * 0.15
+                        };
+                        let inst_fps = 1000.0 / dt_ms;
+                        self.present_fps_ema = if self.present_fps_ema == 0.0 {
+                            inst_fps
+                        } else {
+                            self.present_fps_ema * 0.85 + inst_fps * 0.15
+                        };
+                        if dt_ms > target_ms * 1.75 {
+                            let missed = ((dt_ms / target_ms).floor() as i64 - 1).max(1);
+                            self.present_drops += missed;
+                        }
+                        player.update_presentation_metrics(
+                            self.jitter_ema_ms,
+                            self.present_drops,
+                            self.present_fps_ema,
+                        );
+                    }
+                }
+                self.last_frame_instant = Some(now);
+            }
+        }
         if got_frame || (force && had_rendered) {
             self.has_rendered_any_frame = true;
         }

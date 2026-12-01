@@ -17,6 +17,13 @@
 
 ---
 
+## ✨ What's New in v1.3.1
+- **On-the-Fly Whole-Subtitle Translator & Converter**: Translate or convert entire subtitle tracks (`.srt`, `.vtt`, `.ass`, `.ssa`, `.smi`, or embedded MKV/MP4 tracks via `ffmpeg`) into **`.srt`**, **`.vtt`**, or tag-safe **`.ass`** (preserving `[V4+ Styles]`, timestamps, drawings, and `{...}` override tags) and hot-load immediately as primary or secondary subtitles.
+- **Interactive Subtitle Word Lookup, Define & Translate HUD (`Shift+W`)**: Click or hover individual subtitle words for instant dictionary definitions, phonetics, synonyms, phrase building, and multi-language translation.
+- **Hindi / Indic & Multilingual Font Fallback**: Lazy Devanagari/Indic (`Nirmala` / `NotoSansDevanagari`) and CJK fallback rendering across translation HUDs and subtitle previews.
+- **1-Click Picture-in-Picture (PiP) Mode (`Alt+P`)**: Floating borderless mini-player with hover transport controls, mini seekbar, and a 1-click PiP button on the bottom control bar.
+- **Preferences & Menu Polish**: Instant center-free Preferences opening, bounded scrollable sidebar/footer layout, and `Select Audio Stream` pinned at the top of the `Audio` menu.
+
 ## ✨ What's New in v1.3.0
 - **Modern Preferences Redesign (`F5`)**: Unified header with search & quick profiles, collapsible left navigation rail, and 14-skin adaptive theming.
 - **Desktop Integration**: Single-instance JSON-RPC IPC (`--new-instance` supported), Windows Notification Tray menu, per-user HKCU file associations, and Discord Rich Presence.

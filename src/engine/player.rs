@@ -1017,9 +1017,11 @@ impl Player {
         let is_web_url = path_or_url.starts_with("http://") || path_or_url.starts_with("https://");
         self.set_property_string("ytdl", if is_web_url { "yes" } else { "no" });
         if let Some(pos) = start_pos.filter(|&p| p > 0.0) {
-            let start_opt = format!("start={:.2}", pos);
-            self.command(&["loadfile", path_or_url, "replace", "-1", &start_opt]);
+            let start_val = format!("{:.2}", pos);
+            self.set_property_string("start", &start_val);
+            self.command(&["loadfile", path_or_url, "replace"]);
         } else {
+            self.set_property_string("start", "none");
             self.command(&["loadfile", path_or_url, "replace"]);
         }
     }

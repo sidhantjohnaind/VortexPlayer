@@ -49,6 +49,10 @@ pub enum IpcCommand {
     TakeScreenshot,
     StartRecording(String),
     StopRecording,
+    MarkIntroStart,
+    MarkIntroEnd,
+    SubmitIntroDb,
+    SkipActiveSegment,
 }
 
 pub struct IpcServer {

@@ -5,6 +5,7 @@ mod bookmark;
 mod capture;
 mod config;
 mod engine;
+pub mod jasp;
 pub mod library;
 pub mod network;
 pub mod platform;

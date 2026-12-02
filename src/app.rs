@@ -99,6 +99,7 @@ pub struct VortexApp {
     track_priority: crate::engine::TrackPriorityConfig,
     last_priority_track_path: String,
     auto_skip_dialog: AutoSkipDialog,
+    jasp: crate::jasp::JaspRuntimeState,
     show_playlist: bool,
     show_control_panel: bool,
     show_preferences: bool,
@@ -456,6 +457,7 @@ impl VortexApp {
             track_priority,
             last_priority_track_path: String::new(),
             auto_skip_dialog: AutoSkipDialog::new(),
+            jasp: crate::jasp::JaspRuntimeState::new(),
             show_playlist: false,
             show_control_panel: false,
             show_preferences: false,
@@ -3864,6 +3866,45 @@ impl VortexApp {
                         self.toast.info("Recording saved");
                     }
                 }
+                crate::engine::IpcCommand::MarkIntroStart => {
+                    self.jasp.marked_intro_start = Some(stats.time_pos);
+                    self.osd.show(format!("⏱ Intro Start Marked: {:.1}s", stats.time_pos), 1500);
+                }
+                crate::engine::IpcCommand::MarkIntroEnd => {
+                    self.jasp.marked_intro_end = Some(stats.time_pos);
+                    self.osd.show(format!("⏱ Intro End Marked: {:.1}s", stats.time_pos), 1500);
+                }
+                crate::engine::IpcCommand::SubmitIntroDb => {
+                    if let (Some(s_sec), Some(e_sec)) = (self.jasp.marked_intro_start, self.jasp.marked_intro_end) {
+                        let key = self.config.jasp_introdb_key.clone();
+                        let parsed = self.jasp.parsed.lock().map(|g| g.clone()).unwrap_or_default();
+                        if let Some(imdb) = parsed.imdb_id {
+                            let s = parsed.season.unwrap_or(1);
+                            let e = parsed.episode.unwrap_or(1);
+                            std::thread::spawn(move || {
+                                let _ = crate::jasp::skip::submit_introdb(&key, &imdb, s, e, s_sec, e_sec);
+                            });
+                            self.toast.success("Submitting intro to IntroDB...");
+                        } else {
+                            self.toast.error("IMDB ID not resolved for IntroDB submit");
+                        }
+                    } else {
+                        self.toast.error("Mark both Intro Start and End first");
+                    }
+                }
+                crate::engine::IpcCommand::SkipActiveSegment => {
+                    let target = self.jasp.skip_segments.lock().ok().and_then(|segs| {
+                        segs.iter()
+                            .find(|s| stats.time_pos >= s.start_sec && stats.time_pos < s.end_sec - 0.5)
+                            .map(|s| (s.end_sec, s.kind.label()))
+                    });
+                    if let Some((end_sec, label)) = target {
+                        if let Ok(ref p) = self.player {
+                            p.seek_absolute(end_sec);
+                            self.osd.show(format!("⏭ {}", label), 1200);
+                        }
+                    }
+                }
             }
         }
 
@@ -6232,8 +6273,89 @@ impl eframe::App for VortexApp {
         self.osd.is_new_message = false;
         self.osd.render_ctx(&ctx, self.last_video_rect, &stats);
 
+        // JASP: Trigger 5-tier Skip / JumpScare / Trakt metadata fetch on file change + Trakt scrobbling
+        if !stats.is_idle && !stats.file_path.is_empty() {
+            self.jasp.on_file_loaded(&stats.file_path, &self.config);
+            if self.frame_counter % 15 == 0 {
+                self.jasp.update_trakt_scrobble(&self.config, stats.is_paused, stats.is_idle, stats.percent_pos);
+            }
+        }
+
+        // JASP: JumpScare warning & auto-skip
+        if self.config.jasp_jumpscare_enabled && !stats.is_idle && !stats.is_paused {
+            let mut scare_seek: Option<f64> = None;
+            let mut scare_warn: Option<f64> = None;
+            if let Ok(scares) = self.jasp.jumpscares.lock() {
+                for (idx, sc) in scares.iter().enumerate() {
+                    let dt = sc.time_sec - stats.time_pos;
+                    if self.config.jasp_jumpscare_auto_skip
+                        && dt <= 0.8
+                        && dt >= -0.5
+                        && !self.jasp.auto_skipped_scares.contains(&idx)
+                    {
+                        self.jasp.auto_skipped_scares.insert(idx);
+                        scare_seek = Some(sc.time_sec + 2.5);
+                        break;
+                    } else if dt > 0.0 && dt <= 4.0 {
+                        scare_warn = Some(dt);
+                        break;
+                    }
+                }
+            }
+            if let Some(target) = scare_seek {
+                if let Ok(ref p) = self.player {
+                    p.seek_absolute(target);
+                    self.osd.show("⚠ Auto-Skipped Jump Scare".to_string(), 1500);
+                }
+            } else if let Some(dt) = scare_warn {
+                let warn_pos = Pos2::new(screen_w - 196.0, 52.0);
+                let warn_rect = Rect::from_min_size(warn_pos, Vec2::new(176.0, 28.0));
+                egui::Area::new(egui::Id::new("vortex_jumpscare_warn"))
+                    .fixed_pos(warn_pos)
+                    .order(egui::Order::Foreground)
+                    .show(&ctx, |ui| {
+                        let p = ui.painter();
+                        p.rect_filled(warn_rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(120, 24, 24, 225));
+                        p.rect_stroke(warn_rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(255, 110, 90)), egui::StrokeKind::Inside);
+                        p.text(
+                            warn_rect.center(),
+                            Align2::CENTER_CENTER,
+                            format!("⚠ Jump Scare in {:.0}s", dt.ceil()),
+                            FontId::proportional(11.5),
+                            Color32::WHITE,
+                        );
+                    });
+            }
+        }
+
+        // JASP 5-Tier Smart Skip check (AnimeSkip -> SkipDB -> IntroHater -> AniSkip -> IntroDB)
+        let active_jasp_skip: Option<(usize, f64, String, String)> = if self.config.jasp_smart_skip_enabled && !stats.is_idle {
+            self.jasp.skip_segments.lock().ok().and_then(|segs| {
+                segs.iter().enumerate().find_map(|(idx, s)| {
+                    if stats.time_pos >= s.start_sec && stats.time_pos < s.end_sec - 0.5 {
+                        Some((idx, s.end_sec, s.kind.label().to_string(), s.source.clone()))
+                    } else {
+                        None
+                    }
+                })
+            })
+        } else {
+            None
+        };
+
+        if let Some((idx, end_sec, ref label, ref source)) = active_jasp_skip {
+            if self.config.jasp_smart_skip_auto && !self.jasp.auto_skipped_segments.contains(&idx) {
+                self.jasp.auto_skipped_segments.insert(idx);
+                if let Ok(ref p) = self.player {
+                    p.seek_absolute(end_sec);
+                    self.osd.show(format!("⏭ {} ({})", label, source), 1500);
+                }
+            }
+        }
+
         // Floating "Skip Intro / OP" Button (Netflix / Crunchyroll style)
         let mut do_skip_intro = false;
+        let mut jasp_skip_target: Option<(f64, String)> = None;
         let mut skip_intro_active_rect: Option<Rect> = None;
         if !is_song_mode && !stats.is_idle && stats.duration > 30.0 {
             let current_ch_idx = stats.chapters.iter().position(|c| {
@@ -6246,13 +6368,16 @@ impl eframe::App for VortexApp {
 
             let current_ch = current_ch_idx.and_then(|idx| stats.chapters.get(idx));
 
-            let is_op_or_intro = if let Some(ch) = current_ch {
-                self.config.matches_skip_chapter(&ch.title)
-            } else {
-                stats.time_pos < 90.0 && stats.duration > 180.0
-            };
+            let is_op_or_intro = active_jasp_skip.is_some()
+                || if let Some(ch) = current_ch {
+                    self.config.matches_skip_chapter(&ch.title)
+                } else {
+                    stats.time_pos < 90.0 && stats.duration > 180.0
+                };
 
-            let seg_key = if is_op_or_intro {
+            let seg_key = if let Some((idx, _, _, _)) = active_jasp_skip {
+                Some(format!("{}:jasp:{}", stats.file_path, idx))
+            } else if is_op_or_intro {
                 Some(format!("{}:{:?}", stats.file_path, current_ch_idx))
             } else {
                 None
@@ -6324,16 +6449,25 @@ impl eframe::App for VortexApp {
 
                             p.rect_filled(btn_rect, CornerRadius::same(6), bg);
                             p.rect_stroke(btn_rect, CornerRadius::same(6), Stroke::new(1.0, stroke_col), egui::StrokeKind::Inside);
+                            let btn_label = if let Some((_, _, ref lbl, _)) = active_jasp_skip {
+                                format!("⏭ {}", lbl)
+                            } else {
+                                "⏭ Skip Intro (S)".to_string()
+                            };
                             p.text(
                                 btn_rect.center(),
                                 Align2::CENTER_CENTER,
-                                "⏭ Skip Intro (S)",
+                                btn_label,
                                 FontId::proportional(11.5),
                                 text_col,
                             );
 
                             if resp.clicked() {
-                                do_skip_intro = true;
+                                if let Some((_, end_sec, ref lbl, _)) = active_jasp_skip {
+                                    jasp_skip_target = Some((end_sec, lbl.clone()));
+                                } else {
+                                    do_skip_intro = true;
+                                }
                             }
                         });
 
@@ -6348,7 +6482,12 @@ impl eframe::App for VortexApp {
         self.toast.anchor = self.config.toast_position;
         self.toast.render_with_avoidance(&ctx, screen_rect, skip_intro_active_rect);
 
-        if do_skip_intro {
+        if let Some((end_sec, lbl)) = jasp_skip_target {
+            if let Ok(ref p) = self.player {
+                p.seek_absolute(end_sec);
+                self.osd.show(format!("⏭ {}", lbl), 1200);
+            }
+        } else if do_skip_intro {
             self.skip_intro_or_op(&stats);
         }
 

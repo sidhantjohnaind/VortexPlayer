@@ -145,6 +145,8 @@ pub struct VortexApp {
     last_opened_time: std::time::Instant,
     load_generation: Arc<std::sync::atomic::AtomicU64>,
     pending_resume: Option<(String, f64)>,
+    pending_resume_seek_at: Option<std::time::Instant>,
+    pending_resume_attempts: u8,
     /// Recent/history entry waiting for the load to prove successful.
     ///
     /// Opening a file is not proof that it can be played. Recording it eagerly
@@ -492,6 +494,8 @@ impl VortexApp {
             last_opened_time: std::time::Instant::now() - std::time::Duration::from_secs(10),
             load_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pending_resume: None,
+            pending_resume_seek_at: None,
+            pending_resume_attempts: 0,
             pending_history_record: None,
             pending_audio_track: None,
             pending_subtitle_track: None,
@@ -874,7 +878,18 @@ impl VortexApp {
         if let Ok(ref player) = self.player {
             let stats = player.stats();
             if !stats.file_path.is_empty() {
-                let save_pos = if stats.duration > 0.0 && stats.time_pos >= stats.duration - 8.0 {
+                let pending_for_this_file = self.pending_resume.as_ref().and_then(|(p, pos)| {
+                    if crate::engine::player::canonical_media_key(p) == crate::engine::player::canonical_media_key(&stats.file_path)
+                        && stats.time_pos < *pos - 2.0
+                    {
+                        Some(*pos)
+                    } else {
+                        None
+                    }
+                });
+                let save_pos = if let Some(pending_pos) = pending_for_this_file {
+                    pending_pos
+                } else if stats.duration > 0.0 && stats.time_pos >= stats.duration - 8.0 {
                     0.0
                 } else if stats.time_pos > 1.0 {
                     stats.time_pos
@@ -1016,10 +1031,14 @@ impl VortexApp {
 
             if let Some(pos) = resume_pos {
                 self.pending_resume = Some((path_str.clone(), pos));
+                self.pending_resume_seek_at = None;
+                self.pending_resume_attempts = 0;
                 let msg = format!("Resumed at {}", format_time(pos));
                 self.osd.show(msg, 2000);
             } else {
                 self.pending_resume = None;
+                self.pending_resume_seek_at = None;
+                self.pending_resume_attempts = 0;
                 let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
                 self.osd.show(format!("Playing: {}", filename), 2000);
             }
@@ -2223,17 +2242,33 @@ impl VortexApp {
                     let pen_canon = crate::engine::player::canonical_media_key(pending_path);
                     if cur_canon == pen_canon && stats.duration > 0.0 && !stats.is_idle {
                         if (stats.time_pos - pending_pos).abs() <= 2.5 || stats.time_pos >= pending_pos - 0.5 {
-                            // File already opened directly at the resume position via start=pos, no secondary seek needed!
+                            // File reached the resume position
                             self.pending_resume = None;
+                            self.pending_resume_seek_at = None;
+                            self.pending_resume_attempts = 0;
                         } else if stats.time_pos >= 0.2 || self.media_load_start.elapsed().as_secs_f64() >= 4.0 {
-                            // Fallback seek if mpv started from 00:00 instead of pending_pos
-                            player.seek_absolute(pending_pos);
-                            self.pending_resume = None;
+                            let ready_to_retry = self.pending_resume_seek_at
+                                .map(|t| t.elapsed().as_secs_f64() >= 0.75)
+                                .unwrap_or(true);
+                            if ready_to_retry {
+                                if self.pending_resume_attempts < 5 {
+                                    player.seek_absolute(pending_pos);
+                                    self.pending_resume_seek_at = Some(std::time::Instant::now());
+                                    self.pending_resume_attempts += 1;
+                                } else {
+                                    // Give up after 5 retries so normal playback/saving can proceed
+                                    self.pending_resume = None;
+                                    self.pending_resume_seek_at = None;
+                                    self.pending_resume_attempts = 0;
+                                }
+                            }
                         }
                     }
                 }
             } else {
                 self.pending_resume = None;
+                self.pending_resume_seek_at = None;
+                self.pending_resume_attempts = 0;
             }
 
             // A-B Loop Repeat Enforcement
@@ -2381,8 +2416,9 @@ impl VortexApp {
                 }
             }
 
-            // Continuously track & save seek timestamp when position changes by > 1.5s (videos only)
-            if !is_song_mode && (stats.time_pos - self.last_saved_time_pos).abs() > 1.5 && !stats.file_path.is_empty() && stats.time_pos > 1.0 {
+            // Continuously track & save seek timestamp when position changes by > 1.5s (videos only).
+            // Never overwrite the saved resume timestamp while a pending resume seek is still in flight.
+            if !is_song_mode && self.pending_resume.is_none() && (stats.time_pos - self.last_saved_time_pos).abs() > 1.5 && !stats.file_path.is_empty() && stats.time_pos > 1.0 {
                 self.last_saved_time_pos = stats.time_pos;
                 let save_pos = if stats.duration > 0.0 && stats.time_pos >= stats.duration - 8.0 {
                     0.0
@@ -3392,7 +3428,7 @@ impl VortexApp {
 
     pub fn close_current_media(&mut self, stats: &mut MediaStats, ctx: &egui::Context) {
         if let Ok(ref player) = self.player {
-            if !stats.file_path.is_empty() && stats.time_pos > 1.0 {
+            if !stats.file_path.is_empty() && stats.time_pos > 1.0 && self.pending_resume.is_none() {
                 let save_pos = if stats.duration > 0.0 && stats.time_pos >= stats.duration - 8.0 { 0.0 } else { stats.time_pos };
                 self.config.save_resume_time(&stats.file_path, save_pos);
                 let _ = self.config.save();
@@ -4724,7 +4760,7 @@ impl eframe::App for VortexApp {
                         }
                         if actions.stop {
                             if let Ok(ref player) = self.player {
-                                if !stats.file_path.is_empty() && stats.time_pos > 1.0 {
+                                if !stats.file_path.is_empty() && stats.time_pos > 1.0 && self.pending_resume.is_none() {
                                     let save_pos = if stats.duration > 0.0 && stats.time_pos >= stats.duration - 8.0 { 0.0 } else { stats.time_pos };
                                     self.config.save_resume_time(&stats.file_path, save_pos);
                                     let _ = self.config.save();

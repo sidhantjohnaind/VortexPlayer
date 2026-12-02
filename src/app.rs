@@ -2221,15 +2221,13 @@ impl VortexApp {
                 if let Some((ref pending_path, pending_pos)) = self.pending_resume {
                     let cur_canon = crate::engine::player::canonical_media_key(&stats.file_path);
                     let pen_canon = crate::engine::player::canonical_media_key(pending_path);
-                    if cur_canon == pen_canon && stats.duration > 0.0 {
-                        if (stats.time_pos - pending_pos).abs() <= 2.0 || stats.time_pos >= pending_pos - 0.5 {
+                    if cur_canon == pen_canon && stats.duration > 0.0 && !stats.is_idle {
+                        if (stats.time_pos - pending_pos).abs() <= 2.5 || stats.time_pos >= pending_pos - 0.5 {
                             // File already opened directly at the resume position via start=pos, no secondary seek needed!
                             self.pending_resume = None;
-                        } else if self.media_load_start.elapsed().as_secs_f64() >= 4.0 {
-                            // Only fallback seek if playback genuinely started from 00:00 and has rolled past 2.0s
-                            if stats.time_pos >= 2.0 && stats.time_pos < pending_pos - 2.0 {
-                                player.seek_absolute(pending_pos);
-                            }
+                        } else if stats.time_pos >= 0.2 || self.media_load_start.elapsed().as_secs_f64() >= 4.0 {
+                            // Fallback seek if mpv started from 00:00 instead of pending_pos
+                            player.seek_absolute(pending_pos);
                             self.pending_resume = None;
                         }
                     }

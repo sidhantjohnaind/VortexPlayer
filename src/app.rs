@@ -3886,10 +3886,10 @@ impl VortexApp {
                             });
                             self.toast.success("Submitting intro to IntroDB...");
                         } else {
-                            self.toast.error("IMDB ID not resolved for IntroDB submit");
+                            self.toast.error_toast("IMDB ID not resolved for IntroDB submit");
                         }
                     } else {
-                        self.toast.error("Mark both Intro Start and End first");
+                        self.toast.error_toast("Mark both Intro Start and End first");
                     }
                 }
                 crate::engine::IpcCommand::SkipActiveSegment => {

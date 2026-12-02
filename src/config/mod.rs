@@ -290,6 +290,33 @@ pub struct AppConfig {
     pub skip_chapters_enabled: bool,
     pub skip_chapter_titles: String,
     pub skip_intervals: Vec<ConfigSkipInterval>,
+    // JASP (Just-Another-Skip-Player) Integrations
+    #[serde(default = "default_true")]
+    pub jasp_smart_skip_enabled: bool,
+    #[serde(default)]
+    pub jasp_smart_skip_auto: bool,
+    #[serde(default)]
+    pub jasp_introhater_key: String,
+    #[serde(default)]
+    pub jasp_introdb_key: String,
+    #[serde(default)]
+    pub jasp_introdb_auto_submit: bool,
+    #[serde(default)]
+    pub jasp_jumpscare_enabled: bool,
+    #[serde(default)]
+    pub jasp_jumpscare_auto_skip: bool,
+    #[serde(default)]
+    pub jasp_trakt_enabled: bool,
+    #[serde(default)]
+    pub jasp_trakt_client_id: String,
+    #[serde(default)]
+    pub jasp_trakt_client_secret: String,
+    #[serde(default)]
+    pub jasp_trakt_access_token: String,
+    #[serde(default)]
+    pub jasp_trakt_refresh_token: String,
+    #[serde(default)]
+    pub jasp_stremio_addons: Vec<String>,
     pub secondary_subtitle_track: i64,
     pub subtitle_click_search: bool,
     pub subtitle_search_engine: String,
@@ -630,6 +657,19 @@ impl Default for AppConfig {
             skip_chapters_enabled: true,
             skip_chapter_titles: "opening;begin;ending;intro;credits;op;ed;prologue;recap;preview;theme;outro;".to_string(),
             skip_intervals: Vec::new(),
+            jasp_smart_skip_enabled: true,
+            jasp_smart_skip_auto: false,
+            jasp_introhater_key: String::new(),
+            jasp_introdb_key: String::new(),
+            jasp_introdb_auto_submit: false,
+            jasp_jumpscare_enabled: false,
+            jasp_jumpscare_auto_skip: false,
+            jasp_trakt_enabled: false,
+            jasp_trakt_client_id: String::new(),
+            jasp_trakt_client_secret: String::new(),
+            jasp_trakt_access_token: String::new(),
+            jasp_trakt_refresh_token: String::new(),
+            jasp_stremio_addons: Vec::new(),
             secondary_subtitle_track: 0,
             subtitle_click_search: true,
             subtitle_search_engine: "Google".to_string(),

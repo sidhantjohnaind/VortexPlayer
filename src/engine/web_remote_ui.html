@@ -374,6 +374,15 @@
     <button class="btn btn-action" onclick="sendCmd('fullscreen', 'Toggled Fullscreen')">⛶ Fullscreen</button>
     <button class="btn btn-action" onclick="sendCmd('screenshot', 'Snapshot Saved')">📸 Snapshot</button>
   </div>
+  <div style="margin-top:12px;padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);">
+    <div style="font-size:11px;font-weight:700;color:#f5a623;margin-bottom:8px;letter-spacing:0.5px;">INTRODB &amp; SMART SKIP</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+      <button class="chip" onclick="sendCmd('mark_intro_start')" style="padding:8px;">⏱ Mark Start</button>
+      <button class="chip" onclick="sendCmd('mark_intro_end')" style="padding:8px;">⏱ Mark End</button>
+      <button class="chip" onclick="sendCmd('submit_introdb')" style="padding:8px;">📤 Submit IntroDB</button>
+      <button class="chip" onclick="sendCmd('skip_intro')" style="padding:8px;">⏭ Skip Segment</button>
+    </div>
+  </div>
 </div>
 
 <div class="toast" id="toast">Command Sent</div>

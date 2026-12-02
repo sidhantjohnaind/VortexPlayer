@@ -257,6 +257,10 @@ impl WebRemoteServer {
             "cycle_sub" => { let _ = tx.send(crate::engine::IpcCommand::CycleSubtitle); }
             "fullscreen" | "toggle_fullscreen" => { let _ = tx.send(crate::engine::IpcCommand::ToggleFullscreen); }
             "screenshot" => { let _ = tx.send(crate::engine::IpcCommand::TakeScreenshot); }
+            "mark_intro_start" => { let _ = tx.send(crate::engine::IpcCommand::MarkIntroStart); }
+            "mark_intro_end" => { let _ = tx.send(crate::engine::IpcCommand::MarkIntroEnd); }
+            "submit_introdb" => { let _ = tx.send(crate::engine::IpcCommand::SubmitIntroDb); }
+            "skip_intro" => { let _ = tx.send(crate::engine::IpcCommand::SkipActiveSegment); }
             _ => {}
         }
     }

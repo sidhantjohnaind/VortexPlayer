@@ -454,6 +454,7 @@ pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "Playback", sub_category: "Time & Seeking", title: "Seek Step Durations", description: "Configure Left/Right arrow jump intervals in seconds", keywords: "seek skip arrows jump step interval seconds" },
     SearchEntry { category: "Playback", sub_category: "Speed & Pitch", title: "Playback Speed & Pitch Correction", description: "Maintain natural voice pitch when speeding up or slowing down", keywords: "speed pitch scaletempo fast slow rate audio" },
     SearchEntry { category: "Playback", sub_category: "Auto-Skip & Chapters", title: "Intro & Outro Auto-Skip", description: "Automatically jump over anime openings and episode intros", keywords: "skip intro opening op ed outro chapters" },
+    SearchEntry { category: "Playback", sub_category: "Smart Skip, Trakt & JumpScares", title: "5-Tier Smart Skip, IntroDB, JumpScare & Trakt", description: "AnimeSkip, SkipDB, IntroHater, AniSkip, IntroDB submission, notscare.me & Trakt scrobbling", keywords: "animeskip skipdb introhater aniskip introdb trakt scrobble jumpscare notscare debrid" },
     SearchEntry { category: "Video", sub_category: "Hardware Video Decoder", title: if cfg!(windows) { "Hardware Acceleration (D3D11VA / NVDEC)" } else { "Hardware Acceleration (VA-API / NVDEC)" }, description: "GPU hardware accelerated decoding pipeline", keywords: "hwdec gpu nvdec vaapi d3d11va cuda dxva intel amd nvidia acceleration" },
     SearchEntry { category: "Video", sub_category: "Pixel Scalers & Anime4K", title: "Upscaling & Downscaling Filters", description: "Lanczos, EWA Spline, Bicubic scaling algorithms and deband", keywords: "scaler upscaler lanczos spline bicubic anime4k deband" },
     SearchEntry { category: "Video", sub_category: "Color Adjustments", title: "Brightness, Contrast, Saturation & Gamma", description: "Real-time picture adjustment controls with live preview test card", keywords: "color brightness contrast saturation gamma hue picture" },
@@ -466,6 +467,7 @@ pub const SEARCH_DATABASE: &[SearchEntry] = &[
     SearchEntry { category: "Subtitles", sub_category: "Position, Margins & Canvas", title: "Subtitle Position & Letterbox", description: "Vertical placement, horizontal alignment, and letterbox rendering", keywords: "position align top bottom margin letterbox canvas frame" },
     SearchEntry { category: "Subtitles", sub_category: "Engine, ASS & Dual Subtitles", title: "ASS Styling Override & Dual Subtitles", description: "Advanced SubStation Alpha styling override and secondary subtitles", keywords: "ass ssa override dual secondary subtitle styling" },
     SearchEntry { category: "Subtitles", sub_category: "Language Priority & Download", title: "Subtitle Track Priority", description: "Preferred subtitle languages and automated downloader", keywords: "language track priority opensubtitles download english" },
+    SearchEntry { category: "Subtitles", sub_category: "Stremio Subtitle Hub", title: "Stremio Subtitle Hub & OpenSubtitles Hash", description: "Query Stremio subtitle addons with 64-bit OpenSubtitles hash and load directly", keywords: "stremio opensubtitles subsource subdl podnapisi hash subtitle addon" },
     SearchEntry { category: "Advanced", sub_category: "Profiles, Backup & Reset", title: "Demuxer Buffer & Custom mpv Options", description: "RAM cache, demuxer readahead, custom parameters, and JSON export", keywords: "buffer cache demuxer ram export import backup reset json" },
 ];
 
@@ -544,6 +546,12 @@ pub struct PreferencesDialog {
     pub assoc_status_is_err: bool,
     pub open_shortcut_editor_requested: bool,
     pub shortcut_editor: crate::ui::shortcuts_dialog::ShortcutEditorState,
+    pub trakt_device_code: std::sync::Arc<std::sync::Mutex<Option<crate::jasp::trakt::TraktDeviceCode>>>,
+    pub trakt_status: std::sync::Arc<std::sync::Mutex<String>>,
+    pub stremio_addon_input: String,
+    pub stremio_results: std::sync::Arc<std::sync::Mutex<Vec<crate::jasp::stremio::StremioSubtitle>>>,
+    pub stremio_status: std::sync::Arc<std::sync::Mutex<String>>,
+    pub stremio_loading: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for PreferencesDialog {
@@ -566,6 +574,12 @@ impl Default for PreferencesDialog {
             assoc_status_is_err: false,
             open_shortcut_editor_requested: false,
             shortcut_editor: Default::default(),
+            trakt_device_code: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            trakt_status: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+            stremio_addon_input: String::new(),
+            stremio_results: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            stremio_status: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+            stremio_loading: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -827,10 +841,10 @@ impl PreferencesDialog {
 
                                 let tree_sections: &[(&str, &[&str])] = &[
                                     ("General", &["Basic & Startup", "System, Tray & Associations", "Keyboard Shortcuts", "Power & Performance", "Window & Screen", "Mouse & Gestures", "OSD Diagnostics"]),
-                                    ("Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Loop & End Actions"]),
+                                    ("Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Smart Skip, Trakt & JumpScares", "Loop & End Actions"]),
                                     ("Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
                                     ("Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
-                                    ("Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download"]),
+                                    ("Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download", "Stremio Subtitle Hub"]),
                                     ("Advanced", &["Streaming & yt-dlp Auth", "Profiles, Backup & Reset"]),
                                 ];
 
@@ -1487,6 +1501,120 @@ impl PreferencesDialog {
                                             settings_row(ui, "Chapter Skip Keywords", "Semicolon-separated keywords (e.g. opening;begin;ending;intro;credits;op;ed;)", |ui| {
                                                 ui.add(egui::TextEdit::singleline(&mut config.skip_chapter_titles).desired_width(280.0));
                                             });
+                                        });
+                                    }
+                                    ("Playback", "Smart Skip, Trakt & JumpScares") => {
+                                        section_header(ui, "Playback  ›  Smart Skip, Trakt & JumpScares", "5-Tier Smart Skip, JumpScare & Trakt.tv", "AnimeSkip, SkipDB, IntroHater, AniSkip, IntroDB submission, notscare.me warnings, and Trakt OAuth2 scrobbling.");
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("5-Tier Smart Skip (AnimeSkip → SkipDB → IntroHater → AniSkip → IntroDB)").size(12.5).strong().color(VortexTheme::current_skin().accent_primary));
+                                            ui.add_space(4.0);
+                                            settings_row(ui, "Enable 5-Tier Smart Skip", "Automatically query community skip databases when opening episodes", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_smart_skip_enabled);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Auto-Skip Detected Segments", "Jump over detected intros/outros automatically instead of showing the Skip button", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_smart_skip_auto);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "IntroHater Debrid API Key", "TorBox / Real-Debrid / AllDebrid / Premiumize API key for IntroHater", |ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut config.jasp_introhater_key).password(true).desired_width(240.0));
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "IntroDB API Key (idb_...)", "Required for manual or automatic intro timestamp submissions to IntroDB", |ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut config.jasp_introdb_key).password(true).desired_width(240.0));
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Auto-Submit Intros to IntroDB", "Contribute AnimeSkip / IntroHater intro timestamps to IntroDB automatically", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_introdb_auto_submit);
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("JumpScare Protection (notscare.me)").size(12.5).strong().color(Color32::from_rgb(255, 110, 90)));
+                                            ui.add_space(4.0);
+                                            settings_row(ui, "Enable Jump Scare Warnings", "Show a countdown alert 4s before a community-reported jump scare", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_jumpscare_enabled);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Auto-Skip Jump Scares", "Automatically jump 2.5s past upcoming jump scares", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_jumpscare_auto_skip);
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        settings_card(ui, |ui| {
+                                            ui.label(RichText::new("Trakt.tv Scrobbling & OAuth2").size(12.5).strong().color(Color32::from_rgb(237, 28, 36)));
+                                            ui.add_space(4.0);
+                                            settings_row(ui, "Enable Trakt Scrobbling", "Sync play/pause state and auto-scrobble at 80% completion", |ui| {
+                                                fluent_switch(ui, &mut config.jasp_trakt_enabled);
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Trakt Client ID", "From trakt.tv/oauth/applications", |ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut config.jasp_trakt_client_id).desired_width(240.0));
+                                            });
+                                            ui.separator();
+                                            settings_row(ui, "Trakt Client Secret", "From trakt.tv/oauth/applications", |ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut config.jasp_trakt_client_secret).password(true).desired_width(240.0));
+                                            });
+                                            ui.add_space(6.0);
+                                            ui.horizontal(|ui| {
+                                                let connected = !config.jasp_trakt_access_token.trim().is_empty();
+                                                if ui.button(if connected { "🔄 Re-Authorize Trakt" } else { "🔐 Connect Trakt (Device Code)" }).clicked() {
+                                                    let cid = config.jasp_trakt_client_id.clone();
+                                                    let dc_arc = std::sync::Arc::clone(&self.trakt_device_code);
+                                                    let st_arc = std::sync::Arc::clone(&self.trakt_status);
+                                                    std::thread::spawn(move || {
+                                                        match crate::jasp::trakt::generate_device_code(&cid) {
+                                                            Ok(dc) => {
+                                                                if let Ok(mut s) = st_arc.lock() {
+                                                                    *s = format!("Go to {} and enter code: {}", dc.verification_url, dc.user_code);
+                                                                }
+                                                                if let Ok(mut g) = dc_arc.lock() {
+                                                                    *g = Some(dc);
+                                                                }
+                                                            }
+                                                            Err(e) => {
+                                                                if let Ok(mut s) = st_arc.lock() {
+                                                                    *s = e;
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                let has_pending_dc = self.trakt_device_code.lock().map(|g| g.is_some()).unwrap_or(false);
+                                                if has_pending_dc && ui.button("✓ Complete Authorization").clicked() {
+                                                    let dc_opt = self.trakt_device_code.lock().ok().and_then(|g| g.clone());
+                                                    if let Some(dc) = dc_opt {
+                                                        match crate::jasp::trakt::poll_device_token(
+                                                            &dc.device_code,
+                                                            &config.jasp_trakt_client_id,
+                                                            &config.jasp_trakt_client_secret,
+                                                        ) {
+                                                            Ok(Some(tok)) => {
+                                                                config.jasp_trakt_access_token = tok.access_token;
+                                                                config.jasp_trakt_refresh_token = tok.refresh_token;
+                                                                if let Ok(mut g) = self.trakt_device_code.lock() { *g = None; }
+                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = "Trakt connected!".to_string(); }
+                                                            }
+                                                            Ok(None) => {
+                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = "Still waiting for activation on trakt.tv/activate...".to_string(); }
+                                                            }
+                                                            Err(e) => {
+                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = e; }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if connected && ui.button("Disconnect").clicked() {
+                                                    config.jasp_trakt_access_token.clear();
+                                                    config.jasp_trakt_refresh_token.clear();
+                                                }
+                                            });
+                                            if let Ok(st) = self.trakt_status.lock() {
+                                                if !st.is_empty() {
+                                                    ui.add_space(4.0);
+                                                    ui.label(RichText::new(st.as_str()).size(11.0).color(VortexTheme::current_skin().accent_primary));
+                                                }
+                                            }
                                         });
                                     }
                                     ("Playback", "Loop & End Actions") => {
@@ -3102,6 +3230,109 @@ impl PreferencesDialog {
                                                 });
                                             });
                                         });
+                                    }
+                                    ("Subtitles", "Stremio Subtitle Hub") => {
+                                        section_header(ui, "Subtitles  ›  Stremio Subtitle Hub", "Stremio Subtitle Hub & OpenSubtitles Hash", "Search OpenSubtitles v3, SubSource, SubDL, Podnapisi, YIFY, and custom Stremio subtitle addons using exact 64-bit file hashes.");
+                                        settings_card(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let file_path = player.map(|p| p.stats().file_path).unwrap_or_default();
+                                                let is_loading = self.stremio_loading.load(std::sync::atomic::Ordering::Relaxed);
+                                                let btn_lbl = if is_loading { "⏳ Searching..." } else { "🔍 Fetch Subtitles for Current Video" };
+                                                if ui.add_enabled(!is_loading && !file_path.is_empty(), egui::Button::new(btn_lbl)).clicked() {
+                                                    self.stremio_loading.store(true, std::sync::atomic::Ordering::SeqCst);
+                                                    let addons = config.jasp_stremio_addons.clone();
+                                                    let res_arc = std::sync::Arc::clone(&self.stremio_results);
+                                                    let st_arc = std::sync::Arc::clone(&self.stremio_status);
+                                                    let ld_arc = std::sync::Arc::clone(&self.stremio_loading);
+                                                    if let Ok(mut s) = st_arc.lock() {
+                                                        *s = "Computing 64-bit OpenSubtitles hash & querying Stremio addons...".to_string();
+                                                    }
+                                                    std::thread::spawn(move || {
+                                                        let parsed = crate::jasp::filename::parse_media_filename(&file_path);
+                                                        let imdb = crate::jasp::filename::resolve_imdb_id(&parsed.title, parsed.year, parsed.is_series);
+                                                        let hash_res = crate::jasp::stremio::compute_opensubtitles_hash(std::path::Path::new(&file_path)).ok();
+                                                        let (h_opt, sz_opt) = match hash_res {
+                                                            Some((h, sz)) => (Some(h), Some(sz)),
+                                                            None => (None, None),
+                                                        };
+                                                        let subs = if let Some(ref id) = imdb {
+                                                            crate::jasp::stremio::query_stremio_subtitles(&addons, id, parsed.season, parsed.episode, h_opt.as_deref(), sz_opt)
+                                                        } else {
+                                                            Vec::new()
+                                                        };
+                                                        if let Ok(mut s) = st_arc.lock() {
+                                                            *s = if imdb.is_none() {
+                                                                format!("Could not resolve IMDB ID for '{}'", parsed.title)
+                                                            } else {
+                                                                format!("Found {} subtitles across Stremio addons", subs.len())
+                                                            };
+                                                        }
+                                                        if let Ok(mut r) = res_arc.lock() {
+                                                            *r = subs;
+                                                        }
+                                                        ld_arc.store(false, std::sync::atomic::Ordering::SeqCst);
+                                                    });
+                                                }
+                                            });
+                                            if let Ok(st) = self.stremio_status.lock() {
+                                                if !st.is_empty() {
+                                                    ui.add_space(4.0);
+                                                    ui.label(RichText::new(st.as_str()).size(11.0).color(VortexTheme::current_skin().accent_primary));
+                                                }
+                                            }
+                                            ui.separator();
+                                            ui.horizontal(|ui| {
+                                                ui.label("Add Custom Stremio Addon URL:");
+                                                ui.add(egui::TextEdit::singleline(&mut self.stremio_addon_input).desired_width(240.0));
+                                                if ui.button("+ Add").clicked() {
+                                                    let url = self.stremio_addon_input.trim().to_string();
+                                                    if !url.is_empty() && !config.jasp_stremio_addons.contains(&url) {
+                                                        config.jasp_stremio_addons.push(url);
+                                                        self.stremio_addon_input.clear();
+                                                    }
+                                                }
+                                            });
+                                            if !config.jasp_stremio_addons.is_empty() {
+                                                ui.add_space(4.0);
+                                                let mut remove_idx: Option<usize> = None;
+                                                for (i, u) in config.jasp_stremio_addons.iter().enumerate() {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(RichText::new(u).size(10.5));
+                                                        if ui.small_button("✕").clicked() {
+                                                            remove_idx = Some(i);
+                                                        }
+                                                    });
+                                                }
+                                                if let Some(i) = remove_idx {
+                                                    config.jasp_stremio_addons.remove(i);
+                                                }
+                                            }
+                                        });
+                                        if let Ok(subs) = self.stremio_results.lock() {
+                                            if !subs.is_empty() {
+                                                ui.add_space(8.0);
+                                                settings_card(ui, |ui| {
+                                                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                                        for sub in subs.iter().take(40) {
+                                                            ui.horizontal(|ui| {
+                                                                ui.label(RichText::new(format!("[{}]", sub.lang.to_uppercase())).strong().size(11.0).color(VortexTheme::current_skin().accent_primary));
+                                                                ui.label(RichText::new(&sub.addon_name).size(11.0));
+                                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                                    if ui.small_button("Load").clicked() {
+                                                                        if let Ok(sub_path) = crate::jasp::stremio::download_subtitle_to_temp(&sub.url, &sub.lang) {
+                                                                            if let Some(p) = player {
+                                                                                p.load_external_subtitle(&sub_path.to_string_lossy());
+                                                                            }
+                                                                            self.feedback_message = format!("Loaded {} subtitle", sub.lang);
+                                                                        }
+                                                                    }
+                                                                });
+                                                            });
+                                                        }
+                                                    });
+                                                });
+                                            }
+                                        }
                                     }
 
                                     // ──────────────────────────────────────────────

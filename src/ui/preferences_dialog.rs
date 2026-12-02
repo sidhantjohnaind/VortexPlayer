@@ -686,13 +686,11 @@ impl PreferencesDialog {
             (screen.center().y - win_h * 0.5).max(screen.top() + 8.0),
         );
 
-        let win_resp = egui::Window::new("Preferences (F5)")
+        let mut win_builder = egui::Window::new("Preferences (F5)")
             .id(egui::Id::new("vortex_preferences_studio_window"))
             .open(is_open)
-            .default_pos(default_pos)
-            .default_size([win_w, win_h])
-            .min_size([680.0, 480.0])
-            .resizable(true)
+            .fixed_size([win_w, win_h])
+            .resizable(false)
             .collapsible(false)
             .vscroll(false)
             .constrain(true)
@@ -709,11 +707,15 @@ impl PreferencesDialog {
                         spread: 2,
                         color: Color32::from_black_alpha(190),
                     }),
-            )
-            .show(ctx, |ui| {
-                if just_opened {
-                    ui.set_min_size(Vec2::new((win_w - 28.0).max(652.0), (win_h - 28.0).max(452.0)));
-                }
+            );
+        if just_opened {
+            win_builder = win_builder.current_pos(default_pos);
+        } else {
+            win_builder = win_builder.default_pos(default_pos);
+        }
+        let win_resp = win_builder.show(ctx, |ui| {
+                ui.set_min_size(Vec2::new((win_w - 28.0).max(652.0), (win_h - 28.0).max(452.0)));
+                ui.set_max_size(Vec2::new((win_w - 28.0).max(652.0), (win_h - 28.0).max(452.0)));
                 if self.shortcut_editor.capturing_action_id.is_none()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
@@ -855,7 +857,9 @@ impl PreferencesDialog {
                                     .max_height(available_h - 20.0)
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        for (idx, (section, sub_items)) in tree_sections.iter().enumerate() {
+                                        ui.vertical(|ui| {
+                                            ui.set_width(214.0);
+                                            for (idx, (section, sub_items)) in tree_sections.iter().enumerate() {
                                             if idx > 0 {
                                                 ui.add_space(4.0);
                                             }
@@ -960,6 +964,7 @@ impl PreferencesDialog {
                                                 }
                                             }
                                         }
+                                        });
                                     });
                             });
 

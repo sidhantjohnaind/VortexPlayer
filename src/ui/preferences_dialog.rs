@@ -694,7 +694,7 @@ impl PreferencesDialog {
             .collapsible(false)
             .vscroll(false)
             .constrain(true)
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Middle)
             .frame(
                 egui::Frame::new()
                     .fill(skin.bg_canvas)
@@ -739,6 +739,7 @@ impl PreferencesDialog {
                     visuals.widgets.active.corner_radius = CornerRadius::same(5);
                     visuals.selection.bg_fill = skin.accent_primary.gamma_multiply(0.35);
                     visuals.selection.stroke = Stroke::new(1.0, skin.accent_primary);
+                    visuals.extreme_bg_color = skin.bg_canvas;
                 }
 
                 // ── Single Unified Header Bar (Title + Search Pill + Quick Profiles Menu) ──
@@ -752,43 +753,32 @@ impl PreferencesDialog {
                             ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
 
                             ui.label(RichText::new("Settings").size(14.0).strong().color(skin.text_primary));
-                            egui::Frame::new()
-                                .fill(skin.accent_primary.gamma_multiply(0.16))
-                                .stroke(Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.45)))
-                                .corner_radius(CornerRadius::same(4))
-                                .inner_margin(Margin::symmetric(6, 2))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(config.theme_mode.display_name()).size(10.0).color(skin.accent_bright));
+                            egui::ComboBox::from_id_salt("pref_header_theme_selector")
+                                .selected_text(RichText::new(config.theme_mode.display_name()).size(10.5).color(skin.accent_bright))
+                                .width(210.0)
+                                .show_ui(ui, |ui| {
+                                    for mode in ThemeMode::ALL {
+                                        if ui.selectable_label(config.theme_mode == mode, mode.display_name()).clicked() {
+                                            config.theme_mode = mode;
+                                            VortexTheme::apply(ui.ctx(), mode);
+                                        }
+                                    }
                                 });
 
                             // Search Input Pill
-                            let search_w = (ui.available_width() - 155.0).clamp(120.0, 360.0);
-                            egui::Frame::new()
-                                .fill(skin.bg_canvas)
-                                .stroke(Stroke::new(1.0, skin.border_dark))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(8, 4))
-                                .show(ui, |ui| {
-                                    ui.set_width(search_w);
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        ui.label(RichText::new("Find:").size(10.5).strong().color(skin.text_muted));
-                                        let edit_w = if self.search_query.is_empty() {
-                                            ui.available_width() - 4.0
-                                        } else {
-                                            (ui.available_width() - 26.0).max(60.0)
-                                        };
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.search_query)
-                                                .hint_text("Search decoder, subtitles, audio, hotkeys...")
-                                                .frame(egui::Frame::NONE)
-                                                .desired_width(edit_w),
-                                        );
-                                        if !self.search_query.is_empty() && ui.small_button("✕").clicked() {
-                                            self.search_query.clear();
-                                        }
-                                    });
-                                });
+                            let search_w = (ui.available_width() - 120.0).clamp(160.0, 320.0);
+                            ui.label(RichText::new("Find:").size(10.5).strong().color(skin.text_muted));
+                            let edit_w = (search_w - 64.0).max(120.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.search_query)
+                                    .id(egui::Id::new("pref_search_box"))
+                                    .hint_text("Search decoder, subtitles, audio, hotkeys...")
+                                    .text_color(skin.text_primary)
+                                    .desired_width(edit_w),
+                            );
+                            if !self.search_query.is_empty() && ui.small_button("✕").clicked() {
+                                self.search_query.clear();
+                            }
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.menu_button(

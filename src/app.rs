@@ -3067,11 +3067,15 @@ impl VortexApp {
         let is_docked_pl = self.show_playlist && !self.config.playlist_detached;
         let extra_w_logical = if is_docked_pl { 330.0 } else { 0.0 };
         let ppp = ctx.pixels_per_point().max(0.1);
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let extra_w_px = (extra_w_logical * ppp).round();
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let extra_h_px = 0.0;
 
         // Target video dimensions in physical pixels
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut target_vid_w_px = (vw * factor).round();
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut target_vid_h_px = (target_vid_w_px / video_ar).round();
 
         #[cfg(windows)]
@@ -3146,7 +3150,9 @@ impl VortexApp {
         let is_docked_pl = self.show_playlist && !self.config.playlist_detached;
         let extra_w_logical = if is_docked_pl { 330.0 } else { 0.0 };
         let ppp = ctx.pixels_per_point().max(0.1);
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let extra_w_px = (extra_w_logical * ppp).round();
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let extra_h_px = 0.0;
 
         #[cfg(windows)]
@@ -8377,6 +8383,7 @@ fn update_child_window_geometry(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct XRectangle {
@@ -8387,6 +8394,7 @@ struct XRectangle {
 }
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct X11Host {
     display: *mut std::ffi::c_void,
@@ -8405,11 +8413,14 @@ unsafe impl Send for X11Host {}
 unsafe impl Sync for X11Host {}
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 static X11_HOST: std::sync::Mutex<Option<X11Host>> = std::sync::Mutex::new(None);
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 static LAST_X11_CHILD_GEOM: std::sync::Mutex<(isize, i32, i32, i32, i32, bool, Vec<(i32, i32, i32, i32)>)> = std::sync::Mutex::new((0, -1, -1, -1, -1, false, Vec::new()));
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 fn create_child_video_window(parent_hwnd: isize) -> isize {
     let mut host_guard = X11_HOST.lock().unwrap_or_else(|e| e.into_inner());
     if host_guard.is_none() {
@@ -8486,6 +8497,7 @@ fn create_child_video_window(parent_hwnd: isize) -> isize {
 }
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 fn update_child_window_geometry(
     child_hwnd: isize,
     x: i32,
@@ -8779,6 +8791,7 @@ pub fn set_native_fullscreen(
     }
 }
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn set_native_fullscreen(_hwnd: isize, _child_hwnd: isize, _fullscreen: bool, _is_maximized: bool, _saved_rect: Option<()>, _always_on_top: bool) {}
 
 #[cfg(windows)]
@@ -8793,6 +8806,7 @@ pub fn set_native_always_on_top(hwnd: isize, always_on_top: bool) {
     }
 }
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn set_native_always_on_top(_hwnd: isize, _always_on_top: bool) {}
 
 #[cfg(windows)]
@@ -8841,6 +8855,7 @@ pub fn set_native_pip(hwnd: isize, enable: bool) {
     }
 }
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn set_native_pip(_hwnd: isize, _enable: bool) {}
 
 #[cfg(windows)]

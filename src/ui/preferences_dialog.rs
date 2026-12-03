@@ -41,7 +41,7 @@ pub fn fluent_switch(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
         response.mark_changed();
     }
     if ui.is_rect_visible(rect) {
-        let how_on = ui.ctx().animate_bool(response.id, *value);
+        let how_on = if *value { 1.0 } else { 0.0 };
         let track_color = if *value {
             if response.hovered() {
                 skin.accent_bright
@@ -722,8 +722,9 @@ impl PreferencesDialog {
                     should_close = true;
                 }
 
-                // Harmonize internal widget styling with the active theme skin
+                // Harmonize internal widget styling with the active theme skin (zero animations)
                 {
+                    ui.style_mut().animation_time = 0.0;
                     let visuals = ui.visuals_mut();
                     visuals.slider_trailing_fill = true;
                     visuals.widgets.inactive.bg_fill = skin.bg_btn;
@@ -830,151 +831,147 @@ impl PreferencesDialog {
                     egui::Layout::left_to_right(egui::Align::TOP),
                     |ui| {
                         // ── Modern Left-Aligned Navigation Rail ──────────────
-                        egui::Frame::new()
-                            .fill(skin.bg_panel)
-                            .stroke(Stroke::new(1.0, skin.border_dark))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(Margin::symmetric(6, 8))
-                            .show(ui, |ui| {
-                                ui.set_width(214.0);
-                                ui.set_min_height(available_h - 16.0);
-                                ui.set_max_height(available_h - 16.0);
-                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+                        ui.allocate_ui(Vec2::new(224.0, available_h), |ui| {
+                            egui::Frame::new()
+                                .fill(skin.bg_panel)
+                                .stroke(Stroke::new(1.0, skin.border_dark))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(6, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(210.0);
+                                    ui.set_min_height(available_h - 18.0);
+                                    ui.set_max_height(available_h - 18.0);
 
-                                let tree_sections: &[(&str, &[&str])] = &[
-                                    ("General", &["Basic & Startup", "System, Tray & Associations", "Keyboard Shortcuts", "Power & Performance", "Window & Screen", "Mouse & Gestures", "OSD Diagnostics"]),
-                                    ("Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Smart Skip, Trakt & JumpScares", "Loop & End Actions"]),
-                                    ("Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
-                                    ("Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
-                                    ("Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download", "Stremio Subtitle Hub"]),
-                                    ("Advanced", &["Streaming & yt-dlp Auth", "Profiles, Backup & Reset"]),
-                                ];
+                                    let tree_sections: &[(&str, &[&str])] = &[
+                                        ("General", &["Basic & Startup", "System, Tray & Associations", "Keyboard Shortcuts", "Power & Performance", "Window & Screen", "Mouse & Gestures", "OSD Diagnostics"]),
+                                        ("Playback", &["Time & Seeking", "Speed & Pitch", "Auto-Skip & Chapters", "Smart Skip, Trakt & JumpScares", "Loop & End Actions"]),
+                                        ("Video", &["Hardware Video Decoder", "Renderer & Presentation", "Pixel Scalers & Anime4K", "HDR & Color Management", "Aspect Ratio & Framing", "Color Adjustments"]),
+                                        ("Audio", &["Output Device", "Channels & Surround Matrix", "DSP & Volume Dynamics", "18-Band Equalizer", "Soxr Resampling & ReplayGain", "Language & Track Priority"]),
+                                        ("Subtitles", &["Font & Typography", "Colors, Outlines & Shadow", "Position, Margins & Canvas", "Engine, ASS & Dual Subtitles", "Language Priority & Download", "Stremio Subtitle Hub"]),
+                                        ("Advanced", &["Streaming & yt-dlp Auth", "Profiles, Backup & Reset"]),
+                                    ];
 
-                                let def_cfg = AppConfig::default();
+                                    let def_cfg = AppConfig::default();
 
-                                egui::ScrollArea::vertical()
-                                    .id_salt("pref_tree_scroll")
-                                    .max_height(available_h - 20.0)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.set_width(214.0);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("pref_tree_scroll")
+                                        .max_height(available_h - 18.0)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                                             for (idx, (section, sub_items)) in tree_sections.iter().enumerate() {
-                                            if idx > 0 {
-                                                ui.add_space(4.0);
-                                            }
-                                            let is_section_active = self.active_category == *section;
-                                            let is_expanded = self.expanded_categories.contains(*section) || is_section_active;
-                                            let mod_cnt = get_category_modified_count(section, config, &def_cfg);
+                                                if idx > 0 {
+                                                    ui.add_space(4.0);
+                                                }
+                                                let is_section_active = self.active_category == *section;
+                                                let is_expanded = self.expanded_categories.contains(*section) || is_section_active;
+                                                let mod_cnt = get_category_modified_count(section, config, &def_cfg);
 
-                                            let (hdr_rect, hdr_resp) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 24.0),
-                                                Sense::click(),
-                                            );
-                                            if hdr_resp.hovered() {
-                                                ui.painter().rect_filled(hdr_rect, CornerRadius::same(5), skin.bg_btn);
-                                            }
-                                            let chev = if is_expanded { "▾" } else { "▸" };
-                                            let hdr_col = if is_section_active {
-                                                skin.accent_primary
-                                            } else {
-                                                skin.text_secondary
-                                            };
-                                            ui.painter().text(
-                                                Pos2::new(hdr_rect.left() + 8.0, hdr_rect.center().y),
-                                                Align2::LEFT_CENTER,
-                                                format!("{}  {}", chev, section.to_uppercase()),
-                                                FontId::proportional(10.5),
-                                                hdr_col,
-                                            );
-                                            if mod_cnt > 0 {
-                                                let badge_c = Pos2::new(hdr_rect.right() - 14.0, hdr_rect.center().y);
-                                                ui.painter().circle_filled(badge_c, 7.0, skin.accent_primary.gamma_multiply(0.22));
-                                                ui.painter().text(
-                                                    badge_c,
-                                                    Align2::CENTER_CENTER,
-                                                    format!("{}", mod_cnt),
-                                                    FontId::proportional(9.0),
-                                                    skin.accent_bright,
+                                                let (hdr_rect, hdr_resp) = ui.allocate_exact_size(
+                                                    Vec2::new(208.0, 24.0),
+                                                    Sense::click(),
                                                 );
-                                            }
-                                            if hdr_resp.clicked() {
-                                                if is_section_active {
-                                                    // Focus mode: collapse other categories when clicking active header
-                                                    self.expanded_categories.retain(|c| c == *section);
+                                                if hdr_resp.hovered() {
+                                                    ui.painter().rect_filled(hdr_rect, CornerRadius::same(5), skin.bg_btn);
+                                                }
+                                                let chev = if is_expanded { "▾" } else { "▸" };
+                                                let hdr_col = if is_section_active {
+                                                    skin.accent_primary
                                                 } else {
-                                                    self.active_category = (*section).to_string();
-                                                    if let Some(first_sub) = sub_items.first() {
-                                                        self.active_sub_category = (*first_sub).to_string();
-                                                    }
-                                                    self.expanded_categories.insert((*section).to_string());
-                                                }
-                                            }
-
-                                            if is_expanded {
-                                                for sub in *sub_items {
-                                                    let is_selected = is_section_active && self.active_sub_category == *sub;
-                                                    let (item_r, item_resp) = ui.allocate_exact_size(
-                                                        Vec2::new(ui.available_width(), 27.0),
-                                                        Sense::click(),
-                                                    );
-                                                    let bg = if is_selected {
-                                                        skin.accent_primary.gamma_multiply(0.14)
-                                                    } else if item_resp.hovered() {
-                                                        skin.bg_btn_hover
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    };
-                                                    ui.painter().rect_filled(item_r, CornerRadius::same(6), bg);
-                                                    if is_selected {
-                                                        ui.painter().rect_stroke(
-                                                            item_r,
-                                                            CornerRadius::same(6),
-                                                            Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.4)),
-                                                            StrokeKind::Inside,
-                                                        );
-                                                        ui.painter().rect_filled(
-                                                            Rect::from_min_size(
-                                                                item_r.left_top() + Vec2::new(3.0, 5.0),
-                                                                Vec2::new(3.0, item_r.height() - 10.0),
-                                                            ),
-                                                            CornerRadius::same(2),
-                                                            skin.accent_primary,
-                                                        );
-                                                    }
-                                                    let label_col = if is_selected {
-                                                        skin.text_primary
-                                                    } else if item_resp.hovered() {
-                                                        skin.text_primary
-                                                    } else {
-                                                        skin.text_secondary
-                                                    };
+                                                    skin.text_secondary
+                                                };
+                                                ui.painter().text(
+                                                    Pos2::new(hdr_rect.left() + 8.0, hdr_rect.center().y),
+                                                    Align2::LEFT_CENTER,
+                                                    format!("{}  {}", chev, section.to_uppercase()),
+                                                    FontId::proportional(10.5),
+                                                    hdr_col,
+                                                );
+                                                if mod_cnt > 0 {
+                                                    let badge_c = Pos2::new(hdr_rect.right() - 14.0, hdr_rect.center().y);
+                                                    ui.painter().circle_filled(badge_c, 7.0, skin.accent_primary.gamma_multiply(0.22));
                                                     ui.painter().text(
-                                                        Pos2::new(item_r.left() + 14.0, item_r.center().y),
-                                                        Align2::LEFT_CENTER,
-                                                        *sub,
-                                                        FontId::proportional(11.5),
-                                                        label_col,
+                                                        badge_c,
+                                                        Align2::CENTER_CENTER,
+                                                        format!("{}", mod_cnt),
+                                                        FontId::proportional(9.0),
+                                                        skin.accent_bright,
                                                     );
-                                                    if item_resp.clicked() {
+                                                }
+                                                if hdr_resp.clicked() {
+                                                    if is_section_active {
+                                                        self.expanded_categories.retain(|c| c == *section);
+                                                    } else {
                                                         self.active_category = (*section).to_string();
-                                                        self.active_sub_category = (*sub).to_string();
-                                                        self.search_query.clear();
+                                                        if let Some(first_sub) = sub_items.first() {
+                                                            self.active_sub_category = (*first_sub).to_string();
+                                                        }
+                                                        self.expanded_categories.insert((*section).to_string());
+                                                    }
+                                                }
+
+                                                if is_expanded {
+                                                    for sub in *sub_items {
+                                                        let is_selected = is_section_active && self.active_sub_category == *sub;
+                                                        let (item_r, item_resp) = ui.allocate_exact_size(
+                                                            Vec2::new(208.0, 27.0),
+                                                            Sense::click(),
+                                                        );
+                                                        let bg = if is_selected {
+                                                            skin.accent_primary.gamma_multiply(0.14)
+                                                        } else if item_resp.hovered() {
+                                                            skin.bg_btn_hover
+                                                        } else {
+                                                            Color32::TRANSPARENT
+                                                        };
+                                                        ui.painter().rect_filled(item_r, CornerRadius::same(6), bg);
+                                                        if is_selected {
+                                                            ui.painter().rect_stroke(
+                                                                item_r,
+                                                                CornerRadius::same(6),
+                                                                Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.4)),
+                                                                StrokeKind::Inside,
+                                                            );
+                                                            ui.painter().rect_filled(
+                                                                Rect::from_min_size(
+                                                                    item_r.left_top() + Vec2::new(3.0, 5.0),
+                                                                    Vec2::new(3.0, item_r.height() - 10.0),
+                                                                ),
+                                                                CornerRadius::same(2),
+                                                                skin.accent_primary,
+                                                            );
+                                                        }
+                                                        let label_col = if is_selected {
+                                                            skin.text_primary
+                                                        } else if item_resp.hovered() {
+                                                            skin.text_primary
+                                                        } else {
+                                                            skin.text_secondary
+                                                        };
+                                                        ui.painter().text(
+                                                            Pos2::new(item_r.left() + 14.0, item_r.center().y),
+                                                            Align2::LEFT_CENTER,
+                                                            *sub,
+                                                            FontId::proportional(11.5),
+                                                            label_col,
+                                                        );
+                                                        if item_resp.clicked() {
+                                                            self.active_category = (*section).to_string();
+                                                            self.active_sub_category = (*sub).to_string();
+                                                            self.search_query.clear();
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                         });
-                                    });
-                            });
+                                });
+                        });
 
                         ui.add_space(10.0);
 
                         // ── Right Detailed Content Area ─────────────────────────
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width());
-                            ui.set_min_height(available_h);
-                            ui.set_max_height(available_h);
+                        let right_w = (ui.available_width() - 2.0).max(320.0);
+                        ui.allocate_ui(Vec2::new(right_w, available_h), |ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
 
                             egui::ScrollArea::vertical()

@@ -1056,7 +1056,67 @@ impl VortexMenu {
         // 3. SUBTITLES
         // =====================================================================
         submenu_item(ui, &skin, "💬", "Subtitles", |ui| {
-            ui.set_min_width(175.0);
+            ui.set_min_width(195.0);
+            // Subtitle Track Selection (at top)
+            submenu_item(ui, &skin, "💬", "Select Subtitle Track", |ui| {
+                ui.set_min_width(220.0);
+                let is_off = stats.selected_subtitle_track <= 0;
+                if menu_item(ui, &skin, if is_off { "✓" } else { " " }, "Off (Disable Subtitles)", "", is_off, false).clicked() {
+                    if let Some(p) = player {
+                        p.set_subtitle_track(0);
+                    }
+                    ui.close();
+                }
+                if stats.subtitle_tracks.is_empty() {
+                    ui.label(RichText::new("  (No subtitle tracks)").size(11.5).color(skin.text_muted));
+                } else {
+                    menu_separator(ui);
+                    for track in &stats.subtitle_tracks {
+                        let is_sel = track.id == stats.selected_subtitle_track;
+                        if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, &track.title, "", is_sel, false).clicked() {
+                            if let Some(p) = player {
+                                p.set_subtitle_track(track.id);
+                            }
+                            ui.close();
+                        }
+                    }
+                }
+            });
+
+            // Secondary / Dual Subtitle Selection
+            submenu_item(ui, &skin, "💬", "Secondary / Dual Subtitle", |ui| {
+                ui.set_min_width(220.0);
+                let is_off = stats.selected_secondary_subtitle_track <= 0;
+                if menu_item(ui, &skin, if is_off { "✓" } else { " " }, "Off (Disable Secondary)", "", is_off, false).clicked() {
+                    config.secondary_subtitle_track = 0;
+                    if let Some(p) = player {
+                        p.set_secondary_subtitle_track(0);
+                    }
+                    let _ = config.save();
+                    ui.close();
+                }
+                if menu_item(ui, &skin, "📁", "Load Secondary Subtitle File...", "", false, false).clicked() {
+                    actions.load_secondary_subtitle = true;
+                    ui.close();
+                }
+                if !stats.subtitle_tracks.is_empty() {
+                    menu_separator(ui);
+                    for track in &stats.subtitle_tracks {
+                        let is_sel = track.id == stats.selected_secondary_subtitle_track;
+                        if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, &track.title, "", is_sel, false).clicked() {
+                            config.secondary_subtitle_track = track.id;
+                            if let Some(p) = player {
+                                p.set_secondary_subtitle_track(track.id);
+                                p.set_secondary_subtitle_pos(config.subtitle_secondary_pos);
+                            }
+                            let _ = config.save();
+                            ui.close();
+                        }
+                    }
+                }
+            });
+            menu_separator(ui);
+
             if menu_item(ui, &skin, "👁", "Show / Hide Subtitles", "Alt+H", false, false).clicked() {
                 if let Some(p) = player {
                     p.toggle_subtitles();
@@ -1099,6 +1159,7 @@ impl VortexMenu {
 
             if !stats.current_sub_text.is_empty() {
                 let clean_sub = stats.current_sub_text.replace('\n', " ").trim().to_string();
+                crate::ui::theme::VortexTheme::ensure_cjk_fonts_for_text(ui.ctx(), &clean_sub);
                 let short_sub = if clean_sub.chars().count() > 24 {
                     format!("{}...", clean_sub.chars().take(22).collect::<String>())
                 } else {
@@ -1134,58 +1195,6 @@ impl VortexMenu {
                         config.subtitle_search_engine = engine.to_string();
                         let _ = config.save();
                         ui.close();
-                    }
-                }
-            });
-            menu_separator(ui);
-
-            // Subtitle Track Selection
-            submenu_item(ui, &skin, "💬", "Select Subtitle Track", |ui| {
-                ui.set_min_width(160.0);
-                if stats.subtitle_tracks.is_empty() {
-                    ui.label(RichText::new("  (No subtitle tracks)").size(11.5).color(skin.text_muted));
-                } else {
-                    for track in &stats.subtitle_tracks {
-                        let is_sel = track.id == stats.selected_subtitle_track;
-                        if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, &track.title, "", is_sel, false).clicked() {
-                            if let Some(p) = player {
-                                p.set_subtitle_track(track.id);
-                            }
-                            ui.close();
-                        }
-                    }
-                }
-            });
-
-            // Secondary / Dual Subtitle Selection
-            submenu_item(ui, &skin, "💬", "Secondary / Dual Subtitle", |ui| {
-                ui.set_min_width(220.0);
-                let is_off = stats.selected_secondary_subtitle_track <= 0;
-                if menu_item(ui, &skin, if is_off { "✓" } else { " " }, "Off (Disable Secondary)", "", is_off, false).clicked() {
-                    config.secondary_subtitle_track = 0;
-                    if let Some(p) = player {
-                        p.set_secondary_subtitle_track(0);
-                    }
-                    let _ = config.save();
-                    ui.close();
-                }
-                if menu_item(ui, &skin, "📁", "Load Secondary Subtitle File...", "", false, false).clicked() {
-                    actions.load_secondary_subtitle = true;
-                    ui.close();
-                }
-                if !stats.subtitle_tracks.is_empty() {
-                    menu_separator(ui);
-                    for track in &stats.subtitle_tracks {
-                        let is_sel = track.id == stats.selected_secondary_subtitle_track;
-                        if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, &track.title, "", is_sel, false).clicked() {
-                            config.secondary_subtitle_track = track.id;
-                            if let Some(p) = player {
-                                p.set_secondary_subtitle_track(track.id);
-                                p.set_secondary_subtitle_pos(config.subtitle_secondary_pos);
-                            }
-                            let _ = config.save();
-                            ui.close();
-                        }
                     }
                 }
             });

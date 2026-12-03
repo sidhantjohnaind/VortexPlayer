@@ -831,7 +831,10 @@ impl PreferencesDialog {
                     egui::Layout::left_to_right(egui::Align::TOP),
                     |ui| {
                         // ── Modern Left-Aligned Navigation Rail ──────────────
-                        ui.allocate_ui(Vec2::new(224.0, available_h), |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(224.0, available_h),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
                             egui::Frame::new()
                                 .fill(skin.bg_panel)
                                 .stroke(Stroke::new(1.0, skin.border_dark))
@@ -971,7 +974,10 @@ impl PreferencesDialog {
 
                         // ── Right Detailed Content Area ─────────────────────────
                         let right_w = (ui.available_width() - 2.0).max(320.0);
-                        ui.allocate_ui(Vec2::new(right_w, available_h), |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(right_w, available_h),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
 
                             egui::ScrollArea::vertical()

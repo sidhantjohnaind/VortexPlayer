@@ -3468,6 +3468,13 @@ impl Player {
                 }
             }
 
+        if let Some(d) = get_double("audio-delay") {
+            stats.audio_delay = d;
+        }
+        if let Some(d) = get_double("sub-delay") {
+            stats.subtitle_delay = d;
+        }
+
         // Atomically publish updated snapshot to shared Mutex in < 1 microsecond
         if let Ok(mut lock) = stats_arc.lock() {
             *lock = stats.clone();

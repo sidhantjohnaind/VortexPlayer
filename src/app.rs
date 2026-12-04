@@ -1757,6 +1757,23 @@ impl VortexApp {
                 }
             }
 
+            if !wants_kb && input.modifiers.shift && input.modifiers.alt && !input.modifiers.ctrl && !input.modifiers.command {
+                if input.key_pressed(egui::Key::D) {
+                    let next = player.adjust_audio_delay(-0.5);
+                    self.config.audio_delay = next;
+                    let ms = (next * 1000.0).round() as i64;
+                    self.osd.show_audio_delay_change(ms, -500);
+                    ctx.request_repaint();
+                }
+                if input.key_pressed(egui::Key::F) {
+                    let next = player.adjust_audio_delay(0.5);
+                    self.config.audio_delay = next;
+                    let ms = (next * 1000.0).round() as i64;
+                    self.osd.show_audio_delay_change(ms, 500);
+                    ctx.request_repaint();
+                }
+            }
+
             // ── Shift Navigation & Audio/Video Adjustments ─────────────────────
             if input.modifiers.shift && !input.modifiers.ctrl && !input.modifiers.alt {
                 if input.key_pressed(egui::Key::A) {

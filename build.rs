@@ -2,15 +2,26 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rerun-if-changed=assets/icon.ico");
+        println!("cargo:rerun-if-changed=assets/icon_video.ico");
+        println!("cargo:rerun-if-changed=assets/icon_audio.ico");
+        println!("cargo:rerun-if-changed=assets/icon_playlist.ico");
         println!("cargo:rerun-if-changed=build.rs");
 
         let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-        let icon_path = std::path::Path::new(&manifest_dir).join("assets").join("icon.ico");
+        let assets_dir = std::path::Path::new(&manifest_dir).join("assets");
+        let icon_path = assets_dir.join("icon.ico");
 
-        let manifest_path = std::path::Path::new(&manifest_dir).join("assets").join("vortex.manifest");
+        let manifest_path = assets_dir.join("vortex.manifest");
         if icon_path.exists() {
             let out_dir = std::env::var("OUT_DIR").unwrap();
             let icon_str = icon_path.to_string_lossy().replace('\\', "/");
+            let mut icon_lines = format!("1 ICON \"{}\"\r\n", icon_str);
+            for (res_id, fname) in [(2, "icon_video.ico"), (3, "icon_audio.ico"), (4, "icon_playlist.ico")] {
+                let p = assets_dir.join(fname);
+                if p.exists() {
+                    icon_lines.push_str(&format!("{} ICON \"{}\"\r\n", res_id, p.to_string_lossy().replace('\\', "/")));
+                }
+            }
             let manifest_line = if manifest_path.exists() {
                 let m_str = manifest_path.to_string_lossy().replace('\\', "/");
                 format!("1 24 \"{}\"\r\n", m_str)
@@ -19,8 +30,8 @@ fn main() {
             };
 
             let rc_content = format!(
-                "1 ICON \"{}\"\r\n{}1 VERSIONINFO\r\nFILEVERSION 1,1,0,0\r\nPRODUCTVERSION 1,1,0,0\r\nBEGIN\r\n  BLOCK \"StringFileInfo\"\r\n  BEGIN\r\n    BLOCK \"040904B0\"\r\n    BEGIN\r\n      VALUE \"CompanyName\", \"Vortex Media\\0\"\r\n      VALUE \"FileDescription\", \"VortexPlayer - Modern Media Player\\0\"\r\n      VALUE \"FileVersion\", \"1.1.0.0\\0\"\r\n      VALUE \"InternalName\", \"VortexPlayer\\0\"\r\n      VALUE \"OriginalFilename\", \"vortex-player-egui.exe\\0\"\r\n      VALUE \"ProductName\", \"VortexPlayer\\0\"\r\n      VALUE \"ProductVersion\", \"1.1.0\\0\"\r\n    END\r\n  END\r\n  BLOCK \"VarFileInfo\"\r\n  BEGIN\r\n    VALUE \"Translation\", 0x0409, 0x04B0\r\n  END\r\nEND\r\n",
-                icon_str, manifest_line
+                "{}{}1 VERSIONINFO\r\nFILEVERSION 1,3,2,0\r\nPRODUCTVERSION 1,3,2,0\r\nBEGIN\r\n  BLOCK \"StringFileInfo\"\r\n  BEGIN\r\n    BLOCK \"040904B0\"\r\n    BEGIN\r\n      VALUE \"CompanyName\", \"Vortex Media\\0\"\r\n      VALUE \"FileDescription\", \"VortexPlayer - Modern Media Player\\0\"\r\n      VALUE \"FileVersion\", \"1.3.2.0\\0\"\r\n      VALUE \"InternalName\", \"VortexPlayer\\0\"\r\n      VALUE \"OriginalFilename\", \"vortex-player-egui.exe\\0\"\r\n      VALUE \"ProductName\", \"VortexPlayer\\0\"\r\n      VALUE \"ProductVersion\", \"1.3.2\\0\"\r\n    END\r\n  END\r\n  BLOCK \"VarFileInfo\"\r\n  BEGIN\r\n    VALUE \"Translation\", 0x0409, 0x04B0\r\n  END\r\nEND\r\n",
+                icon_lines, manifest_line
             );
 
             let rc_file = std::path::Path::new(&out_dir).join("vortex_res.rc");

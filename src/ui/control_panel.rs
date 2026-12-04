@@ -559,14 +559,20 @@ impl ControlPanel {
                                     let _ = config.save();
                                 }
 
+                                if ui.small_button("-500ms").clicked() {
+                                    config.audio_delay = player.adjust_audio_delay(-0.5);
+                                    let _ = config.save();
+                                }
                                 if ui.small_button("-50ms").clicked() {
-                                    config.audio_delay -= 0.05;
-                                    player.adjust_audio_delay(-0.05);
+                                    config.audio_delay = player.adjust_audio_delay(-0.05);
                                     let _ = config.save();
                                 }
                                 if ui.small_button("+50ms").clicked() {
-                                    config.audio_delay += 0.05;
-                                    player.adjust_audio_delay(0.05);
+                                    config.audio_delay = player.adjust_audio_delay(0.05);
+                                    let _ = config.save();
+                                }
+                                if ui.small_button("+500ms").clicked() {
+                                    config.audio_delay = player.adjust_audio_delay(0.5);
                                     let _ = config.save();
                                 }
                                 if ui.small_button("↺ 0s").clicked() {

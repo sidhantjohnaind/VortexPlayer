@@ -2180,6 +2180,22 @@ impl VortexMenu {
                 }
                 ui.close();
             }
+            if menu_item(ui, &skin, "🕒", "Audio Sync -500ms", "Shift+Alt+D", false, false).clicked() {
+                if let Some(p) = player {
+                    let next = p.adjust_audio_delay(-0.5);
+                    config.audio_delay = next;
+                    actions.audio_sync_delta = Some(-0.5);
+                }
+                ui.close();
+            }
+            if menu_item(ui, &skin, "🕒", "Audio Sync +500ms", "Shift+Alt+F", false, false).clicked() {
+                if let Some(p) = player {
+                    let next = p.adjust_audio_delay(0.5);
+                    config.audio_delay = next;
+                    actions.audio_sync_delta = Some(0.5);
+                }
+                ui.close();
+            }
             if menu_item(ui, &skin, "↺", "Reset Audio Sync (0.0s)", "Shift+\\", false, false).clicked() {
                 if let Some(p) = player {
                     let prev = p.stats().audio_delay;

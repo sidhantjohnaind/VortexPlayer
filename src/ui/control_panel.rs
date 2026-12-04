@@ -551,7 +551,8 @@ impl ControlPanel {
                                 ui.spacing_mut().slider_width = 190.0;
                                 let mut delay = config.audio_delay;
                                 let slider = ui.add(egui::Slider::new(&mut delay, -5.0..=5.0).suffix("s").show_value(false));
-                                ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{:+.2}s", config.audio_delay)).size(11.5).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary)));
+                                let audio_ms = (config.audio_delay * 1000.0).round() as i64;
+                                ui.add_sized([60.0, 20.0], egui::Label::new(RichText::new(format!("{:+} ms", audio_ms)).size(11.5).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary)));
 
                                 if slider.changed() {
                                     config.audio_delay = delay;
@@ -563,19 +564,19 @@ impl ControlPanel {
                                     config.audio_delay = player.adjust_audio_delay(-0.5);
                                     let _ = config.save();
                                 }
-                                if ui.small_button("-50ms").clicked() {
-                                    config.audio_delay = player.adjust_audio_delay(-0.05);
+                                if ui.small_button("-100ms").clicked() {
+                                    config.audio_delay = player.adjust_audio_delay(-0.1);
                                     let _ = config.save();
                                 }
-                                if ui.small_button("+50ms").clicked() {
-                                    config.audio_delay = player.adjust_audio_delay(0.05);
+                                if ui.small_button("+100ms").clicked() {
+                                    config.audio_delay = player.adjust_audio_delay(0.1);
                                     let _ = config.save();
                                 }
                                 if ui.small_button("+500ms").clicked() {
                                     config.audio_delay = player.adjust_audio_delay(0.5);
                                     let _ = config.save();
                                 }
-                                if ui.small_button("↺ 0s").clicked() {
+                                if ui.small_button("↺ 0ms").clicked() {
                                     config.audio_delay = 0.0;
                                     player.set_audio_delay(0.0);
                                     let _ = config.save();
@@ -770,25 +771,26 @@ impl ControlPanel {
                                 ui.spacing_mut().slider_width = 175.0;
                                 let mut delay = stats.subtitle_delay;
                                 let slider = ui.add(egui::Slider::new(&mut delay, -10.0..=10.0).suffix("s").show_value(false));
-                                ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{:+.2}s", stats.subtitle_delay)).size(11.5).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary)));
+                                let sub_ms = (stats.subtitle_delay * 1000.0).round() as i64;
+                                ui.add_sized([60.0, 20.0], egui::Label::new(RichText::new(format!("{:+} ms", sub_ms)).size(11.5).strong().color(crate::ui::theme::VortexTheme::current_skin().text_primary)));
 
                                 if slider.changed() {
                                     player.set_subtitle_delay(delay);
                                 }
 
-                                if ui.small_button("-0.5s").clicked() {
+                                if ui.small_button("-500ms").clicked() {
                                     player.adjust_subtitle_delay(-0.5);
                                 }
-                                if ui.small_button("-0.05s").clicked() {
-                                    player.adjust_subtitle_delay(-0.05);
+                                if ui.small_button("-100ms").clicked() {
+                                    player.adjust_subtitle_delay(-0.1);
                                 }
-                                if ui.small_button("+0.05s").clicked() {
-                                    player.adjust_subtitle_delay(0.05);
+                                if ui.small_button("+100ms").clicked() {
+                                    player.adjust_subtitle_delay(0.1);
                                 }
-                                if ui.small_button("+0.5s").clicked() {
+                                if ui.small_button("+500ms").clicked() {
                                     player.adjust_subtitle_delay(0.5);
                                 }
-                                if ui.small_button("↺ 0s").clicked() {
+                                if ui.small_button("↺ 0ms").clicked() {
                                     player.set_subtitle_delay(0.0);
                                 }
                             });

@@ -676,6 +676,27 @@ impl VortexApp {
         }
     }
 
+    fn record_external_media_file(&mut self, path: &std::path::Path, is_audio: bool) {
+        let video_path = match &self.player {
+            Ok(p) => p.stats().file_path,
+            Err(_) => return,
+        };
+        if video_path.is_empty() {
+            return;
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let mut pfc = self.config.get_per_file(&video_path).cloned().unwrap_or_default();
+        let list = if is_audio {
+            &mut pfc.external_audio_files
+        } else {
+            &mut pfc.external_subtitle_files
+        };
+        if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&path_str)) {
+            list.push(path_str);
+            self.config.save_per_file(&video_path, pfc);
+        }
+    }
+
     fn load_subtitle_file_into_player(player: &Player, sub: &std::path::Path, secondary: bool) {
         let resolved_path = if sub.to_string_lossy().ends_with(".smi") {
             if let Ok(srt) = SamiParser::load_sami_file_as_srt(sub) {
@@ -900,6 +921,7 @@ impl VortexApp {
                 self.playback_history.update_position(&stats.file_path, stats.time_pos, stats.duration);
                 self.config.last_played_file = Some(stats.file_path.clone());
 
+                let existing_pfc = self.config.get_per_file(&stats.file_path).cloned().unwrap_or_default();
                 let pfc = crate::config::PerFileConfig {
                     audio_track_id: if stats.selected_audio_track > 0 { Some(stats.selected_audio_track) } else { None },
                     subtitle_track_id: if stats.selected_subtitle_track > 0 { Some(stats.selected_subtitle_track) } else { None },
@@ -908,6 +930,8 @@ impl VortexApp {
                     subtitle_delay: Some(stats.subtitle_delay),
                     aspect_ratio: Some(stats.aspect_ratio.clone()),
                     resume_pos: Some(save_pos),
+                    external_audio_files: existing_pfc.external_audio_files,
+                    external_subtitle_files: existing_pfc.external_subtitle_files,
                 };
                 self.config.save_per_file(&stats.file_path, pfc);
             }
@@ -1160,10 +1184,12 @@ impl VortexApp {
                 self.subtitle_explorer.loaded_source.clear();
             }
 
-            // Load SAMI (.smi) external subtitles that require internal conversion to SRT
-            // (standard .srt, .ass, .vtt are already automatically discovered and loaded natively by libmpv)
+            // Load SAMI (.smi) external subtitles and any previously saved external audio/subtitle files
             let path_clone = path.clone();
             let player_clone = Arc::clone(player);
+            let saved_pfc = self.config.get_per_file(&path_str).cloned().unwrap_or_default();
+            let saved_ext_audio = saved_pfc.external_audio_files;
+            let saved_ext_subs = saved_pfc.external_subtitle_files;
             std::thread::spawn(move || {
                 let subs = scanner::find_associated_subtitles(&path_clone);
                 for s in subs {
@@ -1173,6 +1199,17 @@ impl VortexApp {
                             let _ = std::fs::write(&temp_srt, srt);
                             player_clone.load_external_subtitle(&temp_srt.to_string_lossy());
                         }
+                    }
+                }
+                for aud in saved_ext_audio {
+                    if std::path::Path::new(&aud).exists() {
+                        player_clone.load_external_audio(&aud);
+                    }
+                }
+                for sub in saved_ext_subs {
+                    let sub_path = std::path::Path::new(&sub);
+                    if sub_path.exists() {
+                        Self::load_subtitle_file_into_player(&player_clone, sub_path, false);
                     }
                 }
             });
@@ -1736,20 +1773,21 @@ impl VortexApp {
                     let next = player.adjust_audio_delay(-0.05);
                     self.config.audio_delay = next;
                     let ms = (next * 1000.0).round() as i64;
-                    self.osd.show_audio_delay(ms);
+                    self.osd.show_audio_delay_change(ms, -50);
                     ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::CloseBracket) {
                     let next = player.adjust_audio_delay(0.05);
                     self.config.audio_delay = next;
                     let ms = (next * 1000.0).round() as i64;
-                    self.osd.show_audio_delay(ms);
+                    self.osd.show_audio_delay_change(ms, 50);
                     ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::Backslash) {
+                    let prev_ms = (stats.audio_delay * 1000.0).round() as i64;
                     player.set_audio_delay(0.0);
                     self.config.audio_delay = 0.0;
-                    self.osd.show_audio_delay(0);
+                    self.osd.show_audio_delay_change(0, -prev_ms);
                     ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::P) && !wants_kb {
@@ -1943,17 +1981,18 @@ impl VortexApp {
                 }
                 if is_action_pressed(&input, &self.config, "sub_delay_faster") {
                     let next = player.adjust_subtitle_delay(-0.5);
-                    self.osd.show_sub_delay(next);
+                    self.osd.show_sub_delay_change(next, -0.5);
                     ctx.request_repaint();
                 }
                 if is_action_pressed(&input, &self.config, "sub_delay_slower") {
                     let next = player.adjust_subtitle_delay(0.5);
-                    self.osd.show_sub_delay(next);
+                    self.osd.show_sub_delay_change(next, 0.5);
                     ctx.request_repaint();
                 }
                 if is_action_pressed(&input, &self.config, "sub_delay_reset") {
+                    let prev = stats.subtitle_delay;
                     player.set_subtitle_delay(0.0);
-                    self.osd.show_sub_delay(0.0);
+                    self.osd.show_sub_delay_change(0.0, -prev);
                     ctx.request_repaint();
                 }
             }
@@ -1969,15 +2008,16 @@ impl VortexApp {
                 if !input.modifiers.shift {
                     if input.key_pressed(egui::Key::OpenBracket) {
                         let next = player.adjust_subtitle_delay(-0.05);
-                        self.osd.show_sub_delay(next);
+                        self.osd.show_sub_delay_change(next, -0.05);
                     }
                     if input.key_pressed(egui::Key::CloseBracket) {
                         let next = player.adjust_subtitle_delay(0.05);
-                        self.osd.show_sub_delay(next);
+                        self.osd.show_sub_delay_change(next, 0.05);
                     }
                     if input.key_pressed(egui::Key::Backslash) {
+                        let prev = stats.subtitle_delay;
                         player.set_subtitle_delay(0.0);
-                        self.osd.show_sub_delay(0.0);
+                        self.osd.show_sub_delay_change(0.0, -prev);
                     }
                 }
 
@@ -2044,12 +2084,12 @@ impl VortexApp {
                 if input.modifiers.shift {
                     if input.key_pressed(egui::Key::Period) {
                         let next = player.adjust_subtitle_delay(-0.1);
-                        self.osd.show_sub_delay(next);
+                        self.osd.show_sub_delay_change(next, -0.1);
                         ctx.request_repaint();
                     }
                     if input.key_pressed(egui::Key::Comma) {
                         let next = player.adjust_subtitle_delay(0.1);
-                        self.osd.show_sub_delay(next);
+                        self.osd.show_sub_delay_change(next, 0.1);
                         ctx.request_repaint();
                     }
                 }
@@ -2075,14 +2115,14 @@ impl VortexApp {
                         let next = player.adjust_audio_delay(-0.05);
                         self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
-                        self.osd.show_audio_delay(ms);
+                        self.osd.show_audio_delay_change(ms, -50);
                         ctx.request_repaint();
                     }
                     if input.key_pressed(egui::Key::F) {
                         let next = player.adjust_audio_delay(0.05);
                         self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
-                        self.osd.show_audio_delay(ms);
+                        self.osd.show_audio_delay_change(ms, 50);
                         ctx.request_repaint();
                     }
                 }
@@ -2230,6 +2270,7 @@ impl VortexApp {
                     self.subtitle_explorer.load_file(&path);
                     self.osd.show(format!("Loaded & Selected Subtitle: {}", path.file_name().unwrap_or_default().to_string_lossy()), 2000);
                 }
+                self.record_external_media_file(&path, false);
             } else if path.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case("lrc")) {
                 if self.lyrics_overlay.load_from_file(&path) {
                     self.osd.show(format!("Loaded Lyrics: {}", path.file_name().unwrap_or_default().to_string_lossy()), 2000);
@@ -2259,6 +2300,7 @@ impl VortexApp {
                             2000,
                         );
                     }
+                    self.record_external_media_file(&path, true);
                 } else {
                     self.open_media_file(path);
                 }
@@ -5338,7 +5380,7 @@ impl eframe::App for VortexApp {
                                     let delta_sub = if scroll_delta > 0.0 { 0.05 } else { -0.05 };
                                     let new_d = stats.subtitle_delay + delta_sub;
                                     player.set_subtitle_delay(new_d);
-                                    self.osd.show_sub_delay(new_d);
+                                    self.osd.show_sub_delay_change(new_d, delta_sub);
                                 }
                                 _ => {
                                     let delta_vol = if scroll_delta > 0.0 { 2.0 } else { -2.0 };
@@ -6087,6 +6129,7 @@ impl eframe::App for VortexApp {
                     p.load_external_subtitle(&sub_path.to_string_lossy());
                     self.osd.show(format!("Loaded: {}", sub_path.file_name().unwrap_or_default().to_string_lossy()), 2000);
                 }
+                self.record_external_media_file(&sub_path, false);
             }
         }
 
@@ -6619,6 +6662,7 @@ impl eframe::App for VortexApp {
                 close_menu = true;
             }
 
+            let mut pending_ext_record: Option<(PathBuf, bool)> = None;
             let area_resp = egui::Area::new(egui::Id::new("vortex_context_menu").with(self.menu_opened_frame))
                 .order(egui::Order::Tooltip)
                 .fixed_pos(menu_pos)
@@ -6726,6 +6770,7 @@ impl eframe::App for VortexApp {
                                     2000,
                                 );
                             }
+                            pending_ext_record = Some((aud, true));
                         }
                     }
                     if menu_actions.load_subtitle {
@@ -6735,6 +6780,7 @@ impl eframe::App for VortexApp {
                                 Self::load_subtitle_file_into_player(p, &sub, false);
                                 self.subtitle_explorer.load_file(&sub);
                             }
+                            pending_ext_record = Some((sub, false));
                         }
                     }
                     if menu_actions.load_secondary_subtitle {
@@ -6748,6 +6794,7 @@ impl eframe::App for VortexApp {
                                     2000,
                                 );
                             }
+                            pending_ext_record = Some((sub, false));
                         }
                     }
                     if menu_actions.toggle_playlist {
@@ -7002,9 +7049,16 @@ impl eframe::App for VortexApp {
                                 self.osd.show("📸 Snapshot saved to Pictures".to_string(), 1500);
                             }
                         }
-                        if menu_actions.sub_sync_changed {
+                        if let Some(delta) = menu_actions.sub_sync_delta {
                             if let Some(p) = player_opt {
-                                self.osd.show_sub_delay(p.stats().subtitle_delay);
+                                self.osd.show_sub_delay_change(p.stats().subtitle_delay, delta);
+                            }
+                        }
+                        if let Some(delta) = menu_actions.audio_sync_delta {
+                            if let Some(p) = player_opt {
+                                let total_ms = (p.stats().audio_delay * 1000.0).round() as i64;
+                                let delta_ms = (delta * 1000.0).round() as i64;
+                                self.osd.show_audio_delay_change(total_ms, delta_ms);
                             }
                         }
                         if let Some(p) = menu_actions.play_path {
@@ -7066,6 +7120,10 @@ impl eframe::App for VortexApp {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("vortex_context_menu_height"), main_menu_rect.height()));
             }
             self.active_popup_rects.push(main_menu_rect);
+
+            if let Some((path, is_audio)) = pending_ext_record {
+                self.record_external_media_file(&path, is_audio);
+            }
 
             if menu_toggle_fullscreen {
                 self.show_main_menu = false;
@@ -7594,6 +7652,7 @@ impl eframe::App for VortexApp {
                         .unwrap_or_else(|| "converted.srt".to_string());
                     self.osd.show(format!("Loaded converted subtitle: {}", fname), 2200);
                 }
+                self.record_external_media_file(&pending.path, false);
             }
         }
 

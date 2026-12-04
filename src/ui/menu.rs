@@ -82,7 +82,8 @@ pub struct MenuActions {
 
     pub take_screenshot: bool,
     pub play_path: Option<PathBuf>,
-    pub sub_sync_changed: bool,
+    pub sub_sync_delta: Option<f64>,
+    pub audio_sync_delta: Option<f64>,
     pub resize_window_factor: Option<f32>,
     pub center_window: bool,
     pub snap_aspect_ratio: bool,
@@ -1502,7 +1503,7 @@ impl VortexMenu {
                         let next = p.stats().subtitle_delay - 0.5;
                         p.set_subtitle_delay(next);
                     }
-                    actions.sub_sync_changed = true;
+                    actions.sub_sync_delta = Some(-0.5);
                     ui.close();
                 }
                 if menu_item(ui, &skin, "⏪", "Subtitle 0.5s Slower", "< / ,", false, false).clicked() {
@@ -1510,7 +1511,7 @@ impl VortexMenu {
                         let next = p.stats().subtitle_delay + 0.5;
                         p.set_subtitle_delay(next);
                     }
-                    actions.sub_sync_changed = true;
+                    actions.sub_sync_delta = Some(0.5);
                     ui.close();
                 }
                 if menu_item(ui, &skin, "⏩", "Subtitle 0.1s Faster", "Shift+>", false, false).clicked() {
@@ -1518,7 +1519,7 @@ impl VortexMenu {
                         let next = p.stats().subtitle_delay - 0.1;
                         p.set_subtitle_delay(next);
                     }
-                    actions.sub_sync_changed = true;
+                    actions.sub_sync_delta = Some(-0.1);
                     ui.close();
                 }
                 if menu_item(ui, &skin, "⏪", "Subtitle 0.1s Slower", "Shift+<", false, false).clicked() {
@@ -1526,15 +1527,19 @@ impl VortexMenu {
                         let next = p.stats().subtitle_delay + 0.1;
                         p.set_subtitle_delay(next);
                     }
-                    actions.sub_sync_changed = true;
+                    actions.sub_sync_delta = Some(0.1);
                     ui.close();
                 }
                 menu_separator(ui);
                 if menu_item(ui, &skin, "↺", "Reset Subtitle Sync (0.0s)", "/ (Slash)", false, false).clicked() {
-                    if let Some(p) = player {
+                    let prev = if let Some(p) = player {
+                        let cur = p.stats().subtitle_delay;
                         p.set_subtitle_delay(0.0);
-                    }
-                    actions.sub_sync_changed = true;
+                        cur
+                    } else {
+                        0.0
+                    };
+                    actions.sub_sync_delta = Some(-prev);
                     ui.close();
                 }
             });
@@ -2163,6 +2168,7 @@ impl VortexMenu {
                 if let Some(p) = player {
                     let next = p.adjust_audio_delay(-0.05);
                     config.audio_delay = next;
+                    actions.audio_sync_delta = Some(-0.05);
                 }
                 ui.close();
             }
@@ -2170,13 +2176,16 @@ impl VortexMenu {
                 if let Some(p) = player {
                     let next = p.adjust_audio_delay(0.05);
                     config.audio_delay = next;
+                    actions.audio_sync_delta = Some(0.05);
                 }
                 ui.close();
             }
             if menu_item(ui, &skin, "↺", "Reset Audio Sync (0.0s)", "Shift+\\", false, false).clicked() {
                 if let Some(p) = player {
+                    let prev = p.stats().audio_delay;
                     p.set_audio_delay(0.0);
                     config.audio_delay = 0.0;
+                    actions.audio_sync_delta = Some(-prev);
                 }
                 ui.close();
             }

@@ -127,8 +127,10 @@ impl SleepTimerEngine {
             PlaybackCompletionAction::SleepPc => {
                 #[cfg(windows)]
                 {
+                    use std::os::windows::process::CommandExt;
                     let _ = std::process::Command::new("rundll32.exe")
                         .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                        .creation_flags(0x08000000)
                         .spawn();
                 }
                 #[cfg(not(windows))]
@@ -139,7 +141,11 @@ impl SleepTimerEngine {
             PlaybackCompletionAction::HibernatePc => {
                 #[cfg(windows)]
                 {
-                    let _ = std::process::Command::new("shutdown.exe").args(["/h"]).spawn();
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("shutdown.exe")
+                        .args(["/h"])
+                        .creation_flags(0x08000000)
+                        .spawn();
                 }
                 #[cfg(not(windows))]
                 {
@@ -149,7 +155,11 @@ impl SleepTimerEngine {
             PlaybackCompletionAction::ShutdownPc => {
                 #[cfg(windows)]
                 {
-                    let _ = std::process::Command::new("shutdown.exe").args(["/s", "/t", "30"]).spawn();
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("shutdown.exe")
+                        .args(["/s", "/t", "30"])
+                        .creation_flags(0x08000000)
+                        .spawn();
                 }
                 #[cfg(not(windows))]
                 {

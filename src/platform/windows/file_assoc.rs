@@ -119,11 +119,11 @@ unsafe fn delete_hkcu_value(subkey: &str, value_name: &str) {
     }
 }
 
-fn register_progid(prog_id: &str, description: &str, exe_str: &str) -> Result<(), String> {
+fn register_progid(prog_id: &str, description: &str, exe_str: &str, icon_index: u32) -> Result<(), String> {
     let base = format!("Software\\Classes\\{}", prog_id);
     unsafe {
         set_hkcu_sz(&base, None, description)?;
-        set_hkcu_sz(&format!("{}\\DefaultIcon", base), None, &format!("\"{}\",0", exe_str))?;
+        set_hkcu_sz(&format!("{}\\DefaultIcon", base), None, &format!("\"{}\",{}", exe_str, icon_index))?;
         set_hkcu_sz(
             &format!("{}\\shell\\open\\command", base),
             None,
@@ -161,8 +161,8 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
     }
 
     let mut count = 0usize;
-    let register_group = |prog_id: &str, desc: &str, exts: &[&str], count: &mut usize| -> Result<(), String> {
-        register_progid(prog_id, desc, &exe_str)?;
+    let register_group = |prog_id: &str, desc: &str, exts: &[&str], icon_index: u32, count: &mut usize| -> Result<(), String> {
+        register_progid(prog_id, desc, &exe_str, icon_index)?;
         for &ext in exts {
             unsafe {
                 let open_with = format!("Software\\Classes\\{}\\OpenWithProgids", ext);
@@ -180,18 +180,18 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
 
     match category {
         AssocCategory::Video => {
-            register_group("VortexPlayer.Video", "VortexPlayer Video File", VIDEO_EXTENSIONS, &mut count)?;
+            register_group("VortexPlayer.Video", "VortexPlayer Video File", VIDEO_EXTENSIONS, 1, &mut count)?;
         }
         AssocCategory::Audio => {
-            register_group("VortexPlayer.Audio", "VortexPlayer Audio File", AUDIO_EXTENSIONS, &mut count)?;
+            register_group("VortexPlayer.Audio", "VortexPlayer Audio File", AUDIO_EXTENSIONS, 2, &mut count)?;
         }
         AssocCategory::Playlists => {
-            register_group("VortexPlayer.Playlist", "VortexPlayer Playlist", PLAYLIST_EXTENSIONS, &mut count)?;
+            register_group("VortexPlayer.Playlist", "VortexPlayer Playlist", PLAYLIST_EXTENSIONS, 3, &mut count)?;
         }
         AssocCategory::All => {
-            register_group("VortexPlayer.Video", "VortexPlayer Video File", VIDEO_EXTENSIONS, &mut count)?;
-            register_group("VortexPlayer.Audio", "VortexPlayer Audio File", AUDIO_EXTENSIONS, &mut count)?;
-            register_group("VortexPlayer.Playlist", "VortexPlayer Playlist", PLAYLIST_EXTENSIONS, &mut count)?;
+            register_group("VortexPlayer.Video", "VortexPlayer Video File", VIDEO_EXTENSIONS, 1, &mut count)?;
+            register_group("VortexPlayer.Audio", "VortexPlayer Audio File", AUDIO_EXTENSIONS, 2, &mut count)?;
+            register_group("VortexPlayer.Playlist", "VortexPlayer Playlist", PLAYLIST_EXTENSIONS, 3, &mut count)?;
         }
     }
 

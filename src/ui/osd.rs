@@ -109,11 +109,10 @@ impl OsdEngine {
 
     pub fn show_sub_delay(&mut self, delay_secs: f64) {
         let delay_ms = (delay_secs * 1000.0).round() as i64;
-        let sign = if delay_secs > 0.0001 { "+" } else { "" };
-        let status_str = if delay_ms.abs() < 5 {
-            "Subtitle Sync: 0.00s (Default / Synced)".to_string()
+        let status_str = if delay_ms == 0 {
+            "Subtitle Sync: 0 ms (Synced)".to_string()
         } else {
-            format!("Subtitle Sync: {}{:.3} s ({}{:+0} ms)", sign, delay_secs, sign, delay_ms)
+            format!("Subtitle Sync: {:+} ms", delay_ms)
         };
         self.show(status_str, 1500);
     }
@@ -128,20 +127,21 @@ impl OsdEngine {
         } else {
             "0 ms".to_string()
         };
-        let status_str = if total_ms.abs() < 5 {
-            format!("Subtitle Sync: 0.000 s (0 ms) [{}]", delta_str)
+        let total_str = if total_ms == 0 {
+            "0 ms".to_string()
         } else {
-            let sign = if total_secs > 0.0001 { "+" } else { "" };
-            format!(
-                "Subtitle Sync: {}{:.3} s ({:+} ms) [{}]",
-                sign, total_secs, total_ms, delta_str
-            )
+            format!("{:+} ms", total_ms)
         };
-        self.show(status_str, 1500);
+        self.show(format!("Subtitle Sync: {} ({})", total_str, delta_str), 1500);
     }
 
     pub fn show_audio_delay(&mut self, delay_ms: i64) {
-        self.show(format!("Audio Sync: {:+0} ms", delay_ms), 1200);
+        let total_str = if delay_ms == 0 {
+            "0 ms".to_string()
+        } else {
+            format!("{:+} ms", delay_ms)
+        };
+        self.show(format!("Audio Sync: {}", total_str), 1200);
     }
 
     pub fn show_audio_delay_change(&mut self, total_ms: i64, delta_ms: i64) {
@@ -152,7 +152,12 @@ impl OsdEngine {
         } else {
             "0 ms".to_string()
         };
-        self.show(format!("Audio Sync: {:+0} ms ({})", total_ms, delta_str), 1200);
+        let total_str = if total_ms == 0 {
+            "0 ms".to_string()
+        } else {
+            format!("{:+} ms", total_ms)
+        };
+        self.show(format!("Audio Sync: {} ({})", total_str, delta_str), 1200);
     }
 
     pub fn show_pan_scan(&mut self, zoom: f64, preset: &str) {

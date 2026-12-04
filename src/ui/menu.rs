@@ -1494,11 +1494,10 @@ impl VortexMenu {
             menu_separator(ui);
             submenu_item(ui, &skin, "⏱", "Subtitle Sync / Delay", |ui| {
                 ui.set_min_width(175.0);
-                let cur_delay = stats.subtitle_delay;
-                let cur_ms = (cur_delay * 1000.0).round() as i64;
-                ui.label(RichText::new(format!("Current Sync: {:+0} ms ({:+.2}s)", cur_ms, cur_delay)).size(11.5).color(skin.text_muted));
+                let cur_ms = (stats.subtitle_delay * 1000.0).round() as i64;
+                ui.label(RichText::new(format!("Current Sync: {:+} ms", cur_ms)).size(11.5).color(skin.text_muted));
                 menu_separator(ui);
-                if menu_item(ui, &skin, "⏩", "Subtitle 0.5s Faster", "> / .", false, false).clicked() {
+                if menu_item(ui, &skin, "⏩", "Subtitle -500 ms (Faster)", "> / .", false, false).clicked() {
                     if let Some(p) = player {
                         let next = p.stats().subtitle_delay - 0.5;
                         p.set_subtitle_delay(next);
@@ -1506,7 +1505,7 @@ impl VortexMenu {
                     actions.sub_sync_delta = Some(-0.5);
                     ui.close();
                 }
-                if menu_item(ui, &skin, "⏪", "Subtitle 0.5s Slower", "< / ,", false, false).clicked() {
+                if menu_item(ui, &skin, "⏪", "Subtitle +500 ms (Slower)", "< / ,", false, false).clicked() {
                     if let Some(p) = player {
                         let next = p.stats().subtitle_delay + 0.5;
                         p.set_subtitle_delay(next);
@@ -1514,7 +1513,7 @@ impl VortexMenu {
                     actions.sub_sync_delta = Some(0.5);
                     ui.close();
                 }
-                if menu_item(ui, &skin, "⏩", "Subtitle 0.1s Faster", "Shift+>", false, false).clicked() {
+                if menu_item(ui, &skin, "⏩", "Subtitle -100 ms (Faster)", "Shift+>", false, false).clicked() {
                     if let Some(p) = player {
                         let next = p.stats().subtitle_delay - 0.1;
                         p.set_subtitle_delay(next);
@@ -1522,7 +1521,7 @@ impl VortexMenu {
                     actions.sub_sync_delta = Some(-0.1);
                     ui.close();
                 }
-                if menu_item(ui, &skin, "⏪", "Subtitle 0.1s Slower", "Shift+<", false, false).clicked() {
+                if menu_item(ui, &skin, "⏪", "Subtitle +100 ms (Slower)", "Shift+<", false, false).clicked() {
                     if let Some(p) = player {
                         let next = p.stats().subtitle_delay + 0.1;
                         p.set_subtitle_delay(next);
@@ -1531,7 +1530,7 @@ impl VortexMenu {
                     ui.close();
                 }
                 menu_separator(ui);
-                if menu_item(ui, &skin, "↺", "Reset Subtitle Sync (0.0s)", "/ (Slash)", false, false).clicked() {
+                if menu_item(ui, &skin, "↺", "Reset Subtitle Sync (0 ms)", "/ (Slash)", false, false).clicked() {
                     let prev = if let Some(p) = player {
                         let cur = p.stats().subtitle_delay;
                         p.set_subtitle_delay(0.0);
@@ -2161,26 +2160,25 @@ impl VortexMenu {
                 }
                 ui.close();
             }
-            let cur_a_delay = stats.audio_delay;
-            let cur_a_ms = (cur_a_delay * 1000.0).round() as i64;
-            ui.label(RichText::new(format!("Audio Sync: {:+} ms ({:+.2}s)", cur_a_ms, cur_a_delay)).size(11.0).color(skin.text_muted));
-            if menu_item(ui, &skin, "🕒", "Audio Sync -50ms", "Shift+D", false, false).clicked() {
+            let cur_a_ms = (stats.audio_delay * 1000.0).round() as i64;
+            ui.label(RichText::new(format!("Audio Sync: {:+} ms", cur_a_ms)).size(11.0).color(skin.text_muted));
+            if menu_item(ui, &skin, "🕒", "Audio Sync -100 ms", "Shift+D", false, false).clicked() {
                 if let Some(p) = player {
-                    let next = p.adjust_audio_delay(-0.05);
+                    let next = p.adjust_audio_delay(-0.1);
                     config.audio_delay = next;
-                    actions.audio_sync_delta = Some(-0.05);
+                    actions.audio_sync_delta = Some(-0.1);
                 }
                 ui.close();
             }
-            if menu_item(ui, &skin, "🕒", "Audio Sync +50ms", "Shift+F", false, false).clicked() {
+            if menu_item(ui, &skin, "🕒", "Audio Sync +100 ms", "Shift+F", false, false).clicked() {
                 if let Some(p) = player {
-                    let next = p.adjust_audio_delay(0.05);
+                    let next = p.adjust_audio_delay(0.1);
                     config.audio_delay = next;
-                    actions.audio_sync_delta = Some(0.05);
+                    actions.audio_sync_delta = Some(0.1);
                 }
                 ui.close();
             }
-            if menu_item(ui, &skin, "🕒", "Audio Sync -500ms", "Shift+Alt+D", false, false).clicked() {
+            if menu_item(ui, &skin, "🕒", "Audio Sync -500 ms", "Shift+Alt+D", false, false).clicked() {
                 if let Some(p) = player {
                     let next = p.adjust_audio_delay(-0.5);
                     config.audio_delay = next;
@@ -2188,7 +2186,7 @@ impl VortexMenu {
                 }
                 ui.close();
             }
-            if menu_item(ui, &skin, "🕒", "Audio Sync +500ms", "Shift+Alt+F", false, false).clicked() {
+            if menu_item(ui, &skin, "🕒", "Audio Sync +500 ms", "Shift+Alt+F", false, false).clicked() {
                 if let Some(p) = player {
                     let next = p.adjust_audio_delay(0.5);
                     config.audio_delay = next;
@@ -2196,7 +2194,7 @@ impl VortexMenu {
                 }
                 ui.close();
             }
-            if menu_item(ui, &skin, "↺", "Reset Audio Sync (0.0s)", "Shift+\\", false, false).clicked() {
+            if menu_item(ui, &skin, "↺", "Reset Audio Sync (0 ms)", "Shift+\\", false, false).clicked() {
                 if let Some(p) = player {
                     let prev = p.stats().audio_delay;
                     p.set_audio_delay(0.0);

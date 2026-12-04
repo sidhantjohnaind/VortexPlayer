@@ -1787,17 +1787,17 @@ impl VortexApp {
                     self.osd.show(msg.to_string(), 1500);
                 }
                 if input.key_pressed(egui::Key::OpenBracket) {
-                    let next = player.adjust_audio_delay(-0.05);
+                    let next = player.adjust_audio_delay(-0.1);
                     self.config.audio_delay = next;
                     let ms = (next * 1000.0).round() as i64;
-                    self.osd.show_audio_delay_change(ms, -50);
+                    self.osd.show_audio_delay_change(ms, -100);
                     ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::CloseBracket) {
-                    let next = player.adjust_audio_delay(0.05);
+                    let next = player.adjust_audio_delay(0.1);
                     self.config.audio_delay = next;
                     let ms = (next * 1000.0).round() as i64;
-                    self.osd.show_audio_delay_change(ms, 50);
+                    self.osd.show_audio_delay_change(ms, 100);
                     ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::Backslash) {
@@ -2024,12 +2024,12 @@ impl VortexApp {
                 // Subtitle Sync: [ (Faster -0.05s), ] (Slower +0.05s), \ (Reset 0.0s)
                 if !input.modifiers.shift {
                     if input.key_pressed(egui::Key::OpenBracket) {
-                        let next = player.adjust_subtitle_delay(-0.05);
-                        self.osd.show_sub_delay_change(next, -0.05);
+                        let next = player.adjust_subtitle_delay(-0.1);
+                        self.osd.show_sub_delay_change(next, -0.1);
                     }
                     if input.key_pressed(egui::Key::CloseBracket) {
-                        let next = player.adjust_subtitle_delay(0.05);
-                        self.osd.show_sub_delay_change(next, 0.05);
+                        let next = player.adjust_subtitle_delay(0.1);
+                        self.osd.show_sub_delay_change(next, 0.1);
                     }
                     if input.key_pressed(egui::Key::Backslash) {
                         let prev = stats.subtitle_delay;
@@ -2125,21 +2125,21 @@ impl VortexApp {
                 }
 
                 // Audio Delay Shortcuts:
-                // Shift+D : Audio Sync -50ms
-                // Shift+F : Audio Sync +50ms
+                // Shift+D : Audio Sync -100ms
+                // Shift+F : Audio Sync +100ms
                 if input.modifiers.shift && !input.modifiers.ctrl && !input.modifiers.alt {
                     if input.key_pressed(egui::Key::D) {
-                        let next = player.adjust_audio_delay(-0.05);
+                        let next = player.adjust_audio_delay(-0.1);
                         self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
-                        self.osd.show_audio_delay_change(ms, -50);
+                        self.osd.show_audio_delay_change(ms, -100);
                         ctx.request_repaint();
                     }
                     if input.key_pressed(egui::Key::F) {
-                        let next = player.adjust_audio_delay(0.05);
+                        let next = player.adjust_audio_delay(0.1);
                         self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
-                        self.osd.show_audio_delay_change(ms, 50);
+                        self.osd.show_audio_delay_change(ms, 100);
                         ctx.request_repaint();
                     }
                 }
@@ -5394,7 +5394,7 @@ impl eframe::App for VortexApp {
                                     self.osd.show_speed(new_spd);
                                 }
                                 "SubtitleDelay" => {
-                                    let delta_sub = if scroll_delta > 0.0 { 0.05 } else { -0.05 };
+                                    let delta_sub = if scroll_delta > 0.0 { 0.1 } else { -0.1 };
                                     let new_d = stats.subtitle_delay + delta_sub;
                                     player.set_subtitle_delay(new_d);
                                     self.osd.show_sub_delay_change(new_d, delta_sub);

@@ -1328,8 +1328,8 @@ impl VortexApp {
             }
             let is_fullscreen_key = !wants_kb && (
                 crate::ui::shortcuts_dialog::is_action_pressed(&input, &self.config, "toggle_fullscreen")
-                    || (input.key_pressed(egui::Key::Enter) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command)
-                    || (input.key_pressed(egui::Key::F) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command)
+                    || (input.key_pressed(egui::Key::Enter) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command && !input.modifiers.shift)
+                    || (input.key_pressed(egui::Key::F) && !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command && !input.modifiers.shift)
             );
             if is_fullscreen_key {
                 toggle_fullscreen_requested = true;
@@ -1722,17 +1722,6 @@ impl VortexApp {
 
             // ── Shift Navigation & Audio/Video Adjustments ─────────────────────
             if input.modifiers.shift && !input.modifiers.ctrl && !input.modifiers.alt {
-                if input.key_pressed(egui::Key::D) {
-                    self.config.video_deband = !self.config.video_deband;
-                    let mut fx = crate::engine::VideoEffectsConfig::default();
-                    fx.deband = self.config.video_deband;
-                    fx.flip_horizontal = self.config.video_flip_horizontal;
-                    fx.flip_vertical = self.config.video_flip_vertical;
-                    fx.lut_file = self.config.lut_file.clone();
-                    player.set_video_filter(&fx.build_video_filter_string());
-                    let state = if self.config.video_deband { "ON" } else { "OFF" };
-                    self.osd.show(format!("Deband Filter: {}", state), 1200);
-                }
                 if input.key_pressed(egui::Key::A) {
                     snap_aspect_ratio_requested = true;
                 }
@@ -1744,18 +1733,24 @@ impl VortexApp {
                     self.osd.show(msg.to_string(), 1500);
                 }
                 if input.key_pressed(egui::Key::OpenBracket) {
-                    player.adjust_audio_delay(-0.05);
-                    let ms = (stats.audio_delay * 1000.0).round() as i64;
+                    let next = player.adjust_audio_delay(-0.05);
+                    self.config.audio_delay = next;
+                    let ms = (next * 1000.0).round() as i64;
                     self.osd.show_audio_delay(ms);
+                    ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::CloseBracket) {
-                    player.adjust_audio_delay(0.05);
-                    let ms = (stats.audio_delay * 1000.0).round() as i64;
+                    let next = player.adjust_audio_delay(0.05);
+                    self.config.audio_delay = next;
+                    let ms = (next * 1000.0).round() as i64;
                     self.osd.show_audio_delay(ms);
+                    ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::Backslash) {
                     player.set_audio_delay(0.0);
+                    self.config.audio_delay = 0.0;
                     self.osd.show_audio_delay(0);
+                    ctx.request_repaint();
                 }
                 if input.key_pressed(egui::Key::P) && !wants_kb {
                     self.bookmark_mgr.add_bookmark(stats.time_pos, Some(format!("[SKIP] Marker at {}", format_time(stats.time_pos))));
@@ -2059,21 +2054,36 @@ impl VortexApp {
                     }
                 }
 
+                // Ctrl+Alt+D: Toggle Deband Filter
+                if input.key_pressed(egui::Key::D) && input.modifiers.alt && input.modifiers.command {
+                    self.config.video_deband = !self.config.video_deband;
+                    let mut fx = crate::engine::VideoEffectsConfig::default();
+                    fx.deband = self.config.video_deband;
+                    fx.flip_horizontal = self.config.video_flip_horizontal;
+                    fx.flip_vertical = self.config.video_flip_vertical;
+                    fx.lut_file = self.config.lut_file.clone();
+                    player.set_video_filter(&fx.build_video_filter_string());
+                    let state = if self.config.video_deband { "ON" } else { "OFF" };
+                    self.osd.show(format!("Deband Filter: {}", state), 1200);
+                }
+
                 // Audio Delay Shortcuts:
                 // Shift+D : Audio Sync -50ms
                 // Shift+F : Audio Sync +50ms
                 if input.modifiers.shift && !input.modifiers.ctrl && !input.modifiers.alt {
                     if input.key_pressed(egui::Key::D) {
-                        player.adjust_audio_delay(-0.05);
-                        let next = stats.audio_delay;
+                        let next = player.adjust_audio_delay(-0.05);
+                        self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
                         self.osd.show_audio_delay(ms);
+                        ctx.request_repaint();
                     }
                     if input.key_pressed(egui::Key::F) {
-                        player.adjust_audio_delay(0.05);
-                        let next = stats.audio_delay;
+                        let next = player.adjust_audio_delay(0.05);
+                        self.config.audio_delay = next;
                         let ms = (next * 1000.0).round() as i64;
                         self.osd.show_audio_delay(ms);
+                        ctx.request_repaint();
                     }
                 }
 
@@ -2207,6 +2217,7 @@ impl VortexApp {
                 self.open_folder(path);
             } else if is_subtitle_file(&path) {
                 if let Ok(ref player) = self.player {
+                    player.set_property_string("sub-visibility", "yes");
                     if path.to_string_lossy().ends_with(".smi") {
                         if let Ok(srt) = SamiParser::load_sami_file_as_srt(&path) {
                             let temp_srt = std::env::temp_dir().join("vortex_drag_smi.srt");
@@ -2217,14 +2228,40 @@ impl VortexApp {
                         player.load_external_subtitle(&path.to_string_lossy());
                     }
                     self.subtitle_explorer.load_file(&path);
-                    self.osd.show(format!("Loaded subtitle: {}", path.file_name().unwrap_or_default().to_string_lossy()), 2000);
+                    self.osd.show(format!("Loaded & Selected Subtitle: {}", path.file_name().unwrap_or_default().to_string_lossy()), 2000);
                 }
             } else if path.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case("lrc")) {
                 if self.lyrics_overlay.load_from_file(&path) {
                     self.osd.show(format!("Loaded Lyrics: {}", path.file_name().unwrap_or_default().to_string_lossy()), 2000);
                 }
             } else if is_media_file(&path) {
-                self.open_media_file(path);
+                let is_audio_ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map_or(false, |e| {
+                        crate::platform::AUDIO_EXTENSIONS
+                            .iter()
+                            .any(|ext| ext.trim_start_matches('.').eq_ignore_ascii_case(e))
+                    });
+                let has_active_video = self
+                    .player
+                    .as_ref()
+                    .ok()
+                    .map_or(false, |p| {
+                        let s = p.stats();
+                        !s.is_idle && s.video_width > 0
+                    });
+                if is_audio_ext && has_active_video {
+                    if let Ok(ref player) = self.player {
+                        player.load_external_audio(&path.to_string_lossy());
+                        self.osd.show(
+                            format!("Loaded & Selected Audio: {}", path.file_name().unwrap_or_default().to_string_lossy()),
+                            2000,
+                        );
+                    }
+                } else {
+                    self.open_media_file(path);
+                }
             }
         }
     }
@@ -6966,8 +7003,8 @@ impl eframe::App for VortexApp {
                             }
                         }
                         if menu_actions.sub_sync_changed {
-                            if player_opt.is_some() {
-                                self.osd.show_sub_delay(stats.subtitle_delay);
+                            if let Some(p) = player_opt {
+                                self.osd.show_sub_delay(p.stats().subtitle_delay);
                             }
                         }
                         if let Some(p) = menu_actions.play_path {

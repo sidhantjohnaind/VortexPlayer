@@ -71,8 +71,13 @@ impl UpdateDialog {
                 "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $r = Invoke-RestMethod -Uri '{}' -Headers @{{'User-Agent'='VortexPlayer-Updater'}}; $r | ConvertTo-Json -Depth 4",
                 url
             );
-            let output = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &cmd_str])
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &cmd_str]);
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let output = cmd
                 .output()
                 .map_err(|e| format!("Network request failed: {}", e))?;
 

@@ -118,8 +118,41 @@ impl OsdEngine {
         self.show(status_str, 1500);
     }
 
+    pub fn show_sub_delay_change(&mut self, total_secs: f64, delta_secs: f64) {
+        let total_ms = (total_secs * 1000.0).round() as i64;
+        let delta_ms = (delta_secs * 1000.0).round() as i64;
+        let delta_str = if delta_ms > 0 {
+            format!("+{} ms", delta_ms)
+        } else if delta_ms < 0 {
+            format!("{} ms", delta_ms)
+        } else {
+            "0 ms".to_string()
+        };
+        let status_str = if total_ms.abs() < 5 {
+            format!("Subtitle Sync: 0.000 s (0 ms) [{}]", delta_str)
+        } else {
+            let sign = if total_secs > 0.0001 { "+" } else { "" };
+            format!(
+                "Subtitle Sync: {}{:.3} s ({:+} ms) [{}]",
+                sign, total_secs, total_ms, delta_str
+            )
+        };
+        self.show(status_str, 1500);
+    }
+
     pub fn show_audio_delay(&mut self, delay_ms: i64) {
         self.show(format!("Audio Sync: {:+0} ms", delay_ms), 1200);
+    }
+
+    pub fn show_audio_delay_change(&mut self, total_ms: i64, delta_ms: i64) {
+        let delta_str = if delta_ms > 0 {
+            format!("+{} ms", delta_ms)
+        } else if delta_ms < 0 {
+            format!("{} ms", delta_ms)
+        } else {
+            "0 ms".to_string()
+        };
+        self.show(format!("Audio Sync: {:+0} ms ({})", total_ms, delta_str), 1200);
     }
 
     pub fn show_pan_scan(&mut self, zoom: f64, preset: &str) {

@@ -167,6 +167,10 @@ pub struct PerFileConfig {
     pub subtitle_delay: Option<f64>,
     pub aspect_ratio: Option<String>,
     pub resume_pos: Option<f64>,
+    #[serde(default)]
+    pub external_audio_files: Vec<String>,
+    #[serde(default)]
+    pub external_subtitle_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

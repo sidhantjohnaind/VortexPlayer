@@ -2156,15 +2156,27 @@ impl VortexMenu {
                 }
                 ui.close();
             }
+            let cur_a_delay = stats.audio_delay;
+            let cur_a_ms = (cur_a_delay * 1000.0).round() as i64;
+            ui.label(RichText::new(format!("Audio Sync: {:+} ms ({:+.2}s)", cur_a_ms, cur_a_delay)).size(11.0).color(skin.text_muted));
             if menu_item(ui, &skin, "🕒", "Audio Sync -50ms", "Shift+D", false, false).clicked() {
                 if let Some(p) = player {
-                    p.adjust_audio_delay(-0.05);
+                    let next = p.adjust_audio_delay(-0.05);
+                    config.audio_delay = next;
                 }
                 ui.close();
             }
             if menu_item(ui, &skin, "🕒", "Audio Sync +50ms", "Shift+F", false, false).clicked() {
                 if let Some(p) = player {
-                    p.adjust_audio_delay(0.05);
+                    let next = p.adjust_audio_delay(0.05);
+                    config.audio_delay = next;
+                }
+                ui.close();
+            }
+            if menu_item(ui, &skin, "↺", "Reset Audio Sync (0.0s)", "Shift+\\", false, false).clicked() {
+                if let Some(p) = player {
+                    p.set_audio_delay(0.0);
+                    config.audio_delay = 0.0;
                 }
                 ui.close();
             }

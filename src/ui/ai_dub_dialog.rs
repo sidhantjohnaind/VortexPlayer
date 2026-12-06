@@ -135,6 +135,73 @@ pub const KOKORO_VOICES: &[(&str, &str)] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslationEngine {
+    GoogleTranslateOnline,
+    OfflineWhisperToEnglish,
+    OfflineOllamaLlm,
+}
+
+impl TranslationEngine {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GoogleTranslateOnline => "Google Translate (Online, Any Language)",
+            Self::OfflineWhisperToEnglish => "Offline Whisper Translate (Any → English, No Internet)",
+            Self::OfflineOllamaLlm => "Offline Local LLM (Ollama / LM Studio)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VocalSeparationMode {
+    DuckWholeAudio,
+    CenterVocalCancel,
+    DemucsCli,
+}
+
+impl VocalSeparationMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DuckWholeAudio => "Duck Whole Original Audio",
+            Self::CenterVocalCancel => "Built-in Center Vocal Reducer (Keep Stereo Music/SFX)",
+            Self::DemucsCli => "Demucs Stem Separator (Strip Vocals, Keep Music/SFX)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ModelDownloadState {
+    pub is_downloading: bool,
+    pub progress_frac: f32,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatterboxVariant {
+    Standard,
+    Turbo,
+    Nano,
+}
+
+impl ChatterboxVariant {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard (Chatterbox 500M)",
+            Self::Turbo => "Turbo (Chatterbox-Turbo 350M, Fast)",
+            Self::Nano => "Nano (Chatterbox-Nano, Lightweight)",
+        }
+    }
+
+    pub fn model_id(self) -> &'static str {
+        match self {
+            Self::Standard => "chatterbox",
+            Self::Turbo => "chatterbox-turbo",
+            Self::Nano => "chatterbox-nano",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TtsEngine {
     EdgeNeural,
     Kokoro82M,
@@ -168,6 +235,8 @@ pub struct DetectedTools {
     pub whisper_py_exe: Option<PathBuf>,
     pub has_faster_whisper: bool,
     pub has_openai_whisper: bool,
+    pub has_kokoro_onnx: bool,
+    pub demucs_exe: Option<PathBuf>,
 }
 
 impl DetectedTools {
@@ -178,6 +247,9 @@ impl DetectedTools {
         };
         out.whisper_cli_exe = find_executable("whisper-cli", &[]);
         out.whisper_py_exe = find_executable("whisper", &[]);
+        out.demucs_exe = find_executable("demucs", &[
+            r"D:\Portable\WPy64-313130\python\Scripts\demucs.exe",
+        ]);
         out.python_exe = find_executable("python", &[
             r"D:\Portable\WPy64-313130\python\python.exe",
         ]);
@@ -186,13 +258,14 @@ impl DetectedTools {
             if let Ok(output) = silent_cmd(py)
                 .args([
                     "-c",
-                    "import importlib.util as u; print(','.join([m for m in ('faster_whisper','whisper') if u.find_spec(m) is not None]))",
+                    "import importlib.util as u; print(','.join([m for m in ('faster_whisper','whisper','kokoro_onnx') if u.find_spec(m) is not None]))",
                 ])
                 .output()
             {
                 let txt = String::from_utf8_lossy(&output.stdout);
                 out.has_faster_whisper = txt.contains("faster_whisper");
                 out.has_openai_whisper = txt.contains("whisper");
+                out.has_kokoro_onnx = txt.contains("kokoro_onnx");
             }
         }
         out
@@ -248,9 +321,18 @@ pub struct AiDubDialog {
     pub kokoro_endpoint: String,
     pub kokoro_voice: String,
     pub chatterbox_endpoint: String,
+    pub chatterbox_variant: ChatterboxVariant,
     pub chatterbox_ref_audio: Option<PathBuf>,
     pub chatterbox_exaggeration: f32,
     pub chatterbox_cfg_weight: f32,
+    pub auto_clone_per_cue: bool,
+    pub enable_multi_speaker_voices: bool,
+    pub secondary_tts_voice: String,
+    pub translation_engine: TranslationEngine,
+    pub ollama_endpoint: String,
+    pub ollama_model: String,
+    pub vocal_sep_mode: VocalSeparationMode,
+    pub live_lookahead_mode: bool,
     pub auto_fit_cue_timing: bool,
     pub mix_with_original_audio: bool,
     pub original_bg_volume: f32,
@@ -265,6 +347,7 @@ pub struct AiDubDialog {
     pub tta_output_path: Option<PathBuf>,
 
     pub detected_tools: DetectedTools,
+    pub model_download: Arc<Mutex<ModelDownloadState>>,
     pub progress: Arc<Mutex<AiDubProgress>>,
     pub cancel_flag: Arc<AtomicBool>,
     pub pending_load_sub: Option<PathBuf>,
@@ -309,9 +392,18 @@ impl AiDubDialog {
             kokoro_endpoint: "http://127.0.0.1:8880/v1/audio/speech".to_string(),
             kokoro_voice: "af_heart".to_string(),
             chatterbox_endpoint: "http://127.0.0.1:8004/v1/audio/speech".to_string(),
+            chatterbox_variant: ChatterboxVariant::Turbo,
             chatterbox_ref_audio: None,
             chatterbox_exaggeration: 0.5,
             chatterbox_cfg_weight: 0.5,
+            auto_clone_per_cue: false,
+            enable_multi_speaker_voices: false,
+            secondary_tts_voice: "en-US-AvaNeural".to_string(),
+            translation_engine: TranslationEngine::GoogleTranslateOnline,
+            ollama_endpoint: "http://127.0.0.1:11434/api/chat".to_string(),
+            ollama_model: "qwen2.5:7b".to_string(),
+            vocal_sep_mode: VocalSeparationMode::CenterVocalCancel,
+            live_lookahead_mode: false,
             auto_fit_cue_timing: true,
             mix_with_original_audio: true,
             original_bg_volume: 0.22,
@@ -323,6 +415,7 @@ impl AiDubDialog {
             tta_translated_preview: String::new(),
             tta_output_path: None,
             detected_tools: DetectedTools::default(),
+            model_download: Arc::new(Mutex::new(ModelDownloadState::default())),
             progress: Arc::new(Mutex::new(AiDubProgress::default())),
             cancel_flag: Arc::new(AtomicBool::new(false)),
             pending_load_sub: None,
@@ -468,6 +561,10 @@ impl AiDubDialog {
                     };
                     ui.label(RichText::new(stt_txt).size(10.5).color(stt_col));
                 });
+                ui.add_space(4.0);
+
+                // In-App Offline Model Downloader (%LOCALAPPDATA%\VortexPlayer\models\)
+                self.render_model_manager(ui, ctx);
                 ui.add_space(6.0);
 
                 match self.active_tab {
@@ -826,6 +923,23 @@ impl AiDubDialog {
                         ui.end_row();
                     }
                     TtsEngine::Chatterbox => {
+                        ui.label(RichText::new("Chatterbox Model:").size(11.5).color(skin.text_secondary));
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("ai_dub_cb_variant")
+                                .selected_text(self.chatterbox_variant.label())
+                                .width(235.0)
+                                .show_ui(ui, |ui| {
+                                    for v in [
+                                        ChatterboxVariant::Turbo,
+                                        ChatterboxVariant::Nano,
+                                        ChatterboxVariant::Standard,
+                                    ] {
+                                        ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
+                                    }
+                                });
+                        });
+                        ui.end_row();
+
                         ui.label(RichText::new("Chatterbox URL:").size(11.5).color(skin.text_secondary));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.chatterbox_endpoint)
@@ -857,11 +971,83 @@ impl AiDubDialog {
                                     self.chatterbox_ref_audio = None;
                                 }
                             });
+                            ui.checkbox(&mut self.auto_clone_per_cue, "Auto-extract per-cue/speaker reference clip from original audio");
                         });
                         ui.end_row();
                     }
                     TtsEngine::WindowsSapi => {}
                 }
+
+                // Translation Engine & Multi-Speaker Options
+                ui.label(RichText::new("Translation:").size(11.5).color(skin.text_secondary));
+                ui.vertical(|ui| {
+                    egui::ComboBox::from_id_salt("ai_dub_trans_engine")
+                        .selected_text(self.translation_engine.label())
+                        .width(340.0)
+                        .show_ui(ui, |ui| {
+                            for te in [
+                                TranslationEngine::GoogleTranslateOnline,
+                                TranslationEngine::OfflineWhisperToEnglish,
+                                TranslationEngine::OfflineOllamaLlm,
+                            ] {
+                                ui.selectable_value(&mut self.translation_engine, te, te.label());
+                            }
+                        });
+                    if self.translation_engine == TranslationEngine::OfflineOllamaLlm {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.ollama_endpoint).desired_width(225.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.ollama_model).desired_width(105.0));
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.enable_multi_speaker_voices, "Multi-speaker voices ([SPEAKER_00]/[SPEAKER_01])");
+                    });
+                    if self.enable_multi_speaker_voices && self.tts_engine == TtsEngine::EdgeNeural {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Speaker 2:").size(10.5).color(skin.text_muted));
+                            let v2_lbl = NEURAL_VOICES
+                                .iter()
+                                .find(|(_, id, _)| *id == self.secondary_tts_voice)
+                                .map(|(_, _, lbl)| *lbl)
+                                .unwrap_or(&self.secondary_tts_voice);
+                            egui::ComboBox::from_id_salt("ai_dub_sec_voice")
+                                .selected_text(v2_lbl)
+                                .width(230.0)
+                                .show_ui(ui, |ui| {
+                                    for &(_, id, label) in NEURAL_VOICES {
+                                        ui.selectable_value(&mut self.secondary_tts_voice, id.to_string(), label);
+                                    }
+                                });
+                        });
+                    }
+                });
+                ui.end_row();
+
+                // Background / Vocal Separation
+                ui.label(RichText::new("Vocal / Music:").size(11.5).color(skin.text_secondary));
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.mix_with_original_audio, "Keep Music/SFX");
+                        if self.mix_with_original_audio {
+                            egui::ComboBox::from_id_salt("ai_dub_vocal_sep")
+                                .selected_text(self.vocal_sep_mode.label())
+                                .width(230.0)
+                                .show_ui(ui, |ui| {
+                                    for vm in [
+                                        VocalSeparationMode::CenterVocalCancel,
+                                        VocalSeparationMode::DuckWholeAudio,
+                                        VocalSeparationMode::DemucsCli,
+                                    ] {
+                                        ui.selectable_value(&mut self.vocal_sep_mode, vm, vm.label());
+                                    }
+                                });
+                        }
+                    });
+                    if self.mix_with_original_audio {
+                        ui.add(egui::Slider::new(&mut self.original_bg_volume, 0.05..=0.60).text("BG Volume"));
+                    }
+                });
+                ui.end_row();
 
                 // Output options
                 ui.label(RichText::new("Outputs:").size(11.5).color(skin.text_secondary));
@@ -871,14 +1057,9 @@ impl AiDubDialog {
                         ui.checkbox(&mut self.generate_dubbed_audio, "Generate Dubbed Audio (.wav)");
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.mix_with_original_audio, "Keep Background Audio (Ducking)");
-                        if self.mix_with_original_audio {
-                            ui.add(egui::Slider::new(&mut self.original_bg_volume, 0.05..=0.60).text("BG"));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.auto_fit_cue_timing, "Auto-fit speech to cue timing");
-                        ui.checkbox(&mut self.auto_load_into_player, "Auto-load into player");
+                        ui.checkbox(&mut self.live_lookahead_mode, "Live Lookahead (25s around playhead)");
+                        ui.checkbox(&mut self.auto_fit_cue_timing, "Auto-fit cue timing");
+                        ui.checkbox(&mut self.auto_load_into_player, "Auto-load");
                     });
                 });
                 ui.end_row();
@@ -908,6 +1089,7 @@ impl AiDubDialog {
                                     None
                                 }
                             }),
+                            stats.time_pos,
                             explorer_cues.to_vec(),
                             player,
                         );
@@ -986,6 +1168,19 @@ impl AiDubDialog {
                             ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
                         }
                     });
+            } else if self.tts_engine == TtsEngine::Chatterbox {
+                egui::ComboBox::from_id_salt("tta_cb_variant")
+                    .selected_text(self.chatterbox_variant.label())
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for v in [
+                            ChatterboxVariant::Turbo,
+                            ChatterboxVariant::Nano,
+                            ChatterboxVariant::Standard,
+                        ] {
+                            ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
+                        }
+                    });
             } else if self.tts_engine == TtsEngine::EdgeNeural {
                 let voice_lbl = NEURAL_VOICES
                     .iter()
@@ -1051,6 +1246,7 @@ impl AiDubDialog {
             kokoro_endpoint: self.kokoro_endpoint.trim().to_string(),
             kokoro_voice: self.kokoro_voice.clone(),
             chatterbox_endpoint: self.chatterbox_endpoint.trim().to_string(),
+            chatterbox_variant: self.chatterbox_variant,
             chatterbox_ref_audio: self.chatterbox_ref_audio.clone(),
             chatterbox_exaggeration: self.chatterbox_exaggeration,
             chatterbox_cfg_weight: self.chatterbox_cfg_weight,
@@ -1118,11 +1314,114 @@ impl AiDubDialog {
         });
     }
 
+    fn render_model_manager(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let skin = VortexTheme::current_skin();
+        let base_dir = models_base_dir();
+        let whisper_bin = base_dir.join("whisper").join(format!("ggml-{}.bin", self.whisper_model));
+        let kokoro_onnx = base_dir.join("kokoro").join("kokoro-v1.0.onnx");
+        let kokoro_voices = base_dir.join("kokoro").join("voices-v1.0.bin");
+
+        let (dl_active, dl_frac, dl_status, dl_err) = {
+            let d = self.model_download.lock().unwrap();
+            (d.is_downloading, d.progress_frac, d.status.clone(), d.error.clone())
+        };
+
+        egui::CollapsingHeader::new(
+            RichText::new(format!("📦 Offline AI Models ({})", base_dir.display()))
+                .size(11.0)
+                .color(skin.text_secondary),
+        )
+        .default_open(!self.detected_tools.has_any_local_whisper() && !whisper_bin.exists())
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let w_ok = whisper_bin.exists();
+                let w_lbl = if w_ok {
+                    format!("✓ Whisper '{}' Ready", self.whisper_model)
+                } else {
+                    format!("⬇ Download Whisper '{}' (GGML)", self.whisper_model)
+                };
+                if w_ok {
+                    ui.label(RichText::new(w_lbl).size(10.5).color(Color32::from_rgb(80, 220, 140)));
+                } else if ui.add_enabled(!dl_active, egui::Button::new(w_lbl)).clicked() {
+                    let url = format!(
+                        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{}.bin",
+                        self.whisper_model
+                    );
+                    self.start_model_download(ctx.clone(), vec![(url, whisper_bin.clone())], format!("Whisper {}", self.whisper_model));
+                }
+
+                ui.add_space(8.0);
+                let k_ok = kokoro_onnx.exists() && kokoro_voices.exists();
+                let k_lbl = if k_ok {
+                    "✓ Kokoro-82M ONNX Ready".to_string()
+                } else {
+                    "⬇ Download Kokoro-82M ONNX (~310 MB)".to_string()
+                };
+                if k_ok {
+                    ui.label(RichText::new(k_lbl).size(10.5).color(Color32::from_rgb(80, 220, 140)));
+                } else if ui.add_enabled(!dl_active, egui::Button::new(k_lbl)).clicked() {
+                    let files = vec![
+                        (
+                            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx".to_string(),
+                            kokoro_onnx.clone(),
+                        ),
+                        (
+                            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin".to_string(),
+                            kokoro_voices.clone(),
+                        ),
+                    ];
+                    self.start_model_download(ctx.clone(), files, "Kokoro-82M ONNX".to_string());
+                }
+            });
+
+            if dl_active {
+                ui.add(egui::ProgressBar::new(dl_frac.clamp(0.0, 1.0)).text(dl_status).animate(true));
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            } else if !dl_status.is_empty() {
+                ui.label(RichText::new(dl_status).size(10.5).color(Color32::from_rgb(165, 220, 255)));
+            }
+            if let Some(err) = dl_err {
+                ui.label(RichText::new(format!("Download Error: {}", err)).size(10.5).color(Color32::from_rgb(255, 110, 110)));
+            }
+        });
+    }
+
+    fn start_model_download(&self, egui_ctx: egui::Context, items: Vec<(String, PathBuf)>, label: String) {
+        let dl_arc = Arc::clone(&self.model_download);
+        {
+            let mut d = dl_arc.lock().unwrap();
+            *d = ModelDownloadState {
+                is_downloading: true,
+                progress_frac: 0.02,
+                status: format!("Downloading {}...", label),
+                error: None,
+            };
+        }
+        std::thread::spawn(move || {
+            let total_items = items.len().max(1);
+            for (idx, (url, dest)) in items.into_iter().enumerate() {
+                if let Err(e) = download_url_to_file(&url, &dest, &dl_arc, idx, total_items, &egui_ctx) {
+                    let mut d = dl_arc.lock().unwrap();
+                    d.is_downloading = false;
+                    d.error = Some(e);
+                    egui_ctx.request_repaint();
+                    return;
+                }
+            }
+            let mut d = dl_arc.lock().unwrap();
+            d.is_downloading = false;
+            d.progress_frac = 1.0;
+            d.status = format!("{} downloaded to {}", label, models_base_dir().display());
+            egui_ctx.request_repaint();
+        });
+    }
+
     fn start_video_pipeline(
         &mut self,
         egui_ctx: egui::Context,
         media_path: PathBuf,
         aid: Option<i64>,
+        playhead_sec: f64,
         explorer_cues: Vec<(f64, f64, String)>,
         _player: Option<&Player>,
     ) {
@@ -1147,11 +1446,20 @@ impl AiDubDialog {
             kokoro_endpoint: self.kokoro_endpoint.trim().to_string(),
             kokoro_voice: self.kokoro_voice.clone(),
             chatterbox_endpoint: self.chatterbox_endpoint.trim().to_string(),
+            chatterbox_variant: self.chatterbox_variant,
             chatterbox_ref_audio: self.chatterbox_ref_audio.clone(),
             chatterbox_exaggeration: self.chatterbox_exaggeration,
             chatterbox_cfg_weight: self.chatterbox_cfg_weight,
             python_exe: self.detected_tools.python_exe.clone(),
         };
+        let auto_clone_per_cue = self.auto_clone_per_cue;
+        let multi_speaker = self.enable_multi_speaker_voices;
+        let sec_voice = self.secondary_tts_voice.clone();
+        let trans_engine = self.translation_engine;
+        let ollama_endpoint = self.ollama_endpoint.trim().to_string();
+        let ollama_model = self.ollama_model.trim().to_string();
+        let vocal_sep_mode = self.vocal_sep_mode;
+        let live_lookahead = self.live_lookahead_mode;
         let auto_fit = self.auto_fit_cue_timing;
         let mix_orig = self.mix_with_original_audio;
         let bg_vol = self.original_bg_volume;
@@ -1226,8 +1534,17 @@ impl AiDubDialog {
                     egui_ctx.request_repaint();
 
                     let raw_srt_path = work_dir.join("transcribed.srt");
+                    let whisper_translate_en =
+                        trans_engine == TranslationEngine::OfflineWhisperToEnglish && target_lang == "en";
                     let stt_res = if stt_engine == SttEngine::AutoLocalWhisper {
-                        transcribe_local_whisper(&tools, &wav_16k, &source_lang, &whisper_model, &raw_srt_path)
+                        transcribe_local_whisper(
+                            &tools,
+                            &wav_16k,
+                            &source_lang,
+                            &whisper_model,
+                            whisper_translate_en,
+                            &raw_srt_path,
+                        )
                     } else {
                         transcribe_cloud_whisper(&api_endpoint, &api_key, &api_model, &wav_16k, &source_lang, &raw_srt_path)
                     };
@@ -1255,8 +1572,11 @@ impl AiDubDialog {
             }
 
             // ── Step 2: Translate Subtitles to Target Language ───────────────────
-            let need_translate = source_lang != target_lang;
-            let final_cues: Vec<(f64, f64, String)> = if need_translate {
+            let already_translated_by_whisper = stt_engine == SttEngine::AutoLocalWhisper
+                && trans_engine == TranslationEngine::OfflineWhisperToEnglish
+                && target_lang == "en";
+            let need_translate = source_lang != target_lang && !already_translated_by_whisper;
+            let final_cues_full: Vec<(f64, f64, String)> = if need_translate {
                 if let Ok(mut p) = progress_arc.lock() {
                     p.progress_frac = 0.40;
                     p.push_log(format!("Step 3/4: Translating {} cues to '{}'...", source_cues.len(), target_lang));
@@ -1281,7 +1601,15 @@ impl AiDubDialog {
                         end += 1;
                     }
                     let chunk = &source_cues[i..end];
-                    match SubtitleConvertDialog::translate_batch(chunk, &target_lang) {
+                    let batch_res = match trans_engine {
+                        TranslationEngine::OfflineOllamaLlm => {
+                            translate_batch_ollama(&ollama_endpoint, &ollama_model, chunk, &target_lang)
+                        }
+                        TranslationEngine::GoogleTranslateOnline | TranslationEngine::OfflineWhisperToEnglish => {
+                            SubtitleConvertDialog::translate_batch(chunk, &target_lang)
+                        }
+                    };
+                    match batch_res {
                         Ok(texts) => {
                             for (idx, (s, e, orig)) in chunk.iter().enumerate() {
                                 let txt = texts.get(idx).cloned().unwrap_or_else(|| orig.clone());
@@ -1304,10 +1632,25 @@ impl AiDubDialog {
                 source_cues
             };
 
+            let final_cues: Vec<(f64, f64, String)> = if live_lookahead {
+                let win_start = (playhead_sec - 1.0).max(0.0);
+                let win_end = win_start + 26.0;
+                if let Ok(mut p) = progress_arc.lock() {
+                    p.push_log(format!("Live Lookahead: dubbing 25s window ({:.1}s .. {:.1}s)", win_start, win_end));
+                }
+                final_cues_full
+                    .iter()
+                    .filter(|(s, e, _)| *e >= win_start && *s <= win_end)
+                    .cloned()
+                    .collect()
+            } else {
+                final_cues_full.clone()
+            };
+
             let mut out_sub_path = None;
             if gen_sub {
                 let sub_file = parent_dir.join(format!("{}.{}.srt", stem, target_lang));
-                let srt_str = SubtitleConvertDialog::serialize_cues_to_srt(&final_cues);
+                let srt_str = SubtitleConvertDialog::serialize_cues_to_srt(&final_cues_full);
                 if let Err(e) = std::fs::write(&sub_file, srt_str) {
                     fail_progress(&progress_arc, &egui_ctx, format!("Failed to write subtitle file: {}", e));
                     return;
@@ -1323,8 +1666,44 @@ impl AiDubDialog {
             // ── Step 3: Natural TTS Synthesis + Time-Aligned Audio Mix ───────────
             let mut out_aud_path = None;
             if gen_aud {
+                // Extract original 48kHz stereo audio upfront if needed for mixing OR per-cue voice cloning
+                let need_orig_48k = mix_orig || (tts_engine == TtsEngine::Chatterbox && auto_clone_per_cue);
+                let orig_48k_path = work_dir.join("orig_48k.wav");
+                let base_samples = if need_orig_48k {
+                    if let Ok(mut p) = progress_arc.lock() {
+                        p.progress_frac = 0.56;
+                        p.push_log("Extracting 48kHz stereo audio for background/cloning...");
+                    }
+                    egui_ctx.request_repaint();
+                    if let Err(e) = Player::extract_audio_to_wav(&media_path, aid, 48000, false, &orig_48k_path, &cancel_arc) {
+                        fail_progress(&progress_arc, &egui_ctx, format!("Audio extraction failed: {}", e));
+                        return;
+                    }
+                    if mix_orig && vocal_sep_mode == VocalSeparationMode::DemucsCli {
+                        if let Ok(mut p) = progress_arc.lock() {
+                            p.push_log("Running Demucs vocal separation (keeping music/SFX)...");
+                        }
+                        egui_ctx.request_repaint();
+                        match run_demucs_no_vocals(&tools, &orig_48k_path, &work_dir) {
+                            Ok(nv_path) => read_wav_pcm16(&nv_path).ok().map(|(_, _, s)| s),
+                            Err(e) => {
+                                if let Ok(mut p) = progress_arc.lock() {
+                                    p.push_log(format!("Demucs unavailable ({}); using Center Vocal Reducer.", e));
+                                }
+                                read_wav_pcm16(&orig_48k_path).ok().map(|(_, _, s)| s)
+                            }
+                        }
+                    } else if mix_orig {
+                        read_wav_pcm16(&orig_48k_path).ok().map(|(_, _, s)| s)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
                 if let Ok(mut p) = progress_arc.lock() {
-                    p.progress_frac = 0.58;
+                    p.progress_frac = 0.60;
                     p.push_log(format!("Step 4/4: Synthesizing natural speech for {} cues...", final_cues.len()));
                 }
                 egui_ctx.request_repaint();
@@ -1336,12 +1715,25 @@ impl AiDubDialog {
                         fail_progress(&progress_arc, &egui_ctx, "Cancelled.");
                         return;
                     }
-                    let clean_txt = text.replace('\n', " ").trim().to_string();
+                    let (speaker_idx, spoken_body) = parse_speaker_tag(text);
+                    let clean_txt = spoken_body.replace('\n', " ").trim().to_string();
                     if clean_txt.is_empty() {
                         continue;
                     }
+
+                    let mut cue_opts = tts_opts.clone();
+                    if multi_speaker && speaker_idx % 2 == 1 && tts_engine == TtsEngine::EdgeNeural {
+                        cue_opts.voice = sec_voice.clone();
+                    }
+                    if tts_engine == TtsEngine::Chatterbox && auto_clone_per_cue && orig_48k_path.exists() {
+                        let ref_clip = work_dir.join(format!("ref_cue_{}.wav", idx));
+                        if extract_wav_segment_pcm16(&orig_48k_path, *start_s, (*end_s).max(*start_s + 2.5), &ref_clip).is_ok() {
+                            cue_opts.chatterbox_ref_audio = Some(ref_clip);
+                        }
+                    }
+
                     let clip_raw = work_dir.join(format!("cue_{}.{}", idx, tts_engine.output_ext()));
-                    if let Err(e) = synthesize_speech_clip(&clean_txt, tts_engine, &tts_opts, &clip_raw) {
+                    if let Err(e) = synthesize_speech_clip(&clean_txt, tts_engine, &cue_opts, &clip_raw) {
                         fail_progress(&progress_arc, &egui_ctx, format!("TTS failed on cue {}: {}", idx + 1, e));
                         return;
                     }
@@ -1357,44 +1749,24 @@ impl AiDubDialog {
                     }
 
                     if let Ok(mut p) = progress_arc.lock() {
-                        p.progress_frac = 0.58 + 0.30 * ((idx + 1) as f32 / total_cues as f32);
+                        p.progress_frac = 0.60 + 0.32 * ((idx + 1) as f32 / total_cues as f32);
                         p.status = format!("Synthesized cue {} / {}...", idx + 1, total_cues);
                     }
                     egui_ctx.request_repaint();
                 }
 
-                // Extract original 48kHz stereo background if mixing is enabled
-                let base_samples = if mix_orig {
-                    if let Ok(mut p) = progress_arc.lock() {
-                        p.progress_frac = 0.90;
-                        p.push_log("Mixing dubbed voices with ducked original audio...");
-                    }
-                    egui_ctx.request_repaint();
-                    let orig_48k = work_dir.join("orig_48k.wav");
-                    if let Err(e) = Player::extract_audio_to_wav(&media_path, aid, 48000, false, &orig_48k, &cancel_arc) {
-                        fail_progress(&progress_arc, &egui_ctx, format!("Background extraction failed: {}", e));
-                        return;
-                    }
-                    match read_wav_pcm16(&orig_48k) {
-                        Ok((_sr, _ch, s)) => Some(s),
-                        Err(e) => {
-                            fail_progress(&progress_arc, &egui_ctx, e);
-                            return;
-                        }
-                    }
-                } else {
-                    None
-                };
-
-                let mixed = mix_cues_into_stereo_wav(
+                let apply_center_cancel = mix_orig && vocal_sep_mode == VocalSeparationMode::CenterVocalCancel;
+                let mixed = mix_cues_into_stereo_wav_with_mode(
                     base_samples,
                     &synthesized_clips,
                     48000,
                     if mix_orig { bg_vol } else { 0.0 },
                     auto_fit,
+                    apply_center_cancel,
                 );
 
-                let dub_file = parent_dir.join(format!("{}.{}.dub.wav", stem, target_lang));
+                let suffix = if live_lookahead { "live_dub.wav" } else { "dub.wav" };
+                let dub_file = parent_dir.join(format!("{}.{}.{}", stem, target_lang, suffix));
                 if let Err(e) = write_wav_pcm16(&dub_file, 48000, 2, &mixed) {
                     fail_progress(&progress_arc, &egui_ctx, format!("Failed to write dubbed WAV: {}", e));
                     return;
@@ -1465,19 +1837,188 @@ fn find_executable(name: &str, extra_candidates: &[&str]) -> Option<PathBuf> {
     None
 }
 
+fn models_base_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("VortexPlayer")
+        .join("models")
+}
+
+fn download_url_to_file(
+    url: &str,
+    dest: &Path,
+    dl_arc: &Arc<Mutex<ModelDownloadState>>,
+    item_idx: usize,
+    total_items: usize,
+    egui_ctx: &egui::Context,
+) -> Result<(), String> {
+    use std::io::Read;
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = dest.with_extension("part");
+    let mut resp = ureq::get(url)
+        .call()
+        .map_err(|e| format!("GET {} failed: {}", url, e))?;
+    let total_bytes = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut reader = resp.body_mut().as_reader();
+    let mut out = std::fs::File::create(&tmp).map_err(|e| format!("Create file failed: {}", e))?;
+    let mut buf = [0u8; 65536];
+    let mut downloaded = 0u64;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("Download read error: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| format!("Write error: {}", e))?;
+        downloaded += n as u64;
+        if let Ok(mut d) = dl_arc.lock() {
+            let item_frac = if total_bytes > 0 {
+                (downloaded as f32 / total_bytes as f32).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            d.progress_frac = (item_idx as f32 + item_frac) / total_items as f32;
+            d.status = format!(
+                "Downloading {} ({:.1} MB)...",
+                dest.file_name().unwrap_or_default().to_string_lossy(),
+                downloaded as f64 / (1024.0 * 1024.0)
+            );
+        }
+        egui_ctx.request_repaint();
+    }
+    drop(out);
+    let _ = std::fs::rename(&tmp, dest);
+    Ok(())
+}
+
+/// Parses optional speaker prefix like `[SPEAKER_01] Hello` or `SPEAKER_02: Hello`.
+pub fn parse_speaker_tag(text: &str) -> (usize, &str) {
+    let trimmed = text.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("[SPEAKER_") {
+        if let Some(end) = rest.find(']') {
+            if let Ok(id) = rest[..end].trim().parse::<usize>() {
+                return (id, rest[end + 1..].trim_start());
+            }
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("SPEAKER_") {
+        if let Some(end) = rest.find(':') {
+            if let Ok(id) = rest[..end].trim().parse::<usize>() {
+                return (id, rest[end + 1..].trim_start());
+            }
+        }
+    }
+    (0, text)
+}
+
+fn translate_batch_ollama(
+    endpoint: &str,
+    model: &str,
+    cues: &[(f64, f64, String)],
+    target_lang: &str,
+) -> Result<Vec<String>, String> {
+    let joined = cues
+        .iter()
+        .enumerate()
+        .map(|(i, (_, _, t))| format!("[{}] {}", i + 1, t.replace('\n', " ")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let prompt = format!(
+        "Translate each numbered line below into language '{}'. Keep the exact `[N]` prefix and line count, with no extra commentary:\n\n{}",
+        target_lang, joined
+    );
+    let payload = serde_json::json!({
+        "model": model,
+        "stream": false,
+        "messages": [{"role": "user", "content": prompt}]
+    });
+    let mut resp = ureq::post(endpoint)
+        .header("Content-Type", "application/json")
+        .send_json(&payload)
+        .map_err(|e| format!("Ollama request failed ({}): {}", endpoint, e))?;
+    let json: serde_json::Value = serde_json::from_str(
+        &resp.body_mut().read_to_string().map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("Invalid Ollama JSON: {}", e))?;
+    let content = json["message"]["content"]
+        .as_str()
+        .or_else(|| json["choices"][0]["message"]["content"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut out: Vec<String> = cues.iter().map(|(_, _, t)| t.clone()).collect();
+    for line in content.lines() {
+        let lt = line.trim();
+        if let Some(rest) = lt.strip_prefix('[') {
+            if let Some(end) = rest.find(']') {
+                if let Ok(idx) = rest[..end].trim().parse::<usize>() {
+                    if idx >= 1 && idx <= out.len() {
+                        let clean = rest[end + 1..].trim();
+                        if !clean.is_empty() {
+                            out[idx - 1] = clean.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn run_demucs_no_vocals(tools: &DetectedTools, wav_path: &Path, work_dir: &Path) -> Result<PathBuf, String> {
+    let out_dir = work_dir.join("demucs_out");
+    let mut cmd = if let Some(ref exe) = tools.demucs_exe {
+        silent_cmd(exe)
+    } else if let Some(ref py) = tools.python_exe {
+        let mut c = silent_cmd(py);
+        c.args(["-m", "demucs"]);
+        c
+    } else {
+        return Err("demucs not installed".to_string());
+    };
+    let out = cmd
+        .args(["--two-stems=vocals", "-o"])
+        .arg(&out_dir)
+        .arg(wav_path)
+        .output()
+        .map_err(|e| format!("demucs spawn failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!("demucs failed: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    let stem = wav_path.file_stem().unwrap_or_default().to_string_lossy();
+    let candidate = out_dir.join("htdemucs").join(&*stem).join("no_vocals.wav");
+    if candidate.exists() {
+        return Ok(candidate);
+    }
+    Err("demucs no_vocals.wav not found".to_string())
+}
+
 fn transcribe_local_whisper(
     tools: &DetectedTools,
     wav_path: &Path,
     source_lang: &str,
     model: &str,
+    translate_to_en: bool,
     out_srt: &Path,
 ) -> Result<String, String> {
     let out_dir = out_srt.parent().unwrap_or_else(|| Path::new("."));
+    let ggml_path = models_base_dir().join("whisper").join(format!("ggml-{}.bin", model));
     if let Some(ref wcli) = tools.whisper_cli_exe {
         let mut cmd = silent_cmd(wcli);
         cmd.arg("-f").arg(wav_path).arg("-osrt").arg("-of").arg(out_srt.with_extension(""));
+        if ggml_path.exists() {
+            cmd.arg("-m").arg(&ggml_path);
+        }
         if source_lang != "auto" {
             cmd.arg("-l").arg(source_lang);
+        }
+        if translate_to_en {
+            cmd.arg("-tr");
         }
         let out = cmd.output().map_err(|e| format!("whisper-cli failed: {}", e))?;
         if out.status.success() && out_srt.exists() {
@@ -1488,12 +2029,13 @@ fn transcribe_local_whisper(
     if let Some(ref py) = tools.python_exe {
         if tools.has_faster_whisper {
             let lang_arg = if source_lang == "auto" { "None" } else { source_lang };
+            let task_arg = if translate_to_en { "translate" } else { "transcribe" };
             let script = r#"
 import sys
 from faster_whisper import WhisperModel
-wav_path, model_name, lang, out_srt = sys.argv[1:5]
+wav_path, model_name, lang, task, out_srt = sys.argv[1:6]
 m = WhisperModel(model_name, device="auto", compute_type="int8")
-segs, _ = m.transcribe(wav_path, language=None if lang == "None" else lang, vad_filter=True)
+segs, _ = m.transcribe(wav_path, language=None if lang == "None" else lang, task=task, vad_filter=True)
 def fmt(t):
     ms = int(round(t * 1000))
     h, rem = divmod(ms, 3600000)
@@ -1505,7 +2047,15 @@ with open(out_srt, "w", encoding="utf-8") as f:
         f.write(f"{idx}\n{fmt(seg.start)} --> {fmt(seg.end)}\n{seg.text.strip()}\n\n")
 "#;
             let out = silent_cmd(py)
-                .args(["-c", script, &wav_path.to_string_lossy(), model, lang_arg, &out_srt.to_string_lossy()])
+                .args([
+                    "-c",
+                    script,
+                    &wav_path.to_string_lossy(),
+                    model,
+                    lang_arg,
+                    task_arg,
+                    &out_srt.to_string_lossy(),
+                ])
                 .output()
                 .map_err(|e| format!("Python faster-whisper failed: {}", e))?;
             if out.status.success() && out_srt.exists() {
@@ -1522,6 +2072,9 @@ with open(out_srt, "w", encoding="utf-8") as f:
             .arg(out_dir);
         if source_lang != "auto" {
             cmd.args(["--language", source_lang]);
+        }
+        if translate_to_en {
+            cmd.args(["--task", "translate"]);
         }
         let out = cmd.output().map_err(|e| format!("whisper CLI failed: {}", e))?;
         let expected = out_dir.join(format!(
@@ -1594,6 +2147,7 @@ struct TtsSynthOptions {
     kokoro_endpoint: String,
     kokoro_voice: String,
     chatterbox_endpoint: String,
+    chatterbox_variant: ChatterboxVariant,
     chatterbox_ref_audio: Option<PathBuf>,
     chatterbox_exaggeration: f32,
     chatterbox_cfg_weight: f32,
@@ -1647,6 +2201,37 @@ fn synthesize_speech_clip(
             }
         }
         if let Some(ref py) = opts.python_exe {
+            let kokoro_onnx = models_base_dir().join("kokoro").join("kokoro-v1.0.onnx");
+            let kokoro_voices = models_base_dir().join("kokoro").join("voices-v1.0.bin");
+            if kokoro_onnx.exists() && kokoro_voices.exists() {
+                let onnx_script = r#"
+import sys, wave, numpy as np
+from kokoro_onnx import Kokoro
+onnx_p, voices_p, text, voice, speed_s, out_wav = sys.argv[1:7]
+k = Kokoro(onnx_p, voices_p)
+samples, sr = k.create(text, voice=voice, speed=float(speed_s))
+pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
+with wave.open(out_wav, "wb") as wf:
+    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm.tobytes())
+"#;
+                let out = silent_cmd(py)
+                    .args([
+                        "-c",
+                        onnx_script,
+                        &kokoro_onnx.to_string_lossy(),
+                        &kokoro_voices.to_string_lossy(),
+                        text,
+                        &opts.kokoro_voice,
+                        &format!("{:.2}", speed),
+                        &out_path.to_string_lossy(),
+                    ])
+                    .output()
+                    .map_err(|e| format!("kokoro_onnx failed: {}", e))?;
+                if out.status.success() && out_path.exists() {
+                    return Ok(());
+                }
+            }
+
             let lang_code = opts.kokoro_voice.chars().next().unwrap_or('a').to_string();
             let script = r#"
 import sys, wave, numpy as np
@@ -1684,7 +2269,7 @@ with wave.open(out_wav, "wb") as wf:
 
     if engine == TtsEngine::Chatterbox {
         let mut payload = serde_json::json!({
-            "model": "chatterbox",
+            "model": opts.chatterbox_variant.model_id(),
             "input": text,
             "voice": "default",
             "exaggeration": opts.chatterbox_exaggeration,
@@ -1715,10 +2300,18 @@ with wave.open(out_wav, "wb") as wf:
                 .unwrap_or_default();
             let script = r#"
 import sys, torch, torchaudio as ta
-from chatterbox.tts import ChatterboxTTS
-text, exag, cfg, ref_p, out_wav = sys.argv[1:6]
+text, variant, exag, cfg, ref_p, out_wav = sys.argv[1:7]
 dev = "cuda" if torch.cuda.is_available() else "cpu"
-m = ChatterboxTTS.from_pretrained(device=dev)
+if variant == "chatterbox-turbo":
+    try:
+        from chatterbox.tts_turbo import ChatterboxTurboTTS
+        m = ChatterboxTurboTTS.from_pretrained(device=dev)
+    except Exception:
+        from chatterbox.tts import ChatterboxTTS
+        m = ChatterboxTTS.from_pretrained(device=dev)
+else:
+    from chatterbox.tts import ChatterboxTTS
+    m = ChatterboxTTS.from_pretrained(device=dev)
 kw = {"exaggeration": float(exag), "cfg_weight": float(cfg)}
 if ref_p:
     kw["audio_prompt_path"] = ref_p
@@ -1730,6 +2323,7 @@ ta.save(out_wav, wav, m.sr)
                     "-c",
                     script,
                     text,
+                    opts.chatterbox_variant.model_id(),
                     &format!("{:.2}", opts.chatterbox_exaggeration),
                     &format!("{:.2}", opts.chatterbox_cfg_weight),
                     &ref_arg,
@@ -1844,13 +2438,41 @@ pub fn write_wav_pcm16(path: &Path, sample_rate: u32, channels: u16, samples: &[
     std::fs::write(path, out).map_err(|e| format!("Write WAV failed: {}", e))
 }
 
+/// Extracts `[start_s .. end_s]` from a 16-bit PCM WAV file into a standalone WAV clip.
+pub fn extract_wav_segment_pcm16(src_wav: &Path, start_s: f64, end_s: f64, out_wav: &Path) -> Result<(), String> {
+    let (sr, ch, samples) = read_wav_pcm16(src_wav)?;
+    let ch_u = ch.max(1) as usize;
+    let total_frames = samples.len() / ch_u;
+    let start_f = (start_s.max(0.0) * sr as f64).round() as usize;
+    let end_f = ((end_s.max(start_s + 0.5)) * sr as f64).round() as usize;
+    let s_clamped = start_f.min(total_frames);
+    let e_clamped = end_f.min(total_frames);
+    if e_clamped <= s_clamped {
+        return Err("Requested audio segment is empty.".to_string());
+    }
+    write_wav_pcm16(out_wav, sr, ch, &samples[s_clamped * ch_u..e_clamped * ch_u])
+}
+
 /// Mixes synthesized stereo cues at their timestamps over optional background stereo PCM with ducking.
+#[allow(dead_code)]
 pub fn mix_cues_into_stereo_wav(
     base_stereo: Option<Vec<i16>>,
     clips: &[(f64, f64, Vec<i16>)],
     sample_rate: u32,
     bg_duck_gain: f32,
     auto_fit_cue_timing: bool,
+) -> Vec<i16> {
+    mix_cues_into_stereo_wav_with_mode(base_stereo, clips, sample_rate, bg_duck_gain, auto_fit_cue_timing, false)
+}
+
+/// Mixes synthesized stereo cues over background stereo PCM with optional center-channel vocal cancellation.
+pub fn mix_cues_into_stereo_wav_with_mode(
+    base_stereo: Option<Vec<i16>>,
+    clips: &[(f64, f64, Vec<i16>)],
+    sample_rate: u32,
+    bg_duck_gain: f32,
+    auto_fit_cue_timing: bool,
+    center_vocal_cancel: bool,
 ) -> Vec<i16> {
     let max_cue_end_frames = clips
         .iter()
@@ -1872,15 +2494,24 @@ pub fn mix_cues_into_stereo_wav(
     let mut mix: Vec<i32> = if let Some(base) = base_stereo {
         let mut buf: Vec<i32> = base.into_iter().map(|s| s as i32).collect();
         buf.resize(total_frames * 2, 0);
-        // Duck background audio during active speech windows
+        // Duck or center-vocal-reduce background audio during active speech windows
         for (start_s, end_s, smp) in clips {
             let sf = (*start_s * sample_rate as f64).round() as usize;
             let ef = (*end_s * sample_rate as f64).round() as usize;
             let clip_end = sf + (smp.len() / 2);
             let duck_end = ef.max(clip_end).min(total_frames);
             for f in sf..duck_end {
-                buf[f * 2] = (buf[f * 2] as f32 * bg_duck_gain) as i32;
-                buf[f * 2 + 1] = (buf[f * 2 + 1] as f32 * bg_duck_gain) as i32;
+                let l = buf[f * 2] as f32;
+                let r = buf[f * 2 + 1] as f32;
+                if center_vocal_cancel {
+                    let mid = (l + r) * 0.5 * 0.12;
+                    let side = (l - r) * 0.5;
+                    buf[f * 2] = ((mid + side) * bg_duck_gain) as i32;
+                    buf[f * 2 + 1] = ((mid - side) * bg_duck_gain) as i32;
+                } else {
+                    buf[f * 2] = (l * bg_duck_gain) as i32;
+                    buf[f * 2 + 1] = (r * bg_duck_gain) as i32;
+                }
             }
         }
         buf
@@ -1958,5 +2589,34 @@ mod tests {
         assert_eq!(mixed[0], 1000); // untouched before 0.5s
         assert_eq!(mixed[500 * 2], 200 + 500); // ducked to 200 + 500 speech = 700
         assert_eq!(mixed[700 * 2], 1000); // untouched after 0.6s
+    }
+
+    #[test]
+    fn center_vocal_cancel_strips_centered_dialogue_and_preserves_stereo_music() {
+        // Centered mono vocal (L=1000, R=1000) vs wide stereo music (L=1000, R=-1000)
+        let bg = vec![1000i16, 1000, 1000, -1000];
+        let clip = vec![0i16; 4]; // 2 frames
+        let mixed = mix_cues_into_stereo_wav_with_mode(Some(bg), &[(0.0, 0.002, clip)], 1000, 1.0, false, true);
+        assert!(mixed[0].abs() <= 150); // centered vocal heavily attenuated
+        assert_eq!(mixed[2], 1000); // stereo side signal preserved
+        assert_eq!(mixed[3], -1000);
+    }
+
+    #[test]
+    fn extract_wav_segment_and_speaker_tag_parsing_work() {
+        assert_eq!(parse_speaker_tag("[SPEAKER_01] Hello there"), (1, "Hello there"));
+        assert_eq!(parse_speaker_tag("SPEAKER_02: Hi"), (2, "Hi"));
+        assert_eq!(parse_speaker_tag("Plain text"), (0, "Plain text"));
+
+        let src = std::env::temp_dir().join("vortex_test_seg_src.wav");
+        let dst = std::env::temp_dir().join("vortex_test_seg_dst.wav");
+        let samples = vec![100i16; 2000]; // 1000 frames stereo @ 1000 Hz = 1.0s
+        write_wav_pcm16(&src, 1000, 2, &samples).unwrap();
+        extract_wav_segment_pcm16(&src, 0.2, 0.7, &dst).unwrap();
+        let (sr, ch, seg) = read_wav_pcm16(&dst).unwrap();
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&dst);
+        assert_eq!((sr, ch), (1000, 2));
+        assert_eq!(seg.len(), 1000); // 0.5s * 1000 Hz * 2 ch
     }
 }

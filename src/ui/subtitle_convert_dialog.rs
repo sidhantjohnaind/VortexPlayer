@@ -362,7 +362,7 @@ impl SubtitleConvertDialog {
         Self::parse_gtx_translation_text(&body)
     }
 
-    fn translate_batch(cues: &[(f64, f64, String)], target_lang: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn translate_batch(cues: &[(f64, f64, String)], target_lang: &str) -> Result<Vec<String>, String> {
         if cues.len() == 1 {
             return Ok(vec![Self::translate_chunk_via_curl(&cues[0].2, target_lang)?]);
         }

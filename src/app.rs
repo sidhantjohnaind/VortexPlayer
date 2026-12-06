@@ -113,6 +113,7 @@ pub struct VortexApp {
     pub show_surround_eq_dialog: bool,
     pub surround_eq_dialog: SurroundEqDialog,
     subtitle_convert_dialog: crate::ui::SubtitleConvertDialog,
+    ai_dub_dialog: crate::ui::AiDubDialog,
     show_library_view: bool,
     show_bookmark_overlay: bool,
     show_capture_dialog: bool,
@@ -456,6 +457,7 @@ impl VortexApp {
             music_view: MusicBackgroundView::new(),
             stream_url_dialog: StreamUrlDialog::new(),
             subtitle_convert_dialog: crate::ui::SubtitleConvertDialog::new(),
+            ai_dub_dialog: crate::ui::AiDubDialog::new(),
             track_priority,
             last_priority_track_path: String::new(),
             auto_skip_dialog: AutoSkipDialog::new(),
@@ -6884,6 +6886,10 @@ impl eframe::App for VortexApp {
                             self.show_main_menu = false;
                             self.subtitle_convert_dialog.is_open = true;
                         }
+                        if menu_actions.toggle_ai_dub {
+                            self.show_main_menu = false;
+                            self.ai_dub_dialog.open_for_current_media(&stats);
+                        }
                         if menu_actions.toggle_screen_capture {
                             self.show_main_menu = false;
                             self.screen_capture.is_open = true;
@@ -7670,6 +7676,41 @@ impl eframe::App for VortexApp {
                     self.osd.show(format!("Loaded converted subtitle: {}", fname), 2200);
                 }
                 self.record_external_media_file(&pending.path, false);
+            }
+        }
+
+        if self.ai_dub_dialog.is_open {
+            let player_ref = self.player.as_ref().map(|p| &**p).ok();
+            if let Some(r) = self.ai_dub_dialog.render(
+                &ctx,
+                &stats,
+                &self.subtitle_explorer.lines,
+                player_ref,
+            ) {
+                self.active_popup_rects.push(r);
+            }
+            if let Some(sub_path) = self.ai_dub_dialog.pending_load_sub.take() {
+                if let Ok(ref p) = self.player {
+                    p.set_secondary_subtitle_track(0);
+                    Self::load_subtitle_file_into_player(p, &sub_path, false);
+                    self.subtitle_explorer.load_file(&sub_path);
+                    let fname = sub_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    self.osd.show(format!("Loaded AI Subtitle: {}", fname), 2200);
+                }
+                self.record_external_media_file(&sub_path, false);
+            }
+            if let Some(aud_path) = self.ai_dub_dialog.pending_load_audio.take() {
+                if let Ok(ref p) = self.player {
+                    let s = p.stats();
+                    if !s.is_idle && s.video_width > 0 {
+                        p.load_external_audio(&aud_path.to_string_lossy());
+                        let fname = aud_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        self.osd.show(format!("Loaded AI Dubbed Audio: {}", fname), 2200);
+                        self.record_external_media_file(&aud_path, true);
+                    } else {
+                        self.open_media_file(aud_path);
+                    }
+                }
             }
         }
 

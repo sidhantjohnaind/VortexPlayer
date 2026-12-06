@@ -988,6 +988,103 @@ impl Player {
         None
     }
 
+    /// Extracts an audio track from `media_path` (or decodes an audio file) into a PCM `.wav`
+    /// file using a headless `libmpv` instance (`ao=pcm`), requiring no external `ffmpeg` binary.
+    pub fn extract_audio_to_wav(
+        media_path: &Path,
+        audio_track_id: Option<i64>,
+        sample_rate: u32,
+        mono: bool,
+        out_wav: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let ffi = MpvFfi::load()?;
+        let ctx = unsafe { (ffi.mpv_create)() };
+        if ctx.is_null() {
+            return Err("Failed to create headless mpv context for audio extraction".to_string());
+        }
+
+        if let Some(parent) = out_wav.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        Self::set_opt_str(&ffi, ctx, "vo", "null");
+        Self::set_opt_str(&ffi, ctx, "vid", "no");
+        Self::set_opt_str(&ffi, ctx, "sub", "no");
+        Self::set_opt_str(&ffi, ctx, "ao", "pcm");
+        Self::set_opt_str(&ffi, ctx, "ao-pcm-waveheader", "yes");
+        Self::set_opt_str(&ffi, ctx, "ao-pcm-file", &out_wav.to_string_lossy());
+        Self::set_opt_str(&ffi, ctx, "audio-samplerate", &sample_rate.to_string());
+        Self::set_opt_str(&ffi, ctx, "audio-channels", if mono { "mono" } else { "stereo" });
+        Self::set_opt_str(&ffi, ctx, "audio-format", "s16");
+        Self::set_opt_str(&ffi, ctx, "untimed", "yes");
+        Self::set_opt_str(&ffi, ctx, "ytdl", "no");
+        Self::set_opt_str(&ffi, ctx, "msg-level", "all=error");
+        if let Some(aid) = audio_track_id.filter(|&id| id > 0) {
+            Self::set_opt_str(&ffi, ctx, "aid", &aid.to_string());
+        }
+
+        let res = unsafe { (ffi.mpv_initialize)(ctx) };
+        if res < 0 {
+            unsafe { (ffi.mpv_destroy)(ctx) };
+            return Err(format!("mpv_initialize failed during audio extraction: {}", res));
+        }
+
+        let norm = normalize_media_path(&media_path.to_string_lossy());
+        let c_cmd = CString::new("loadfile").unwrap();
+        let c_path = CString::new(norm.as_str()).map_err(|e| format!("Invalid path: {}", e))?;
+        let mut ptrs = [c_cmd.as_ptr(), c_path.as_ptr(), std::ptr::null()];
+        let cmd_res = unsafe { (ffi.mpv_command)(ctx, ptrs.as_mut_ptr()) };
+        if cmd_res < 0 {
+            unsafe { (ffi.mpv_terminate_destroy)(ctx) };
+            return Err(format!("mpv loadfile failed during audio extraction: {}", cmd_res));
+        }
+
+        let mut error_msg: Option<String> = None;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                error_msg = Some("Cancelled.".to_string());
+                break;
+            }
+            let event_ptr = unsafe { (ffi.mpv_wait_event)(ctx, 0.05) };
+            if event_ptr.is_null() {
+                continue;
+            }
+            let event = unsafe { &*event_ptr };
+            match event.event_id {
+                MPV_EVENT_SHUTDOWN => break,
+                MPV_EVENT_END_FILE => {
+                    if !event.data.is_null() {
+                        let end = unsafe { &*(event.data as *const MpvEventEndFile) };
+                        if end.reason == MPV_END_FILE_REASON_ERROR {
+                            let msg = unsafe {
+                                let p = (ffi.mpv_error_string)(end.error);
+                                if p.is_null() {
+                                    "unknown decode error".to_string()
+                                } else {
+                                    CStr::from_ptr(p).to_string_lossy().into_owned()
+                                }
+                            };
+                            error_msg = Some(format!("Audio extraction failed: {}", msg));
+                        }
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        unsafe { (ffi.mpv_terminate_destroy)(ctx) };
+        if let Some(err) = error_msg {
+            let _ = std::fs::remove_file(out_wav);
+            return Err(err);
+        }
+        if !out_wav.exists() || std::fs::metadata(out_wav).map(|m| m.len()).unwrap_or(0) <= 44 {
+            return Err("Extracted audio WAV is empty (no audio stream found).".to_string());
+        }
+        Ok(())
+    }
+
     pub fn command(&self, args: &[&str]) {
         let c_strings: Vec<CString> = args.iter().filter_map(|&s| CString::new(s).ok()).collect();
         let mut pointers: Vec<*const std::ffi::c_char> = c_strings.iter().map(|s| s.as_ptr()).collect();

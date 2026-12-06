@@ -71,6 +71,7 @@ pub struct MenuActions {
     pub toggle_device_capture: bool,
     pub toggle_subtitle_lookup: bool,
     pub open_subtitle_convert: bool,
+    pub toggle_ai_dub: bool,
     pub toggle_shader_studio: bool,
     pub toggle_broadcast: bool,
     pub toggle_contact_sheet: bool,
@@ -1142,6 +1143,10 @@ impl VortexMenu {
                 actions.open_subtitle_convert = true;
                 ui.close();
             }
+            if menu_item(ui, &skin, "🎙", "AI Speech-to-Subtitle & Dubbing Studio...", "", false, false).clicked() {
+                actions.toggle_ai_dub = true;
+                ui.close();
+            }
             menu_separator(ui);
 
             if menu_item(ui, &skin, "🎙", "Synchronized Lyrics / Karaoke", "Ctrl+Shift+L", false, false).clicked() {
@@ -2201,6 +2206,11 @@ impl VortexMenu {
                     config.audio_delay = 0.0;
                     actions.audio_sync_delta = Some(-prev);
                 }
+                ui.close();
+            }
+            menu_separator(ui);
+            if menu_item(ui, &skin, "🎙", "AI Dubbing & Text-to-Audio Studio...", "", false, false).clicked() {
+                actions.toggle_ai_dub = true;
                 ui.close();
             }
         });

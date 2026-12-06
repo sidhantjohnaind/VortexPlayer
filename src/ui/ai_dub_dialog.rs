@@ -115,9 +115,30 @@ impl CloudSttProvider {
     }
 }
 
+pub const KOKORO_VOICES: &[(&str, &str)] = &[
+    ("af_heart", "American Female - Heart (af_heart)"),
+    ("af_bella", "American Female - Bella (af_bella)"),
+    ("af_nicole", "American Female - Nicole (af_nicole)"),
+    ("af_sky", "American Female - Sky (af_sky)"),
+    ("am_adam", "American Male - Adam (am_adam)"),
+    ("am_michael", "American Male - Michael (am_michael)"),
+    ("bf_emma", "British Female - Emma (bf_emma)"),
+    ("bm_george", "British Male - George (bm_george)"),
+    ("jf_alpha", "Japanese Female - Alpha (jf_alpha)"),
+    ("jm_kumo", "Japanese Male - Kumo (jm_kumo)"),
+    ("hf_alpha", "Hindi Female - Alpha (hf_alpha)"),
+    ("hm_omega", "Hindi Male - Omega (hm_omega)"),
+    ("ef_dora", "Spanish Female - Dora (ef_dora)"),
+    ("ff_siwis", "French Female - Siwis (ff_siwis)"),
+    ("zf_xiaoxiao", "Chinese Female - Xiaoxiao (zf_xiaoxiao)"),
+    ("zm_yunxi", "Chinese Male - Yunxi (zm_yunxi)"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TtsEngine {
     EdgeNeural,
+    Kokoro82M,
+    Chatterbox,
     WindowsSapi,
 }
 
@@ -125,7 +146,16 @@ impl TtsEngine {
     pub fn label(self) -> &'static str {
         match self {
             Self::EdgeNeural => "Built-in Rust Neural AI Voices (OS-Independent)",
+            Self::Kokoro82M => "Kokoro-82M (Local AI / FastAPI Server)",
+            Self::Chatterbox => "Chatterbox TTS (Expressive / Voice Clone)",
             Self::WindowsSapi => "Windows Offline SAPI5 (Fallback)",
+        }
+    }
+
+    pub fn output_ext(self) -> &'static str {
+        match self {
+            Self::EdgeNeural => "mp3",
+            Self::Kokoro82M | Self::Chatterbox | Self::WindowsSapi => "wav",
         }
     }
 }
@@ -215,6 +245,12 @@ pub struct AiDubDialog {
     pub tts_engine: TtsEngine,
     pub tts_voice: String,
     pub tts_rate_pct: i32,
+    pub kokoro_endpoint: String,
+    pub kokoro_voice: String,
+    pub chatterbox_endpoint: String,
+    pub chatterbox_ref_audio: Option<PathBuf>,
+    pub chatterbox_exaggeration: f32,
+    pub chatterbox_cfg_weight: f32,
     pub auto_fit_cue_timing: bool,
     pub mix_with_original_audio: bool,
     pub original_bg_volume: f32,
@@ -270,6 +306,12 @@ impl AiDubDialog {
             tts_engine: TtsEngine::EdgeNeural,
             tts_voice: default_voice_for_lang("en").to_string(),
             tts_rate_pct: 5,
+            kokoro_endpoint: "http://127.0.0.1:8880/v1/audio/speech".to_string(),
+            kokoro_voice: "af_heart".to_string(),
+            chatterbox_endpoint: "http://127.0.0.1:8004/v1/audio/speech".to_string(),
+            chatterbox_ref_audio: None,
+            chatterbox_exaggeration: 0.5,
+            chatterbox_cfg_weight: 0.5,
             auto_fit_cue_timing: true,
             mix_with_original_audio: true,
             original_bg_volume: 0.22,
@@ -723,30 +765,102 @@ impl AiDubDialog {
                     .selected_text(self.tts_engine.label())
                     .width(340.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.tts_engine, TtsEngine::EdgeNeural, TtsEngine::EdgeNeural.label());
-                        ui.selectable_value(&mut self.tts_engine, TtsEngine::WindowsSapi, TtsEngine::WindowsSapi.label());
+                        for eng in [
+                            TtsEngine::EdgeNeural,
+                            TtsEngine::Kokoro82M,
+                            TtsEngine::Chatterbox,
+                            TtsEngine::WindowsSapi,
+                        ] {
+                            ui.selectable_value(&mut self.tts_engine, eng, eng.label());
+                        }
                     });
                 ui.end_row();
 
-                if self.tts_engine == TtsEngine::EdgeNeural {
-                    ui.label(RichText::new("Natural Voice:").size(11.5).color(skin.text_secondary));
-                    ui.horizontal(|ui| {
-                        let voice_lbl = NEURAL_VOICES
-                            .iter()
-                            .find(|(_, id, _)| *id == self.tts_voice)
-                            .map(|(_, _, lbl)| *lbl)
-                            .unwrap_or(&self.tts_voice);
-                        egui::ComboBox::from_id_salt("ai_dub_voice")
-                            .selected_text(voice_lbl)
-                            .width(245.0)
-                            .show_ui(ui, |ui| {
-                                for &(_, id, label) in NEURAL_VOICES {
-                                    ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                match self.tts_engine {
+                    TtsEngine::EdgeNeural => {
+                        ui.label(RichText::new("Natural Voice:").size(11.5).color(skin.text_secondary));
+                        ui.horizontal(|ui| {
+                            let voice_lbl = NEURAL_VOICES
+                                .iter()
+                                .find(|(_, id, _)| *id == self.tts_voice)
+                                .map(|(_, _, lbl)| *lbl)
+                                .unwrap_or(&self.tts_voice);
+                            egui::ComboBox::from_id_salt("ai_dub_voice")
+                                .selected_text(voice_lbl)
+                                .width(245.0)
+                                .show_ui(ui, |ui| {
+                                    for &(_, id, label) in NEURAL_VOICES {
+                                        ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                                    }
+                                });
+                            ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Rate"));
+                        });
+                        ui.end_row();
+                    }
+                    TtsEngine::Kokoro82M => {
+                        ui.label(RichText::new("Kokoro Voice:").size(11.5).color(skin.text_secondary));
+                        ui.horizontal(|ui| {
+                            let kv_lbl = KOKORO_VOICES
+                                .iter()
+                                .find(|(id, _)| *id == self.kokoro_voice)
+                                .map(|(_, lbl)| *lbl)
+                                .unwrap_or(&self.kokoro_voice);
+                            egui::ComboBox::from_id_salt("ai_dub_kokoro_voice")
+                                .selected_text(kv_lbl)
+                                .width(245.0)
+                                .show_ui(ui, |ui| {
+                                    for &(id, label) in KOKORO_VOICES {
+                                        ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
+                                    }
+                                });
+                            ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Rate"));
+                        });
+                        ui.end_row();
+
+                        ui.label(RichText::new("Kokoro URL:").size(11.5).color(skin.text_secondary));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.kokoro_endpoint)
+                                .desired_width(340.0)
+                                .hint_text("http://127.0.0.1:8880/v1/audio/speech"),
+                        );
+                        ui.end_row();
+                    }
+                    TtsEngine::Chatterbox => {
+                        ui.label(RichText::new("Chatterbox URL:").size(11.5).color(skin.text_secondary));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.chatterbox_endpoint)
+                                .desired_width(340.0)
+                                .hint_text("http://127.0.0.1:8004/v1/audio/speech"),
+                        );
+                        ui.end_row();
+
+                        ui.label(RichText::new("Style & Voice Clone:").size(11.5).color(skin.text_secondary));
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut self.chatterbox_exaggeration, 0.0..=1.0).text("Exaggeration"));
+                                ui.add(egui::Slider::new(&mut self.chatterbox_cfg_weight, 0.0..=1.0).text("CFG"));
+                            });
+                            ui.horizontal(|ui| {
+                                let ref_lbl = self
+                                    .chatterbox_ref_audio
+                                    .as_ref()
+                                    .and_then(|p| p.file_name())
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| "(Default voice)".to_string());
+                                ui.label(RichText::new(format!("Ref Audio: {}", ref_lbl)).size(10.5).color(Color32::WHITE));
+                                if ui.small_button("Pick Ref...").clicked() && !is_running {
+                                    if let Some(p) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac"]).pick_file() {
+                                        self.chatterbox_ref_audio = Some(p);
+                                    }
+                                }
+                                if self.chatterbox_ref_audio.is_some() && ui.small_button("Clear").clicked() {
+                                    self.chatterbox_ref_audio = None;
                                 }
                             });
-                        ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Rate"));
-                    });
-                    ui.end_row();
+                        });
+                        ui.end_row();
+                    }
+                    TtsEngine::WindowsSapi => {}
                 }
 
                 // Output options
@@ -844,19 +958,49 @@ impl AiDubDialog {
                 self.tts_voice = default_voice_for_lang(&self.target_lang).to_string();
             }
 
-            let voice_lbl = NEURAL_VOICES
-                .iter()
-                .find(|(_, id, _)| *id == self.tts_voice)
-                .map(|(_, _, lbl)| *lbl)
-                .unwrap_or(&self.tts_voice);
-            egui::ComboBox::from_id_salt("tta_voice")
-                .selected_text(voice_lbl)
-                .width(210.0)
+            egui::ComboBox::from_id_salt("tta_engine")
+                .selected_text(self.tts_engine.label())
+                .width(195.0)
                 .show_ui(ui, |ui| {
-                    for &(_, id, label) in NEURAL_VOICES {
-                        ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                    for eng in [
+                        TtsEngine::EdgeNeural,
+                        TtsEngine::Kokoro82M,
+                        TtsEngine::Chatterbox,
+                        TtsEngine::WindowsSapi,
+                    ] {
+                        ui.selectable_value(&mut self.tts_engine, eng, eng.label());
                     }
                 });
+
+            if self.tts_engine == TtsEngine::Kokoro82M {
+                let kv_lbl = KOKORO_VOICES
+                    .iter()
+                    .find(|(id, _)| *id == self.kokoro_voice)
+                    .map(|(_, lbl)| *lbl)
+                    .unwrap_or(&self.kokoro_voice);
+                egui::ComboBox::from_id_salt("tta_kokoro_voice")
+                    .selected_text(kv_lbl)
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for &(id, label) in KOKORO_VOICES {
+                            ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
+                        }
+                    });
+            } else if self.tts_engine == TtsEngine::EdgeNeural {
+                let voice_lbl = NEURAL_VOICES
+                    .iter()
+                    .find(|(_, id, _)| *id == self.tts_voice)
+                    .map(|(_, _, lbl)| *lbl)
+                    .unwrap_or(&self.tts_voice);
+                egui::ComboBox::from_id_salt("tta_voice")
+                    .selected_text(voice_lbl)
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for &(_, id, label) in NEURAL_VOICES {
+                            ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                        }
+                    });
+            }
         });
 
         ui.add_space(4.0);
@@ -880,7 +1024,7 @@ impl AiDubDialog {
                 self.start_text_to_audio(ctx.clone());
             }
             if ui.add_enabled(can_run, egui::Button::new("💾 Save Audio As...")).clicked() {
-                let ext = if self.tts_engine == TtsEngine::EdgeNeural { "mp3" } else { "wav" };
+                let ext = self.tts_engine.output_ext();
                 if let Some(dest) = rfd::FileDialog::new()
                     .add_filter("Audio", &[ext, "wav", "mp3"])
                     .set_file_name(&format!("vortex_tts.{}", ext))
@@ -900,8 +1044,18 @@ impl AiDubDialog {
         let translate = self.tta_translate_first;
         let target_lang = self.target_lang.clone();
         let tts_engine = self.tts_engine;
-        let voice = self.tts_voice.clone();
         let rate_pct = self.tts_rate_pct;
+        let tts_opts = TtsSynthOptions {
+            voice: self.tts_voice.clone(),
+            rate_pct,
+            kokoro_endpoint: self.kokoro_endpoint.trim().to_string(),
+            kokoro_voice: self.kokoro_voice.clone(),
+            chatterbox_endpoint: self.chatterbox_endpoint.trim().to_string(),
+            chatterbox_ref_audio: self.chatterbox_ref_audio.clone(),
+            chatterbox_exaggeration: self.chatterbox_exaggeration,
+            chatterbox_cfg_weight: self.chatterbox_cfg_weight,
+            python_exe: self.detected_tools.python_exe.clone(),
+        };
         let custom_out = self.tta_output_path.take();
         let progress_arc = Arc::clone(&self.progress);
 
@@ -939,20 +1093,15 @@ impl AiDubDialog {
 
             if let Ok(mut p) = progress_arc.lock() {
                 p.progress_frac = 0.55;
-                p.push_log(format!("Synthesizing natural speech ({})...", voice));
+                p.push_log(format!("Synthesizing natural speech ({})...", tts_engine.label()));
             }
             egui_ctx.request_repaint();
 
             let out_path = custom_out.unwrap_or_else(|| {
-                let ext = if tts_engine == TtsEngine::EdgeNeural {
-                    "mp3"
-                } else {
-                    "wav"
-                };
-                std::env::temp_dir().join(format!("vortex_tts_{}.{}", std::process::id(), ext))
+                std::env::temp_dir().join(format!("vortex_tts_{}.{}", std::process::id(), tts_engine.output_ext()))
             });
 
-            let res = synthesize_speech_clip(&spoken_text, tts_engine, &voice, rate_pct, &out_path);
+            let res = synthesize_speech_clip(&spoken_text, tts_engine, &tts_opts, &out_path);
             let mut p = progress_arc.lock().unwrap();
             p.is_running = false;
             match res {
@@ -992,8 +1141,17 @@ impl AiDubDialog {
         let api_model = self.api_model.trim().to_string();
         let existing_sub = self.existing_sub_override.clone();
         let tts_engine = self.tts_engine;
-        let voice = self.tts_voice.clone();
-        let rate_pct = self.tts_rate_pct;
+        let tts_opts = TtsSynthOptions {
+            voice: self.tts_voice.clone(),
+            rate_pct: self.tts_rate_pct,
+            kokoro_endpoint: self.kokoro_endpoint.trim().to_string(),
+            kokoro_voice: self.kokoro_voice.clone(),
+            chatterbox_endpoint: self.chatterbox_endpoint.trim().to_string(),
+            chatterbox_ref_audio: self.chatterbox_ref_audio.clone(),
+            chatterbox_exaggeration: self.chatterbox_exaggeration,
+            chatterbox_cfg_weight: self.chatterbox_cfg_weight,
+            python_exe: self.detected_tools.python_exe.clone(),
+        };
         let auto_fit = self.auto_fit_cue_timing;
         let mix_orig = self.mix_with_original_audio;
         let bg_vol = self.original_bg_volume;
@@ -1182,12 +1340,8 @@ impl AiDubDialog {
                     if clean_txt.is_empty() {
                         continue;
                     }
-                    let clip_raw = work_dir.join(format!(
-                        "cue_{}.{}",
-                        idx,
-                        if tts_engine == TtsEngine::EdgeNeural { "mp3" } else { "wav" }
-                    ));
-                    if let Err(e) = synthesize_speech_clip(&clean_txt, tts_engine, &voice, rate_pct, &clip_raw) {
+                    let clip_raw = work_dir.join(format!("cue_{}.{}", idx, tts_engine.output_ext()));
+                    if let Err(e) = synthesize_speech_clip(&clean_txt, tts_engine, &tts_opts, &clip_raw) {
                         fail_progress(&progress_arc, &egui_ctx, format!("TTS failed on cue {}: {}", idx + 1, e));
                         return;
                     }
@@ -1433,19 +1587,31 @@ fn transcribe_cloud_whisper(
     Ok(srt)
 }
 
+#[derive(Clone)]
+struct TtsSynthOptions {
+    voice: String,
+    rate_pct: i32,
+    kokoro_endpoint: String,
+    kokoro_voice: String,
+    chatterbox_endpoint: String,
+    chatterbox_ref_audio: Option<PathBuf>,
+    chatterbox_exaggeration: f32,
+    chatterbox_cfg_weight: f32,
+    python_exe: Option<PathBuf>,
+}
+
 fn synthesize_speech_clip(
     text: &str,
     engine: TtsEngine,
-    voice: &str,
-    rate_pct: i32,
+    opts: &TtsSynthOptions,
     out_path: &Path,
 ) -> Result<(), String> {
     if engine == TtsEngine::EdgeNeural {
         let config = msedge_tts::tts::SpeechConfig {
-            voice_name: voice.to_string(),
+            voice_name: opts.voice.clone(),
             audio_format: "audio-24khz-48kbitrate-mono-mp3".to_string(),
             pitch: 0,
-            rate: rate_pct,
+            rate: opts.rate_pct,
             volume: 0,
         };
         let mut tts = msedge_tts::tts::client::connect()
@@ -1458,10 +1624,133 @@ fn synthesize_speech_clip(
         return Ok(());
     }
 
+    if engine == TtsEngine::Kokoro82M {
+        let speed = (1.0 + (opts.rate_pct as f32) / 100.0).clamp(0.5, 2.0);
+        let payload = serde_json::json!({
+            "model": "kokoro",
+            "input": text,
+            "voice": opts.kokoro_voice,
+            "speed": speed,
+            "response_format": "wav"
+        });
+        if !opts.kokoro_endpoint.is_empty() {
+            if let Ok(mut resp) = ureq::post(&opts.kokoro_endpoint)
+                .header("Content-Type", "application/json")
+                .send_json(&payload)
+            {
+                let bytes = resp
+                    .body_mut()
+                    .read_to_vec()
+                    .map_err(|e| format!("Kokoro-82M read error: {}", e))?;
+                std::fs::write(out_path, &bytes).map_err(|e| format!("Write Kokoro WAV failed: {}", e))?;
+                return Ok(());
+            }
+        }
+        if let Some(ref py) = opts.python_exe {
+            let lang_code = opts.kokoro_voice.chars().next().unwrap_or('a').to_string();
+            let script = r#"
+import sys, wave, numpy as np
+from kokoro import KPipeline
+text, voice, speed_s, lang_code, out_wav = sys.argv[1:6]
+pipe = KPipeline(lang_code=lang_code)
+chunks = [audio for _, _, audio in pipe(text, voice=voice, speed=float(speed_s))]
+if not chunks:
+    raise RuntimeError("Kokoro-82M returned empty audio")
+pcm = (np.clip(np.concatenate(chunks), -1.0, 1.0) * 32767.0).astype(np.int16)
+with wave.open(out_wav, "wb") as wf:
+    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(24000); wf.writeframes(pcm.tobytes())
+"#;
+            let out = silent_cmd(py)
+                .args([
+                    "-c",
+                    script,
+                    text,
+                    &opts.kokoro_voice,
+                    &format!("{:.2}", speed),
+                    &lang_code,
+                    &out_path.to_string_lossy(),
+                ])
+                .output()
+                .map_err(|e| format!("Kokoro-82M local Python failed: {}", e))?;
+            if out.status.success() && out_path.exists() {
+                return Ok(());
+            }
+        }
+        return Err(format!(
+            "Kokoro-82M server unreachable at '{}' and local Python 'kokoro' package not installed.",
+            opts.kokoro_endpoint
+        ));
+    }
+
+    if engine == TtsEngine::Chatterbox {
+        let mut payload = serde_json::json!({
+            "model": "chatterbox",
+            "input": text,
+            "voice": "default",
+            "exaggeration": opts.chatterbox_exaggeration,
+            "cfg_weight": opts.chatterbox_cfg_weight,
+            "response_format": "wav"
+        });
+        if let Some(ref ref_p) = opts.chatterbox_ref_audio {
+            payload["audio_prompt_path"] = serde_json::Value::String(ref_p.to_string_lossy().to_string());
+        }
+        if !opts.chatterbox_endpoint.is_empty() {
+            if let Ok(mut resp) = ureq::post(&opts.chatterbox_endpoint)
+                .header("Content-Type", "application/json")
+                .send_json(&payload)
+            {
+                let bytes = resp
+                    .body_mut()
+                    .read_to_vec()
+                    .map_err(|e| format!("Chatterbox read error: {}", e))?;
+                std::fs::write(out_path, &bytes).map_err(|e| format!("Write Chatterbox WAV failed: {}", e))?;
+                return Ok(());
+            }
+        }
+        if let Some(ref py) = opts.python_exe {
+            let ref_arg = opts
+                .chatterbox_ref_audio
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let script = r#"
+import sys, torch, torchaudio as ta
+from chatterbox.tts import ChatterboxTTS
+text, exag, cfg, ref_p, out_wav = sys.argv[1:6]
+dev = "cuda" if torch.cuda.is_available() else "cpu"
+m = ChatterboxTTS.from_pretrained(device=dev)
+kw = {"exaggeration": float(exag), "cfg_weight": float(cfg)}
+if ref_p:
+    kw["audio_prompt_path"] = ref_p
+wav = m.generate(text, **kw)
+ta.save(out_wav, wav, m.sr)
+"#;
+            let out = silent_cmd(py)
+                .args([
+                    "-c",
+                    script,
+                    text,
+                    &format!("{:.2}", opts.chatterbox_exaggeration),
+                    &format!("{:.2}", opts.chatterbox_cfg_weight),
+                    &ref_arg,
+                    &out_path.to_string_lossy(),
+                ])
+                .output()
+                .map_err(|e| format!("Chatterbox local Python failed: {}", e))?;
+            if out.status.success() && out_path.exists() {
+                return Ok(());
+            }
+        }
+        return Err(format!(
+            "Chatterbox server unreachable at '{}' and local Python 'chatterbox-tts' package not installed.",
+            opts.chatterbox_endpoint
+        ));
+    }
+
     #[cfg(windows)]
     {
         let escaped = text.replace('\'', "''");
-        let sapi_rate = ((rate_pct as f32) / 10.0).round().clamp(-10.0, 10.0) as i32;
+        let sapi_rate = ((opts.rate_pct as f32) / 10.0).round().clamp(-10.0, 10.0) as i32;
         let ps = format!(
             "Add-Type -AssemblyName System.Speech; \
              $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \

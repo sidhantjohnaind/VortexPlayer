@@ -67,7 +67,7 @@ if [ "$VERSION" = "latest" ]; then
     TAG=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name":' | head -n1 | cut -d '"' -f 4 || true)
   fi
   if [ -z "$TAG" ]; then
-    TAG="v1.1.0"
+    TAG="v1.3.2"
   fi
 fi
 printf "${GREEN}✔ Selected Release:${NC} %s\n" "$TAG"
@@ -113,7 +113,43 @@ ln -sf "${INSTALL_DIR}/vortex-player-egui" "${INSTALL_DIR}/vortex"
 printf "${GREEN}✔ Installed binary:${NC} %s/vortex-player-egui\n" "$INSTALL_DIR"
 printf "${GREEN}✔ Created symlink:${NC}  %s/vortex\n" "$INSTALL_DIR"
 
-# 5. Linux Desktop Integration (.desktop file)
+# 5. Ensure libmpv runtime is installed
+printf "${YELLOW}🔍 Checking libmpv runtime...${NC}\n"
+if [ "$OS_KEY" = "macos" ]; then
+  if [ ! -f "/opt/homebrew/lib/libmpv.2.dylib" ] && [ ! -f "/usr/local/lib/libmpv.2.dylib" ]; then
+    if command -v brew >/dev/null 2>&1; then
+      printf "${YELLOW}⬇ Installing mpv (libmpv) via Homebrew...${NC}\n"
+      brew install mpv || true
+    else
+      printf "${YELLOW}⚠ libmpv not found. Install Homebrew and run: brew install mpv${NC}\n"
+    fi
+  else
+    printf "${GREEN}✔ libmpv found.${NC}\n"
+  fi
+elif [ "$OS_KEY" = "linux" ]; then
+  if ! ldconfig -p 2>/dev/null | grep -q "libmpv\.so"; then
+    printf "${YELLOW}⬇ Installing libmpv runtime package...${NC}\n"
+    SUDO=""
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+      SUDO="sudo"
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+      $SUDO apt-get update -qq && ($SUDO apt-get install -y libmpv2 || $SUDO apt-get install -y libmpv1) || true
+    elif command -v dnf >/dev/null 2>&1; then
+      $SUDO dnf install -y mpv-libs || $SUDO dnf install -y mpv || true
+    elif command -v pacman >/dev/null 2>&1; then
+      $SUDO pacman -Sy --noconfirm mpv || true
+    elif command -v zypper >/dev/null 2>&1; then
+      $SUDO zypper install -y libmpv2 || true
+    else
+      printf "${YELLOW}⚠ Please install libmpv2 / mpv using your distro package manager.${NC}\n"
+    fi
+  else
+    printf "${GREEN}✔ libmpv found.${NC}\n"
+  fi
+fi
+
+# 6. Linux Desktop Integration (.desktop file)
 if [ "$OS_KEY" = "linux" ]; then
   DESKTOP_DIR="${HOME}/.local/share/applications"
   mkdir -p "$DESKTOP_DIR"

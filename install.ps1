@@ -27,7 +27,7 @@ if ($Version -eq "latest") {
         $Tag = $ReleaseInfo.tag_name
         Write-Host "  -> Found latest version: $Tag" -ForegroundColor Green
     } catch {
-        $Tag = "v1.1.0"
+        $Tag = "v1.3.2"
         Write-Host "  -> Defaulting to version: $Tag" -ForegroundColor Yellow
     }
 }
@@ -40,11 +40,7 @@ $Arch = if ([Environment]::Is64BitOperatingSystem) {
 }
 
 # Select asset: prefer complete zip bundle
-$AssetPattern = if ($Arch -eq "arm64") {
-    "VortexPlayer-windows-arm64.zip"
-} else {
-    "VortexPlayer-$Tag-windows-x64.zip"
-}
+$AssetPattern = "VortexPlayer-windows-$Arch.zip"
 
 $DownloadUrl = "https://github.com/$Repo/releases/download/$Tag/$AssetPattern"
 $TempZip = Join-Path $env:TEMP "VortexPlayer-$Tag-$Arch.zip"
@@ -93,6 +89,37 @@ $ExePath = Join-Path $InstallDir "vortex-player-egui.exe"
 if (-not (Test-Path $ExePath)) {
     $AltExe = Get-ChildItem -Path $InstallDir -Filter "vortex*.exe" | Select-Object -First 1
     if ($AltExe) { $ExePath = $AltExe.FullName }
+}
+
+# Ensure libmpv-2.dll is present in InstallDir
+$MpvDllPath = Join-Path $InstallDir "libmpv-2.dll"
+if (-not (Test-Path $MpvDllPath)) {
+    Write-Host "  -> libmpv-2.dll not in archive, downloading latest libmpv runtime..." -ForegroundColor Yellow
+    try {
+        $MpvPattern = if ($Arch -eq "arm64") { '^mpv-dev-aarch64-.*\.7z$' } else { '^mpv-dev-x86_64-(?!v3).*\.7z$' }
+        $MpvRel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "VortexPlayer-Installer" }
+        $MpvAsset = $MpvRel.assets | Where-Object { $_.name -match $MpvPattern } | Select-Object -First 1
+        if ($MpvAsset -and $MpvAsset.browser_download_url) {
+            $Mpv7z = Join-Path $env:TEMP "vortex_mpv_dl.7z"
+            $MpvTmpDir = Join-Path $env:TEMP "VortexMpv_$([System.Guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Path $MpvTmpDir -Force | Out-Null
+            Invoke-WebRequest -Uri $MpvAsset.browser_download_url -OutFile $Mpv7z -UseBasicParsing
+            if (Get-Command 7z -ErrorAction SilentlyContinue) {
+                & 7z e $Mpv7z "-o$MpvTmpDir" "*mpv-2.dll" -r -y | Out-Null
+            } elseif (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+                & tar.exe -xf $Mpv7z -C $MpvTmpDir 2>$null
+            }
+            $FoundDll = Get-ChildItem -Path $MpvTmpDir -Filter "*mpv-2.dll" -Recurse | Select-Object -First 1
+            if ($FoundDll) {
+                Copy-Item -Path $FoundDll.FullName -Destination $MpvDllPath -Force
+                Write-Host "  -> Installed libmpv-2.dll successfully." -ForegroundColor Green
+            }
+            Remove-Item -Path $Mpv7z -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $MpvTmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Warning "Could not auto-download libmpv-2.dll: $_. Place libmpv-2.dll next to vortex-player-egui.exe."
+    }
 }
 
 Write-Host "  -> Files installed successfully." -ForegroundColor Green

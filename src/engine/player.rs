@@ -998,6 +998,26 @@ impl Player {
         out_wav: &Path,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
+        Self::extract_audio_to_wav_with_progress(
+            media_path,
+            audio_track_id,
+            sample_rate,
+            mono,
+            out_wav,
+            cancel,
+            |_, _| {},
+        )
+    }
+
+    pub fn extract_audio_to_wav_with_progress<F: FnMut(f64, f64)>(
+        media_path: &Path,
+        audio_track_id: Option<i64>,
+        sample_rate: u32,
+        mono: bool,
+        out_wav: &Path,
+        cancel: &AtomicBool,
+        mut on_progress: F,
+    ) -> Result<(), String> {
         let ffi = MpvFfi::load()?;
         let ctx = unsafe { (ffi.mpv_create)() };
         if ctx.is_null() {
@@ -1010,7 +1030,11 @@ impl Player {
 
         Self::set_opt_str(&ffi, ctx, "vo", "null");
         Self::set_opt_str(&ffi, ctx, "vid", "no");
+        Self::set_opt_str(&ffi, ctx, "audio-display", "no");
         Self::set_opt_str(&ffi, ctx, "sub", "no");
+        Self::set_opt_str(&ffi, ctx, "keep-open", "no");
+        Self::set_opt_str(&ffi, ctx, "idle", "no");
+        Self::set_opt_str(&ffi, ctx, "pause", "no");
         Self::set_opt_str(&ffi, ctx, "ao", "pcm");
         Self::set_opt_str(&ffi, ctx, "ao-pcm-waveheader", "yes");
         Self::set_opt_str(&ffi, ctx, "ao-pcm-file", &out_wav.to_string_lossy());
@@ -1018,6 +1042,7 @@ impl Player {
         Self::set_opt_str(&ffi, ctx, "audio-channels", if mono { "mono" } else { "stereo" });
         Self::set_opt_str(&ffi, ctx, "audio-format", "s16");
         Self::set_opt_str(&ffi, ctx, "untimed", "yes");
+        Self::set_opt_str(&ffi, ctx, "speed", "100");
         Self::set_opt_str(&ffi, ctx, "ytdl", "no");
         Self::set_opt_str(&ffi, ctx, "msg-level", "all=error");
         if let Some(aid) = audio_track_id.filter(|&id| id > 0) {
@@ -1040,11 +1065,26 @@ impl Player {
             return Err(format!("mpv loadfile failed during audio extraction: {}", cmd_res));
         }
 
+        let c_time_pos = CString::new("time-pos").unwrap();
+        let c_duration = CString::new("duration").unwrap();
+        let mut last_report = std::time::Instant::now();
         let mut error_msg: Option<String> = None;
         loop {
             if cancel.load(Ordering::SeqCst) {
                 error_msg = Some("Cancelled.".to_string());
                 break;
+            }
+            if last_report.elapsed() >= std::time::Duration::from_millis(150) {
+                last_report = std::time::Instant::now();
+                let mut pos = 0.0f64;
+                let mut dur = 0.0f64;
+                unsafe {
+                    (ffi.mpv_get_property)(ctx, c_time_pos.as_ptr(), MPV_FORMAT_DOUBLE, &mut pos as *mut f64 as *mut c_void);
+                    (ffi.mpv_get_property)(ctx, c_duration.as_ptr(), MPV_FORMAT_DOUBLE, &mut dur as *mut f64 as *mut c_void);
+                }
+                if dur > 0.0 {
+                    on_progress(pos.max(0.0), dur);
+                }
             }
             let event_ptr = unsafe { (ffi.mpv_wait_event)(ctx, 0.05) };
             if event_ptr.is_null() {
@@ -3783,5 +3823,24 @@ mod tests {
         assert_eq!(style, Some((68.0, 42.0, 2)));
         assert_eq!(parse_ass_play_res("PlayResY: 720\n"), (960.0, 720.0));
         assert_eq!(parse_ass_play_res(""), (384.0, 288.0));
+    }
+
+    #[test]
+    fn extract_audio_to_wav_is_fast_and_valid() {
+        let src = std::env::temp_dir().join("vortex_test_extract_src.wav");
+        let dst = std::env::temp_dir().join("vortex_test_extract_dst.wav");
+        // 4 seconds @ 16kHz mono
+        let samples = vec![1000i16; 16000 * 4];
+        crate::ui::ai_dub_dialog::write_wav_pcm16(&src, 16000, 1, &samples).unwrap();
+        let cancel = AtomicBool::new(false);
+        let t0 = std::time::Instant::now();
+        let res = Player::extract_audio_to_wav(&src, None, 16000, true, &dst, &cancel);
+        let elapsed = t0.elapsed();
+        let _ = std::fs::remove_file(&src);
+        let meta_len = std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+        let _ = std::fs::remove_file(&dst);
+        assert!(res.is_ok(), "extract_audio_to_wav failed: {:?}", res);
+        assert!(meta_len > 44, "output wav too small: {}", meta_len);
+        assert!(elapsed.as_secs_f32() < 2.0, "took too long ({:?}), likely running at 1x!", elapsed);
     }
 }

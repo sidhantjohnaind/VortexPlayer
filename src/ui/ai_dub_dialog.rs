@@ -497,10 +497,8 @@ impl AiDubDialog {
             .id(egui::Id::new("vortex_ai_dub_studio"))
             .open(&mut is_open)
             .collapsible(false)
-            .resizable(true)
-            .default_width(540.0)
-            .min_width(480.0)
-            .max_height(660.0)
+            .resizable(false)
+            .fixed_size(Vec2::new(560.0, 470.0))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.global_style())
@@ -534,6 +532,9 @@ impl AiDubDialog {
                 ui.separator();
                 ui.add_space(6.0);
 
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 match self.active_tab {
                     DubTab::VideoPipeline => {
                         self.render_video_pipeline_tab(
@@ -601,6 +602,7 @@ impl AiDubDialog {
                         }
                     });
                 }
+                }); // ScrollArea
             });
 
         if let Some(r) = win_resp {
@@ -978,7 +980,7 @@ impl AiDubDialog {
                 let can_run = active_media.is_some() && (self.generate_subtitles || self.generate_dubbed_audio);
                 let btn = ui.add_enabled(
                     can_run,
-                    egui::Button::new(RichText::new("🚀 One-Click Dub & Generate Subtitles").strong()),
+                    egui::Button::new(RichText::new("Generate Dub & Subtitles").strong()),
                 );
                 if btn.clicked() {
                     if let Some(media_path) = active_media {
@@ -1483,7 +1485,22 @@ impl AiDubDialog {
                     egui_ctx.request_repaint();
 
                     let wav_16k = work_dir.join("extracted_16k.wav");
-                    if let Err(e) = Player::extract_audio_to_wav(&media_path, aid, 16000, true, &wav_16k, &cancel_arc) {
+                    if let Err(e) = Player::extract_audio_to_wav_with_progress(
+                        &media_path,
+                        aid,
+                        16000,
+                        true,
+                        &wav_16k,
+                        &cancel_arc,
+                        |pos, dur| {
+                            if let Ok(mut p) = progress_arc.lock() {
+                                let frac = (pos / dur).clamp(0.0, 1.0) as f32;
+                                p.progress_frac = 0.08 + 0.14 * frac;
+                                p.status = format!("Step 1/4: Extracting audio ({:.0}%)...", frac * 100.0);
+                            }
+                            egui_ctx.request_repaint();
+                        },
+                    ) {
                         fail_progress(&progress_arc, &egui_ctx, e);
                         return;
                     }

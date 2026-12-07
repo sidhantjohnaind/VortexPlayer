@@ -291,35 +291,35 @@ jobs:
           fi
           VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>VortexPlayer</string>
-  <key>CFBundleDisplayName</key><string>VortexPlayer</string>
-  <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
-  <key>CFBundleVersion</key><string>${VER}</string>
-  <key>CFBundleShortVersionString</key><string>${VER}</string>
-  <key>CFBundleExecutable</key><string>vortex-player-egui</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key><string>Media File</string>
-      <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>CFBundleTypeExtensions</key>
-      <array>
-        <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
-        <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
-        <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
-        <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
-      </array>
-    </dict>
-  </array>
-</dict>
-</plist>
-PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>VortexPlayer</string>
+            <key>CFBundleDisplayName</key><string>VortexPlayer</string>
+            <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Media File</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
+                  <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
+                  <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
+                  <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
           # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
           codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
           codesign --force --sign - "$APP" || true
@@ -366,35 +366,35 @@ PLIST
           fi
           VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>VortexPlayer</string>
-  <key>CFBundleDisplayName</key><string>VortexPlayer</string>
-  <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
-  <key>CFBundleVersion</key><string>${VER}</string>
-  <key>CFBundleShortVersionString</key><string>${VER}</string>
-  <key>CFBundleExecutable</key><string>vortex-player-egui</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key><string>Media File</string>
-      <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>CFBundleTypeExtensions</key>
-      <array>
-        <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
-        <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
-        <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
-        <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
-      </array>
-    </dict>
-  </array>
-</dict>
-</plist>
-PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>VortexPlayer</string>
+            <key>CFBundleDisplayName</key><string>VortexPlayer</string>
+            <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Media File</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
+                  <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
+                  <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
+                  <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
           # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
           codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
           codesign --force --sign - "$APP" || true

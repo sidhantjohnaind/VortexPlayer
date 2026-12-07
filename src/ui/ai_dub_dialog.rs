@@ -289,6 +289,7 @@ pub struct AiDubProgress {
     pub error: Option<String>,
     pub output_sub_path: Option<PathBuf>,
     pub output_audio_path: Option<PathBuf>,
+    pub translated_text: Option<String>,
 }
 
 impl AiDubProgress {
@@ -458,7 +459,12 @@ impl AiDubDialog {
             self.open_for_current_media(stats);
         }
 
-        // Auto-apply completed outputs once on main UI thread
+        // Sync translated preview & auto-apply completed outputs once on main UI thread
+        if let Ok(mut p) = self.progress.lock() {
+            if let Some(t) = p.translated_text.take() {
+                self.tta_translated_preview = t;
+            }
+        }
         if self.auto_load_into_player {
             let (done_sub, done_aud) = if let Ok(p) = self.progress.lock() {
                 if !p.is_running && p.error.is_none() {
@@ -630,368 +636,339 @@ impl AiDubDialog {
                 .fill(Color32::from_rgb(22, 26, 38))
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
                 .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::same(10))
+                .inner_margin(Margin::same(12))
         };
 
-        egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
-            // Card 1: Source Media & Languages
-            card().show(ui, |ui| {
-                ui.label(RichText::new("1. Media & Languages").strong().size(12.0).color(skin.accent_primary));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let lbl = active_media
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "(No media loaded)".to_string());
-                    ui.label(RichText::new(lbl).size(11.5).strong().color(Color32::WHITE));
-                    if ui.small_button("Browse...").clicked() && !is_running {
-                        if let Some(p) = rfd::FileDialog::new()
-                            .add_filter("Media", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "wav", "flac", "m4a", "ogg"])
-                            .pick_file()
-                        {
-                            self.source_media_override = Some(p);
-                        }
+        card().show(ui, |ui| {
+            // Row 1: Media file
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Media:").size(11.5).color(skin.text_muted));
+                let lbl = active_media
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "(No media loaded)".to_string());
+                ui.label(RichText::new(lbl).size(11.5).strong().color(Color32::WHITE));
+                if ui.small_button("Browse...").clicked() && !is_running {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Media", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "wav", "flac", "m4a", "ogg"])
+                        .pick_file()
+                    {
+                        self.source_media_override = Some(p);
                     }
-                    if self.source_media_override.is_some() && ui.small_button("Reset").clicked() {
-                        self.source_media_override = None;
-                    }
-                });
-                if !stats.audio_tracks.is_empty() && self.source_media_override.is_none() {
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Track:").size(11.0).color(skin.text_muted));
-                        let cur_aid = self.selected_aid.unwrap_or(stats.selected_audio_track);
-                        let cur_label = stats
-                            .audio_tracks
-                            .iter()
-                            .find(|t| t.id == cur_aid)
-                            .map(|t| format!("#{} [{}] {}", t.id, t.lang, t.title))
-                            .unwrap_or_else(|| format!("Track #{}", cur_aid));
-                        egui::ComboBox::from_id_salt("ai_dub_aid")
-                            .selected_text(cur_label)
-                            .width(360.0)
-                            .show_ui(ui, |ui| {
-                                for tr in &stats.audio_tracks {
-                                    let label = format!("#{} [{}] {} ({})", tr.id, tr.lang, tr.title, tr.codec);
-                                    ui.selectable_value(&mut self.selected_aid, Some(tr.id), label);
-                                }
-                            });
-                    });
                 }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("From:").size(11.0).color(skin.text_muted));
-                    let src_lbl = SOURCE_LANGUAGES
-                        .iter()
-                        .find(|(c, _)| *c == self.source_lang)
-                        .map(|(_, l)| *l)
-                        .unwrap_or(&self.source_lang);
-                    egui::ComboBox::from_id_salt("ai_dub_src_lang")
-                        .selected_text(src_lbl)
-                        .width(145.0)
-                        .show_ui(ui, |ui| {
-                            for &(code, label) in SOURCE_LANGUAGES {
-                                ui.selectable_value(&mut self.source_lang, code.to_string(), label);
-                            }
-                        });
-                    ui.label(RichText::new("→ To:").size(11.0).color(skin.text_muted));
-                    let tgt_lbl = CONVERT_TARGET_LANGUAGES
-                        .iter()
-                        .find(|(c, _)| *c == self.target_lang)
-                        .map(|(_, l)| *l)
-                        .unwrap_or(&self.target_lang);
-                    let prev_tgt = self.target_lang.clone();
-                    egui::ComboBox::from_id_salt("ai_dub_tgt_lang")
-                        .selected_text(tgt_lbl)
-                        .width(155.0)
-                        .show_ui(ui, |ui| {
-                            for &(code, label) in CONVERT_TARGET_LANGUAGES {
-                                if code == "srt_only" {
-                                    continue;
-                                }
-                                ui.selectable_value(&mut self.target_lang, code.to_string(), label);
-                            }
-                        });
-                    if self.target_lang != prev_tgt {
-                        self.tts_voice = default_voice_for_lang(&self.target_lang).to_string();
-                    }
-                });
-            });
-
-            ui.add_space(6.0);
-
-            // Card 2: Speech Recognition & Translation
-            card().show(ui, |ui| {
-                ui.label(RichText::new("2. Speech Recognition & Translation").strong().size(12.0).color(skin.accent_primary));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Speech:").size(11.0).color(skin.text_muted));
-                    egui::ComboBox::from_id_salt("ai_dub_stt_engine")
-                        .selected_text(self.stt_engine.label())
-                        .width(265.0)
-                        .show_ui(ui, |ui| {
-                            for eng in [
-                                SttEngine::AutoLocalWhisper,
-                                SttEngine::CloudWhisperApi,
-                                SttEngine::UseExistingSubtitles,
-                            ] {
-                                ui.selectable_value(&mut self.stt_engine, eng, eng.label());
-                            }
-                        });
-                    if self.stt_engine == SttEngine::AutoLocalWhisper {
-                        egui::ComboBox::from_id_salt("ai_dub_whisper_model")
-                            .selected_text(&self.whisper_model)
-                            .width(95.0)
-                            .show_ui(ui, |ui| {
-                                for m in ["tiny", "base", "small", "medium", "large-v3"] {
-                                    ui.selectable_value(&mut self.whisper_model, m.to_string(), m);
-                                }
-                            });
-                    }
-                });
-
-                if self.stt_engine == SttEngine::CloudWhisperApi {
-                    ui.add_space(3.0);
-                    ui.horizontal(|ui| {
-                        let prev_p = self.cloud_provider;
-                        egui::ComboBox::from_id_salt("ai_dub_cloud_provider")
-                            .selected_text(self.cloud_provider.label())
-                            .width(175.0)
-                            .show_ui(ui, |ui| {
-                                for p in [CloudSttProvider::Groq, CloudSttProvider::OpenAI, CloudSttProvider::Custom] {
-                                    ui.selectable_value(&mut self.cloud_provider, p, p.label());
-                                }
-                            });
-                        if self.cloud_provider != prev_p {
-                            self.api_endpoint = self.cloud_provider.default_endpoint().to_string();
-                            self.api_model = self.cloud_provider.default_model().to_string();
-                        }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.api_key)
-                                .password(true)
-                                .desired_width(210.0)
-                                .hint_text("API Key (gsk_... / sk-...)"),
-                        );
-                    });
-                } else if self.stt_engine == SttEngine::UseExistingSubtitles {
-                    ui.add_space(3.0);
-                    ui.horizontal(|ui| {
-                        let sub_lbl = self
-                            .existing_sub_override
-                            .as_ref()
-                            .and_then(|p| p.file_name())
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| {
-                                if !explorer_cues.is_empty() {
-                                    format!("Loaded cues ({} lines)", explorer_cues.len())
-                                } else {
-                                    "(Pick .srt/.ass/.vtt)".to_string()
-                                }
-                            });
-                        ui.label(RichText::new(sub_lbl).size(11.0).color(Color32::WHITE));
-                        if ui.small_button("Pick Subtitle...").clicked() && !is_running {
-                            if let Some(p) = rfd::FileDialog::new()
-                                .add_filter("Subtitles", &["srt", "ass", "ssa", "vtt"])
-                                .pick_file()
-                            {
-                                self.existing_sub_override = Some(p);
-                            }
-                        }
-                    });
-                }
-
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Translate:").size(11.0).color(skin.text_muted));
-                    egui::ComboBox::from_id_salt("ai_dub_trans_engine")
-                        .selected_text(self.translation_engine.label())
-                        .width(305.0)
-                        .show_ui(ui, |ui| {
-                            for te in [
-                                TranslationEngine::GoogleTranslateOnline,
-                                TranslationEngine::OfflineWhisperToEnglish,
-                                TranslationEngine::OfflineOllamaLlm,
-                            ] {
-                                ui.selectable_value(&mut self.translation_engine, te, te.label());
-                            }
-                        });
-                });
-                if self.translation_engine == TranslationEngine::OfflineOllamaLlm {
-                    ui.add_space(3.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.ollama_endpoint).desired_width(250.0));
-                        ui.add(egui::TextEdit::singleline(&mut self.ollama_model).desired_width(110.0));
-                    });
+                if self.source_media_override.is_some() && ui.small_button("Reset").clicked() {
+                    self.source_media_override = None;
                 }
             });
 
             ui.add_space(6.0);
 
-            // Card 3: Natural Voice & Audio Mix
-            card().show(ui, |ui| {
-                ui.label(RichText::new("3. Natural Voice & Mix").strong().size(12.0).color(skin.accent_primary));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Engine:").size(11.0).color(skin.text_muted));
-                    egui::ComboBox::from_id_salt("ai_dub_tts_engine")
-                        .selected_text(self.tts_engine.label())
-                        .width(240.0)
-                        .show_ui(ui, |ui| {
-                            for eng in [
-                                TtsEngine::EdgeNeural,
-                                TtsEngine::Kokoro82M,
-                                TtsEngine::Chatterbox,
-                                TtsEngine::WindowsSapi,
-                            ] {
-                                ui.selectable_value(&mut self.tts_engine, eng, eng.label());
-                            }
-                        });
-                    ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Rate"));
-                });
+            // Row 2: Languages
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("From:").size(11.5).color(skin.text_muted));
+                let src_lbl = SOURCE_LANGUAGES
+                    .iter()
+                    .find(|(c, _)| *c == self.source_lang)
+                    .map(|(_, l)| *l)
+                    .unwrap_or(&self.source_lang);
+                egui::ComboBox::from_id_salt("ai_dub_src_lang")
+                    .selected_text(src_lbl)
+                    .width(155.0)
+                    .show_ui(ui, |ui| {
+                        for &(code, label) in SOURCE_LANGUAGES {
+                            ui.selectable_value(&mut self.source_lang, code.to_string(), label);
+                        }
+                    });
 
-                ui.add_space(3.0);
+                ui.label(RichText::new("→ To:").size(11.5).color(skin.text_muted));
+                let tgt_lbl = CONVERT_TARGET_LANGUAGES
+                    .iter()
+                    .find(|(c, _)| *c == self.target_lang)
+                    .map(|(_, l)| *l)
+                    .unwrap_or(&self.target_lang);
+                let prev_tgt = self.target_lang.clone();
+                egui::ComboBox::from_id_salt("ai_dub_tgt_lang")
+                    .selected_text(tgt_lbl)
+                    .width(165.0)
+                    .show_ui(ui, |ui| {
+                        for &(code, label) in CONVERT_TARGET_LANGUAGES {
+                            if code == "srt_only" {
+                                continue;
+                            }
+                            ui.selectable_value(&mut self.target_lang, code.to_string(), label);
+                        }
+                    });
+                if self.target_lang != prev_tgt {
+                    self.tts_voice = default_voice_for_lang(&self.target_lang).to_string();
+                }
+            });
+
+            ui.add_space(6.0);
+
+            // Row 3: Voice Engine & Voice/Model
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Voice:").size(11.5).color(skin.text_muted));
+                egui::ComboBox::from_id_salt("ai_dub_tts_engine")
+                    .selected_text(self.tts_engine.label())
+                    .width(235.0)
+                    .show_ui(ui, |ui| {
+                        for eng in [
+                            TtsEngine::EdgeNeural,
+                            TtsEngine::Kokoro82M,
+                            TtsEngine::Chatterbox,
+                            TtsEngine::WindowsSapi,
+                        ] {
+                            ui.selectable_value(&mut self.tts_engine, eng, eng.label());
+                        }
+                    });
+
                 match self.tts_engine {
                     TtsEngine::EdgeNeural => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Voice:").size(11.0).color(skin.text_muted));
-                            let voice_lbl = NEURAL_VOICES
-                                .iter()
-                                .find(|(_, id, _)| *id == self.tts_voice)
-                                .map(|(_, _, lbl)| *lbl)
-                                .unwrap_or(&self.tts_voice);
-                            egui::ComboBox::from_id_salt("ai_dub_voice")
-                                .selected_text(voice_lbl)
-                                .width(320.0)
-                                .show_ui(ui, |ui| {
-                                    for &(_, id, label) in NEURAL_VOICES {
-                                        ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
-                                    }
-                                });
-                        });
+                        let voice_lbl = NEURAL_VOICES
+                            .iter()
+                            .find(|(_, id, _)| *id == self.tts_voice)
+                            .map(|(_, _, lbl)| *lbl)
+                            .unwrap_or(&self.tts_voice);
+                        egui::ComboBox::from_id_salt("ai_dub_voice")
+                            .selected_text(voice_lbl)
+                            .width(195.0)
+                            .show_ui(ui, |ui| {
+                                for &(_, id, label) in NEURAL_VOICES {
+                                    ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                                }
+                            });
                     }
                     TtsEngine::Kokoro82M => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Voice:").size(11.0).color(skin.text_muted));
-                            let kv_lbl = KOKORO_VOICES
-                                .iter()
-                                .find(|(id, _)| *id == self.kokoro_voice)
-                                .map(|(_, lbl)| *lbl)
-                                .unwrap_or(&self.kokoro_voice);
-                            egui::ComboBox::from_id_salt("ai_dub_kokoro_voice")
-                                .selected_text(kv_lbl)
-                                .width(230.0)
-                                .show_ui(ui, |ui| {
-                                    for &(id, label) in KOKORO_VOICES {
-                                        ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
-                                    }
-                                });
-                            ui.add(egui::TextEdit::singleline(&mut self.kokoro_endpoint).desired_width(145.0));
-                        });
+                        let kv_lbl = KOKORO_VOICES
+                            .iter()
+                            .find(|(id, _)| *id == self.kokoro_voice)
+                            .map(|(_, lbl)| *lbl)
+                            .unwrap_or(&self.kokoro_voice);
+                        egui::ComboBox::from_id_salt("ai_dub_kokoro_voice")
+                            .selected_text(kv_lbl)
+                            .width(195.0)
+                            .show_ui(ui, |ui| {
+                                for &(id, label) in KOKORO_VOICES {
+                                    ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
+                                }
+                            });
                     }
                     TtsEngine::Chatterbox => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Model:").size(11.0).color(skin.text_muted));
-                            egui::ComboBox::from_id_salt("ai_dub_cb_variant")
-                                .selected_text(self.chatterbox_variant.label())
-                                .width(205.0)
-                                .show_ui(ui, |ui| {
-                                    for v in [
-                                        ChatterboxVariant::Turbo,
-                                        ChatterboxVariant::Nano,
-                                        ChatterboxVariant::Standard,
-                                    ] {
-                                        ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
-                                    }
-                                });
-                            ui.add(egui::TextEdit::singleline(&mut self.chatterbox_endpoint).desired_width(155.0));
-                        });
+                        egui::ComboBox::from_id_salt("ai_dub_cb_variant")
+                            .selected_text(self.chatterbox_variant.label())
+                            .width(195.0)
+                            .show_ui(ui, |ui| {
+                                for v in [
+                                    ChatterboxVariant::Turbo,
+                                    ChatterboxVariant::Nano,
+                                    ChatterboxVariant::Standard,
+                                ] {
+                                    ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
+                                }
+                            });
                     }
                     TtsEngine::WindowsSapi => {}
                 }
-
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.mix_with_original_audio, "Keep Music/SFX");
-                    if self.mix_with_original_audio {
-                        egui::ComboBox::from_id_salt("ai_dub_vocal_sep")
-                            .selected_text(self.vocal_sep_mode.label())
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for vm in [
-                                    VocalSeparationMode::CenterVocalCancel,
-                                    VocalSeparationMode::DuckWholeAudio,
-                                    VocalSeparationMode::DemucsCli,
-                                ] {
-                                    ui.selectable_value(&mut self.vocal_sep_mode, vm, vm.label());
-                                }
-                            });
-                        ui.add(egui::Slider::new(&mut self.original_bg_volume, 0.05..=0.60).text("BG"));
-                    }
-                });
-
-                ui.add_space(3.0);
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.generate_subtitles, "Subtitles (.srt)");
-                    ui.checkbox(&mut self.generate_dubbed_audio, "Dubbed Audio (.wav)");
-                    ui.checkbox(&mut self.auto_load_into_player, "Auto-load");
-                });
-
-                egui::CollapsingHeader::new(RichText::new("Advanced Options").size(11.0).color(skin.text_muted))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.live_lookahead_mode, "Live Lookahead (25s around playhead)");
-                            ui.checkbox(&mut self.auto_fit_cue_timing, "Auto-fit cue timing");
-                        });
-                        ui.checkbox(&mut self.enable_multi_speaker_voices, "Multi-speaker voices ([SPEAKER_00]/[SPEAKER_01])");
-                        if self.enable_multi_speaker_voices && self.tts_engine == TtsEngine::EdgeNeural {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Speaker 2:").size(10.5).color(skin.text_muted));
-                                let v2_lbl = NEURAL_VOICES
-                                    .iter()
-                                    .find(|(_, id, _)| *id == self.secondary_tts_voice)
-                                    .map(|(_, _, lbl)| *lbl)
-                                    .unwrap_or(&self.secondary_tts_voice);
-                                egui::ComboBox::from_id_salt("ai_dub_sec_voice")
-                                    .selected_text(v2_lbl)
-                                    .width(230.0)
-                                    .show_ui(ui, |ui| {
-                                        for &(_, id, label) in NEURAL_VOICES {
-                                            ui.selectable_value(&mut self.secondary_tts_voice, id.to_string(), label);
-                                        }
-                                    });
-                            });
-                        }
-                        if self.tts_engine == TtsEngine::Chatterbox {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Slider::new(&mut self.chatterbox_exaggeration, 0.0..=1.0).text("Exaggeration"));
-                                ui.add(egui::Slider::new(&mut self.chatterbox_cfg_weight, 0.0..=1.0).text("CFG"));
-                            });
-                            ui.horizontal(|ui| {
-                                let ref_lbl = self
-                                    .chatterbox_ref_audio
-                                    .as_ref()
-                                    .and_then(|p| p.file_name())
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| "(Default voice)".to_string());
-                                ui.label(RichText::new(format!("Ref Audio: {}", ref_lbl)).size(10.5).color(Color32::WHITE));
-                                if ui.small_button("Pick Ref...").clicked() && !is_running {
-                                    if let Some(p) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac"]).pick_file() {
-                                        self.chatterbox_ref_audio = Some(p);
-                                    }
-                                }
-                                if self.chatterbox_ref_audio.is_some() && ui.small_button("Clear").clicked() {
-                                    self.chatterbox_ref_audio = None;
-                                }
-                            });
-                            ui.checkbox(&mut self.auto_clone_per_cue, "Auto-extract per-cue/speaker reference clip");
-                        }
-                    });
             });
+
+            if self.stt_engine == SttEngine::CloudWhisperApi {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("API Key:").size(11.0).color(skin.text_muted));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.api_key)
+                            .password(true)
+                            .desired_width(340.0)
+                            .hint_text("Groq (gsk_...) or OpenAI (sk-...) API key"),
+                    );
+                });
+            }
         });
 
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new(RichText::new("⚙ Settings & Advanced Options").size(11.5).color(skin.text_secondary))
+            .default_open(false)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    if !stats.audio_tracks.is_empty() && self.source_media_override.is_none() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Audio Track:").size(11.0).color(skin.text_muted));
+                            let cur_aid = self.selected_aid.unwrap_or(stats.selected_audio_track);
+                            let cur_label = stats
+                                .audio_tracks
+                                .iter()
+                                .find(|t| t.id == cur_aid)
+                                .map(|t| format!("#{} [{}] {}", t.id, t.lang, t.title))
+                                .unwrap_or_else(|| format!("Track #{}", cur_aid));
+                            egui::ComboBox::from_id_salt("ai_dub_aid")
+                                .selected_text(cur_label)
+                                .width(320.0)
+                                .show_ui(ui, |ui| {
+                                    for tr in &stats.audio_tracks {
+                                        let label = format!("#{} [{}] {} ({})", tr.id, tr.lang, tr.title, tr.codec);
+                                        ui.selectable_value(&mut self.selected_aid, Some(tr.id), label);
+                                    }
+                                });
+                        });
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Speech-to-Text:").size(11.0).color(skin.text_muted));
+                        egui::ComboBox::from_id_salt("ai_dub_stt_engine")
+                            .selected_text(self.stt_engine.label())
+                            .width(230.0)
+                            .show_ui(ui, |ui| {
+                                for eng in [
+                                    SttEngine::AutoLocalWhisper,
+                                    SttEngine::CloudWhisperApi,
+                                    SttEngine::UseExistingSubtitles,
+                                ] {
+                                    ui.selectable_value(&mut self.stt_engine, eng, eng.label());
+                                }
+                            });
+                        if self.stt_engine == SttEngine::AutoLocalWhisper {
+                            egui::ComboBox::from_id_salt("ai_dub_whisper_model")
+                                .selected_text(&self.whisper_model)
+                                .width(85.0)
+                                .show_ui(ui, |ui| {
+                                    for m in ["tiny", "base", "small", "medium", "large-v3"] {
+                                        ui.selectable_value(&mut self.whisper_model, m.to_string(), m);
+                                    }
+                                });
+                        }
+                    });
+
+                    if self.stt_engine == SttEngine::CloudWhisperApi {
+                        ui.horizontal(|ui| {
+                            let prev_p = self.cloud_provider;
+                            egui::ComboBox::from_id_salt("ai_dub_cloud_provider")
+                                .selected_text(self.cloud_provider.label())
+                                .width(195.0)
+                                .show_ui(ui, |ui| {
+                                    for p in [CloudSttProvider::Groq, CloudSttProvider::OpenAI, CloudSttProvider::Custom] {
+                                        ui.selectable_value(&mut self.cloud_provider, p, p.label());
+                                    }
+                                });
+                            if self.cloud_provider != prev_p {
+                                self.api_endpoint = self.cloud_provider.default_endpoint().to_string();
+                                self.api_model = self.cloud_provider.default_model().to_string();
+                            }
+                        });
+                    } else if self.stt_engine == SttEngine::UseExistingSubtitles {
+                        ui.horizontal(|ui| {
+                            let sub_lbl = self
+                                .existing_sub_override
+                                .as_ref()
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| {
+                                    if !explorer_cues.is_empty() {
+                                        format!("Loaded cues ({} lines)", explorer_cues.len())
+                                    } else {
+                                        "(Pick .srt/.ass/.vtt)".to_string()
+                                    }
+                                });
+                            ui.label(RichText::new(sub_lbl).size(11.0).color(Color32::WHITE));
+                            if ui.small_button("Pick Subtitle...").clicked() && !is_running {
+                                if let Some(p) = rfd::FileDialog::new()
+                                    .add_filter("Subtitles", &["srt", "ass", "ssa", "vtt"])
+                                    .pick_file()
+                                {
+                                    self.existing_sub_override = Some(p);
+                                }
+                            }
+                        });
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Translation:").size(11.0).color(skin.text_muted));
+                        egui::ComboBox::from_id_salt("ai_dub_trans_engine")
+                            .selected_text(self.translation_engine.label())
+                            .width(290.0)
+                            .show_ui(ui, |ui| {
+                                for te in [
+                                    TranslationEngine::GoogleTranslateOnline,
+                                    TranslationEngine::OfflineWhisperToEnglish,
+                                    TranslationEngine::OfflineOllamaLlm,
+                                ] {
+                                    ui.selectable_value(&mut self.translation_engine, te, te.label());
+                                }
+                            });
+                    });
+                    if self.translation_engine == TranslationEngine::OfflineOllamaLlm {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.ollama_endpoint).desired_width(240.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.ollama_model).desired_width(110.0));
+                        });
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.mix_with_original_audio, "Keep Music/SFX");
+                        if self.mix_with_original_audio {
+                            egui::ComboBox::from_id_salt("ai_dub_vocal_sep")
+                                .selected_text(self.vocal_sep_mode.label())
+                                .width(195.0)
+                                .show_ui(ui, |ui| {
+                                    for vm in [
+                                        VocalSeparationMode::CenterVocalCancel,
+                                        VocalSeparationMode::DuckWholeAudio,
+                                        VocalSeparationMode::DemucsCli,
+                                    ] {
+                                        ui.selectable_value(&mut self.vocal_sep_mode, vm, vm.label());
+                                    }
+                                });
+                            ui.add(egui::Slider::new(&mut self.original_bg_volume, 0.05..=0.60).text("BG"));
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Speech Rate"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.generate_subtitles, "Subtitles (.srt)");
+                        ui.checkbox(&mut self.generate_dubbed_audio, "Dubbed Audio (.wav)");
+                        ui.checkbox(&mut self.auto_load_into_player, "Auto-load");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.live_lookahead_mode, "Live Lookahead (25s)");
+                        ui.checkbox(&mut self.auto_fit_cue_timing, "Auto-fit timing");
+                        ui.checkbox(&mut self.enable_multi_speaker_voices, "Multi-speaker");
+                    });
+
+                    if self.tts_engine == TtsEngine::Kokoro82M {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Kokoro URL:").size(10.5).color(skin.text_muted));
+                            ui.add(egui::TextEdit::singleline(&mut self.kokoro_endpoint).desired_width(290.0));
+                        });
+                    } else if self.tts_engine == TtsEngine::Chatterbox {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Chatterbox URL:").size(10.5).color(skin.text_muted));
+                            ui.add(egui::TextEdit::singleline(&mut self.chatterbox_endpoint).desired_width(270.0));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Slider::new(&mut self.chatterbox_exaggeration, 0.0..=1.0).text("Exag"));
+                            ui.add(egui::Slider::new(&mut self.chatterbox_cfg_weight, 0.0..=1.0).text("CFG"));
+                        });
+                        ui.horizontal(|ui| {
+                            let ref_lbl = self
+                                .chatterbox_ref_audio
+                                .as_ref()
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "Default voice".to_string());
+                            if ui.small_button(format!("Ref Audio: {}", ref_lbl)).clicked() && !is_running {
+                                if let Some(p) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac"]).pick_file() {
+                                    self.chatterbox_ref_audio = Some(p);
+                                }
+                            }
+                            ui.checkbox(&mut self.auto_clone_per_cue, "Auto-clone per cue");
+                        });
+                    }
+                });
+            });
+
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
             if is_running {
                 if ui.button("⏹ Cancel").clicked() {
@@ -1001,7 +978,7 @@ impl AiDubDialog {
                 let can_run = active_media.is_some() && (self.generate_subtitles || self.generate_dubbed_audio);
                 let btn = ui.add_enabled(
                     can_run,
-                    egui::Button::new(RichText::new("🚀 Extract, Translate & Generate Dub").strong()),
+                    egui::Button::new(RichText::new("🚀 One-Click Dub & Generate Subtitles").strong()),
                 );
                 if btn.clicked() {
                     if let Some(media_path) = active_media {
@@ -1039,7 +1016,7 @@ impl AiDubDialog {
             egui::TextEdit::multiline(&mut self.tta_input_text)
                 .desired_rows(5)
                 .desired_width(f32::INFINITY)
-                .hint_text("Example: こんにちは、元気ですか？ (or any English/Hindi/Japanese text...)"),
+                .hint_text("Enter or paste text in any language (English, Japanese, Hindi, etc.)..."),
         );
         ui.add_space(6.0);
 
@@ -1125,26 +1102,61 @@ impl AiDubDialog {
         });
 
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Speech Rate"));
-            ui.checkbox(&mut self.auto_load_into_player, "Play / Load in VortexPlayer when done");
-        });
+        egui::CollapsingHeader::new(RichText::new("⚙ Voice & Server Settings").size(11.0).color(skin.text_muted))
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Speech Rate"));
+                    ui.checkbox(&mut self.auto_load_into_player, "Play when done");
+                });
+                if self.tts_engine == TtsEngine::Chatterbox {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Server URL:").size(10.5).color(skin.text_muted));
+                        ui.add(egui::TextEdit::singleline(&mut self.chatterbox_endpoint).desired_width(220.0));
+                        let ref_lbl = self
+                            .chatterbox_ref_audio
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "Default voice".to_string());
+                        if ui.small_button(format!("Ref: {}", ref_lbl)).clicked() && !is_running {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac"]).pick_file() {
+                                self.chatterbox_ref_audio = Some(p);
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut self.chatterbox_exaggeration, 0.0..=1.0).text("Exaggeration"));
+                        ui.add(egui::Slider::new(&mut self.chatterbox_cfg_weight, 0.0..=1.0).text("CFG"));
+                    });
+                } else if self.tts_engine == TtsEngine::Kokoro82M {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Kokoro URL:").size(10.5).color(skin.text_muted));
+                        ui.add(egui::TextEdit::singleline(&mut self.kokoro_endpoint).desired_width(290.0));
+                    });
+                }
+            });
 
         if !self.tta_translated_preview.is_empty() {
-            ui.add_space(4.0);
-            ui.label(RichText::new(format!("Translated: {}", self.tta_translated_preview)).size(11.0).color(Color32::from_rgb(155, 225, 195)));
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("Translated: {}", self.tta_translated_preview)).size(11.5).color(Color32::from_rgb(155, 225, 195)));
         }
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let can_run = !is_running && !self.tta_input_text.trim().is_empty();
+            let primary_label = if self.tta_translate_first {
+                "🔊 Translate & Convert to Audio"
+            } else {
+                "🔊 Convert Text to Audio"
+            };
             if ui
-                .add_enabled(can_run, egui::Button::new(RichText::new("🔊 Convert Text to Natural Audio").strong()))
+                .add_enabled(can_run, egui::Button::new(RichText::new(primary_label).strong()))
                 .clicked()
             {
                 self.start_text_to_audio(ctx.clone());
             }
-            if ui.add_enabled(can_run, egui::Button::new("💾 Save Audio As...")).clicked() {
+            if ui.add_enabled(can_run, egui::Button::new("💾 Save As...")).clicked() {
                 let ext = self.tts_engine.output_ext();
                 if let Some(dest) = rfd::FileDialog::new()
                     .add_filter("Audio", &[ext, "wav", "mp3"])
@@ -1200,7 +1212,13 @@ impl AiDubDialog {
                 egui_ctx.request_repaint();
                 let fake_cues = [(0.0, 1.0, text.clone())];
                 match SubtitleConvertDialog::translate_batch(&fake_cues, &target_lang) {
-                    Ok(v) => v.into_iter().next().unwrap_or(text),
+                    Ok(v) => {
+                        let t = v.into_iter().next().unwrap_or(text);
+                        if let Ok(mut p) = progress_arc.lock() {
+                            p.translated_text = Some(t.clone());
+                        }
+                        t
+                    }
                     Err(e) => {
                         let mut p = progress_arc.lock().unwrap();
                         p.is_running = false;

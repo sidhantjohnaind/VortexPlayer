@@ -277,14 +277,52 @@ jobs:
 
       - name: Package macOS Apple Silicon Artifacts
         run: |
-          mkdir -p dist-macos-arm64/vortex-player-macos-arm64
-          cp target/aarch64-apple-darwin/release/vortex-player-egui dist-macos-arm64/vortex-player-macos-arm64/
-          cp README.md LICENSE dist-macos-arm64/vortex-player-macos-arm64/
+          PKG="dist-macos-arm64/vortex-player-macos-arm64"
+          APP="$PKG/VortexPlayer.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/aarch64-apple-darwin/release/vortex-player-egui "$APP/Contents/MacOS/vortex-player-egui"
+          chmod +x "$APP/Contents/MacOS/vortex-player-egui"
+          cp target/aarch64-apple-darwin/release/vortex-player-egui "$PKG/"
+          chmod +x "$PKG/vortex-player-egui"
+          cp README.md LICENSE "$PKG/"
           if [ -f "assets/icon.png" ]; then
-            cp assets/icon.png dist-macos-arm64/vortex-player-macos-arm64/
+            cp assets/icon.png "$PKG/"
+            cp assets/icon.png "$APP/Contents/Resources/icon.png"
           fi
-          chmod +x dist-macos-arm64/vortex-player-macos-arm64/vortex-player-egui
-          
+          VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>VortexPlayer</string>
+  <key>CFBundleDisplayName</key><string>VortexPlayer</string>
+  <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
+  <key>CFBundleVersion</key><string>${VER}</string>
+  <key>CFBundleShortVersionString</key><string>${VER}</string>
+  <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Media File</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
+        <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
+        <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
+        <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+          # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
+          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
+          codesign --force --sign - "$APP" || true
           cd dist-macos-arm64
           tar -czf VortexPlayer-macos-arm64.tar.gz vortex-player-macos-arm64
           shasum -a 256 VortexPlayer-macos-arm64.tar.gz > VortexPlayer-macos-arm64.tar.gz.sha256
@@ -314,14 +352,52 @@ jobs:
 
       - name: Package macOS Intel Artifacts
         run: |
-          mkdir -p dist-macos-x64/vortex-player-macos-x86_64
-          cp target/x86_64-apple-darwin/release/vortex-player-egui dist-macos-x64/vortex-player-macos-x86_64/
-          cp README.md LICENSE dist-macos-x64/vortex-player-macos-x86_64/
+          PKG="dist-macos-x64/vortex-player-macos-x86_64"
+          APP="$PKG/VortexPlayer.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/x86_64-apple-darwin/release/vortex-player-egui "$APP/Contents/MacOS/vortex-player-egui"
+          chmod +x "$APP/Contents/MacOS/vortex-player-egui"
+          cp target/x86_64-apple-darwin/release/vortex-player-egui "$PKG/"
+          chmod +x "$PKG/vortex-player-egui"
+          cp README.md LICENSE "$PKG/"
           if [ -f "assets/icon.png" ]; then
-            cp assets/icon.png dist-macos-x64/vortex-player-macos-x86_64/
+            cp assets/icon.png "$PKG/"
+            cp assets/icon.png "$APP/Contents/Resources/icon.png"
           fi
-          chmod +x dist-macos-x64/vortex-player-macos-x86_64/vortex-player-egui
-          
+          VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>VortexPlayer</string>
+  <key>CFBundleDisplayName</key><string>VortexPlayer</string>
+  <key>CFBundleIdentifier</key><string>com.vortexmedia.vortexplayer</string>
+  <key>CFBundleVersion</key><string>${VER}</string>
+  <key>CFBundleShortVersionString</key><string>${VER}</string>
+  <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Media File</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>mkv</string><string>mp4</string><string>avi</string><string>mov</string>
+        <string>webm</string><string>m4v</string><string>ts</string><string>flv</string>
+        <string>mp3</string><string>flac</string><string>wav</string><string>m4a</string>
+        <string>aac</string><string>ogg</string><string>opus</string><string>m3u</string><string>m3u8</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+          # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
+          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
+          codesign --force --sign - "$APP" || true
           cd dist-macos-x64
           tar -czf VortexPlayer-macos-x86_64.tar.gz vortex-player-macos-x86_64
           shasum -a 256 VortexPlayer-macos-x86_64.tar.gz > VortexPlayer-macos-x86_64.tar.gz.sha256

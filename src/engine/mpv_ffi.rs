@@ -194,7 +194,9 @@ impl MpvFfi {
         let search_paths = vec![
             PathBuf::from("libmpv.2.dylib"),
             PathBuf::from("libmpv.dylib"),
+            PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"),
             PathBuf::from("/opt/homebrew/lib/libmpv.dylib"),
+            PathBuf::from("/usr/local/lib/libmpv.2.dylib"),
             PathBuf::from("/usr/local/lib/libmpv.dylib"),
         ];
 
@@ -219,6 +221,8 @@ impl MpvFfi {
                 let exe_candidates = [
                     exe_dir.join("libmpv.2.dylib"),
                     exe_dir.join("libmpv.dylib"),
+                    exe_dir.join("../Frameworks/libmpv.2.dylib"),
+                    exe_dir.join("../Frameworks/libmpv.dylib"),
                 ];
 
                 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
@@ -229,6 +233,14 @@ impl MpvFfi {
                         return Ok(candidate.clone());
                     }
                 }
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        if let Some(local_data) = dirs::data_local_dir() {
+            let fallback = local_data.join("VortexPlayer").join("libmpv-2.dll");
+            if fallback.exists() {
+                return Ok(fallback);
             }
         }
 
@@ -475,8 +487,38 @@ pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_
         }
     }
 
-    unsafe extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    // macOS: OpenGL entry points live in the OpenGL framework, not in EGL/GLX.
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::OnceLock;
+
+        static GL_FRAMEWORK: OnceLock<Option<libloading::Library>> = OnceLock::new();
+        let framework = GL_FRAMEWORK.get_or_init(|| unsafe {
+            libloading::Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").ok()
+        });
+
+        if let Some(lib) = framework {
+            if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
+                let p = *sym;
+                if !p.is_null() {
+                    return p;
+                }
+            }
+        }
+
+        unsafe extern "C" {
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        // Darwin's RTLD_DEFAULT is (void *)-2, unlike glibc where it is NULL.
+        const RTLD_DEFAULT: isize = -2;
+        return unsafe { dlsym(RTLD_DEFAULT as *mut c_void, name) };
     }
-    unsafe { dlsym(std::ptr::null_mut(), name) }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        unsafe extern "C" {
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        unsafe { dlsym(std::ptr::null_mut(), name) }
+    }
 }

@@ -162,6 +162,56 @@ impl SubtitleDownloader {
             }
         }
 
+        #[cfg(not(windows))]
+        {
+            let uri = format!(
+                "https://api.opensubtitles.com/api/v1/subtitles?query={}&languages={}&order_by=ratings",
+                crate::ui::subtitle_lookup_dialog::url_encode(q_clean),
+                lang
+            );
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(std::time::Duration::from_secs(8)))
+                .build()
+                .into();
+            if let Ok(resp) = agent
+                .get(&uri)
+                .header("User-Agent", "VortexPlayer v1.2")
+                .call()
+            {
+                if let Ok(text) = resp.into_body().read_to_string() {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if let Some(items) = parsed.get("data").and_then(|d| d.as_array()) {
+                            for item in items.iter().take(8) {
+                                let attrs = &item["attributes"];
+                                let rel = attrs["release"].as_str().unwrap_or("").trim();
+                                if rel.is_empty() {
+                                    continue;
+                                }
+                                let file_id = attrs["files"]
+                                    .as_array()
+                                    .and_then(|f| f.first())
+                                    .and_then(|f| f["file_id"].as_u64())
+                                    .map(|n| n.to_string())
+                                    .unwrap_or_default();
+                                results.push(SubtitleSearchResult {
+                                    id: item["id"]
+                                        .as_str()
+                                        .map(|s| s.to_string())
+                                        .or_else(|| item["id"].as_u64().map(|n| n.to_string()))
+                                        .unwrap_or_default(),
+                                    language: attrs["language"].as_str().unwrap_or(&lang).to_string(),
+                                    release_name: rel.to_string(),
+                                    download_url: file_id,
+                                    rating: attrs["ratings"].as_f64().unwrap_or(4.8) as f32,
+                                    format: "srt".to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         results
     }
 }

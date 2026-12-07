@@ -14,6 +14,15 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[derive(Default, Clone)]
+struct MpvDownloadState {
+    is_downloading: bool,
+    progress_frac: f32,
+    status: String,
+    error: Option<String>,
+    done_ok: bool,
+}
+
 pub struct VortexApp {
     smtc: crate::engine::SmtcEngine,
     shader_studio: ShaderStudioDialog,
@@ -127,6 +136,8 @@ pub struct VortexApp {
     menu_position: Option<Pos2>,
     show_remaining_time: bool,
     show_about_dialog: bool,
+    show_mpv_missing_popup: bool,
+    mpv_download: Arc<Mutex<MpvDownloadState>>,
     is_fullscreen: bool,
     pre_fullscreen_rect: Option<egui::Rect>,
     #[cfg(windows)]
@@ -317,44 +328,11 @@ impl VortexApp {
 
         let playlist = Arc::new(Mutex::new(Playlist::new()));
         let bookmark_mgr = BookmarkManager::new();
-        let player = match Player::new_with_options(
-            &config.hardware_decoding,
-            config.cache_demuxer_mb,
-            config.cache_demuxer_sec,
-        )
-        .map(Arc::new)
-        {
-            Ok(p) => {
-                crate::log_step("6b. Player::new succeeded");
-                p.set_volume(config.volume);
-                p.set_audio_device(&config.audio_device);
-                p.set_hwdec(&config.hardware_decoding);
-                p.set_audio_channels(&config.audio_channels);
-                p.set_audio_normalize(config.audio_normalize);
-                #[cfg(windows)]
-                p.set_wasapi_exclusive(config.wasapi_exclusive);
-                p.set_aspect_ratio(&config.aspect_ratio);
-                p.set_video_align_y(&config.video_align_y);
-                p.apply_all_subtitle_settings(&config);
-                p.set_hdr_tone_mapping(&config.hdr_tone_mapping);
-                p.set_hdr_colorspace_hint(config.hdr_target_colorspace_hint);
-                p.set_gamut_mapping(&config.gamut_mapping_mode);
-                p.set_speed(config.playback_speed);
-                p.set_framedrop(&config.framedrop_mode);
-                p.set_equalizer(config.eq_enabled, &config.eq_bands);
-                let _ = p.ensure_render_context(&cc.egui_ctx);
-                Ok(p)
-            }
-            Err(e) => {
-                let err_msg = format!(
-                    "VortexPlayer could not initialize the MPV media playback engine.\n\nError: {}\n\nPlease ensure libmpv-2.dll is present in the application folder.",
-                    e
-                );
-                crate::show_error_box("VortexPlayer - Playback Engine Error", &err_msg);
-                eprintln!("⚠️ VortexPlayer Player initialization error: {}", e);
-                Err(e)
-            }
-        };
+        let player = Self::init_player(&config, &cc.egui_ctx);
+        let show_mpv_missing_popup = player.is_err();
+        if let Err(ref e) = player {
+            eprintln!("⚠️ VortexPlayer Player initialization error: {}", e);
+        }
 
         let track_priority = crate::engine::TrackPriorityConfig::from_config(&config);
 
@@ -477,6 +455,8 @@ impl VortexApp {
             menu_position: None,
             show_remaining_time: false,
             show_about_dialog: false,
+            show_mpv_missing_popup,
+            mpv_download: Arc::new(Mutex::new(MpvDownloadState::default())),
             is_fullscreen: false,
             pre_fullscreen_rect: None,
             #[cfg(windows)]
@@ -2838,6 +2818,7 @@ impl VortexApp {
             || self.ai_dub_dialog.is_open
             || self.show_debug_log_dialog
             || self.shortcuts_dialog.is_open
+            || (self.show_mpv_missing_popup && self.player.is_err())
             || (self.stats_for_nerds.is_open && !self.stats_for_nerds.is_pinned)
     }
 
@@ -2978,7 +2959,11 @@ impl VortexApp {
                             {
                                 let _ = crate::platform::silent_command("notepad.exe").arg(&debug_path).spawn();
                             }
-                            #[cfg(not(windows))]
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open").arg(&debug_path).spawn();
+                            }
+                            #[cfg(all(unix, not(target_os = "macos")))]
                             {
                                 let _ = std::process::Command::new("xdg-open").arg(&debug_path).spawn();
                             }
@@ -7879,6 +7864,12 @@ impl eframe::App for VortexApp {
             }
         }
 
+        if self.show_mpv_missing_popup && self.player.is_err() {
+            if let Some(r) = self.render_mpv_missing_popup(&ctx) {
+                self.active_popup_rects.push(r);
+            }
+        }
+
         if self.show_surround_eq_dialog || self.preferences_dialog.open_floating_surround_eq {
             self.preferences_dialog.open_floating_surround_eq = false;
             self.show_surround_eq_dialog = true;
@@ -8288,6 +8279,473 @@ impl Drop for VortexApp {
     fn drop(&mut self) {
         crate::platform::remove_tray();
     }
+}
+
+impl VortexApp {
+    /// Initialize `Player` and apply persisted `AppConfig` playback settings.
+    fn init_player(config: &AppConfig, ctx: &egui::Context) -> Result<Arc<Player>, String> {
+        let p = Player::new_with_options(
+            &config.hardware_decoding,
+            config.cache_demuxer_mb,
+            config.cache_demuxer_sec,
+        )
+        .map(Arc::new)?;
+
+        crate::log_step("6b. Player::new succeeded");
+        p.set_volume(config.volume);
+        p.set_audio_device(&config.audio_device);
+        p.set_hwdec(&config.hardware_decoding);
+        p.set_audio_channels(&config.audio_channels);
+        p.set_audio_normalize(config.audio_normalize);
+        #[cfg(windows)]
+        p.set_wasapi_exclusive(config.wasapi_exclusive);
+        p.set_aspect_ratio(&config.aspect_ratio);
+        p.set_video_align_y(&config.video_align_y);
+        p.apply_all_subtitle_settings(config);
+        p.set_hdr_tone_mapping(&config.hdr_tone_mapping);
+        p.set_hdr_colorspace_hint(config.hdr_target_colorspace_hint);
+        p.set_gamut_mapping(&config.gamut_mapping_mode);
+        p.set_speed(config.playback_speed);
+        p.set_framedrop(&config.framedrop_mode);
+        p.set_equalizer(config.eq_enabled, &config.eq_bands);
+        let _ = p.ensure_render_context(ctx);
+        Ok(p)
+    }
+
+    fn render_mpv_missing_popup(&mut self, ctx: &egui::Context) -> Option<Rect> {
+        let mut should_retry = false;
+        let mut is_downloading = false;
+        let mut progress = 0.0_f32;
+        let mut status = String::new();
+        let mut dl_error: Option<String> = None;
+
+        if let Ok(mut dl) = self.mpv_download.lock() {
+            if dl.done_ok {
+                dl.done_ok = false;
+                should_retry = true;
+            }
+            is_downloading = dl.is_downloading;
+            progress = dl.progress_frac;
+            status = dl.status.clone();
+            dl_error = dl.error.clone();
+        }
+
+        if is_downloading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+
+        if should_retry {
+            match Self::init_player(&self.config, ctx) {
+                Ok(p) => {
+                    self.player = Ok(p);
+                    self.show_mpv_missing_popup = false;
+                    self.toast.info("libmpv installed and playback engine initialized.");
+                    return None;
+                }
+                Err(e) => {
+                    if let Ok(mut dl) = self.mpv_download.lock() {
+                        dl.error = Some(format!("libmpv installed, but initialization failed: {}", e));
+                    }
+                }
+            }
+        }
+
+        let init_err = match &self.player {
+            Err(e) => e.clone(),
+            Ok(_) => return None,
+        };
+
+        let mut start_download = false;
+        let mut manual_retry = false;
+        let mut dismiss = false;
+
+        let resp = egui::Window::new("libmpv Runtime Missing")
+            .id(egui::Id::new("mpv_missing_modal"))
+            .fixed_size([480.0, 290.0])
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.label(
+                    RichText::new("VortexPlayer requires libmpv to decode and play media.")
+                        .strong()
+                        .size(14.5),
+                );
+                ui.label(
+                    RichText::new(format!("Details: {}", init_err))
+                        .small()
+                        .color(Color32::from_rgb(180, 185, 200)),
+                );
+
+                ui.separator();
+
+                #[cfg(windows)]
+                ui.label(
+                    "Click below to automatically download libmpv-2.dll from shinchiro/mpv-winbuild-cmake and install it for VortexPlayer.",
+                );
+                #[cfg(target_os = "macos")]
+                ui.label(
+                    "Click below to install mpv via Homebrew (brew install mpv).",
+                );
+                #[cfg(all(unix, not(target_os = "macos")))]
+                ui.label(
+                    "Install libmpv via your package manager (e.g. sudo apt install libmpv-dev / sudo pacman -S mpv / sudo dnf install mpv-libs-devel), then click Retry.",
+                );
+
+                if is_downloading {
+                    ui.add(
+                        egui::ProgressBar::new(progress.clamp(0.0, 1.0))
+                            .show_percentage()
+                            .animate(true),
+                    );
+                }
+
+                if !status.is_empty() {
+                    ui.label(RichText::new(&status).small().color(Color32::from_rgb(140, 210, 255)));
+                }
+
+                if let Some(ref err) = dl_error {
+                    ui.label(RichText::new(err).small().color(Color32::from_rgb(255, 110, 110)));
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    #[cfg(any(windows, target_os = "macos"))]
+                    {
+                        let btn_text = if is_downloading {
+                            "Downloading..."
+                        } else {
+                            "Download & Install libmpv Now"
+                        };
+                        if ui
+                            .add_enabled(!is_downloading, egui::Button::new(btn_text))
+                            .clicked()
+                        {
+                            start_download = true;
+                        }
+                    }
+
+                    if ui
+                        .add_enabled(!is_downloading, egui::Button::new("Retry"))
+                        .clicked()
+                    {
+                        manual_retry = true;
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Continue Without Engine").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+            });
+
+        if start_download {
+            self.start_mpv_download();
+        }
+        if manual_retry {
+            match Self::init_player(&self.config, ctx) {
+                Ok(p) => {
+                    self.player = Ok(p);
+                    self.show_mpv_missing_popup = false;
+                    self.toast.info("Playback engine initialized.");
+                }
+                Err(e) => {
+                    if let Ok(mut dl) = self.mpv_download.lock() {
+                        dl.error = Some(e);
+                    }
+                }
+            }
+        }
+        if dismiss {
+            self.show_mpv_missing_popup = false;
+        }
+
+        resp.map(|r| r.response.rect)
+    }
+
+    fn start_mpv_download(&self) {
+        let state = Arc::clone(&self.mpv_download);
+        {
+            let mut dl = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            if dl.is_downloading {
+                return;
+            }
+            dl.is_downloading = true;
+            dl.progress_frac = 0.0;
+            dl.error = None;
+            dl.done_ok = false;
+            dl.status = "Preparing libmpv download...".to_string();
+        }
+
+        std::thread::spawn(move || {
+            let res = download_and_install_libmpv(&state);
+            if let Ok(mut dl) = state.lock() {
+                dl.is_downloading = false;
+                match res {
+                    Ok(()) => {
+                        dl.progress_frac = 1.0;
+                        dl.status = "libmpv installed! Initializing playback engine...".to_string();
+                        dl.done_ok = true;
+                    }
+                    Err(e) => {
+                        dl.error = Some(e);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
+fn download_and_install_libmpv(state: &Arc<Mutex<MpvDownloadState>>) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    if let Ok(mut dl) = state.lock() {
+        dl.status = "Querying latest libmpv release on GitHub...".to_string();
+        dl.progress_frac = 0.05;
+    }
+
+    let api_resp = ureq::get("https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest")
+        .header("User-Agent", "VortexPlayer-Updater")
+        .call()
+        .map_err(|e| format!("Failed to reach GitHub API: {}", e))?;
+
+    let json: serde_json::Value = api_resp
+        .into_body()
+        .read_json()
+        .map_err(|e| format!("Invalid GitHub API response: {}", e))?;
+
+    let assets = json["assets"]
+        .as_array()
+        .ok_or_else(|| "Release assets missing in GitHub response.".to_string())?;
+
+    let asset_url = assets
+        .iter()
+        .find_map(|a| {
+            let name = a["name"].as_str()?;
+            if !name.ends_with(".7z") {
+                return None;
+            }
+            let matched = if cfg!(target_arch = "aarch64") {
+                name.contains("mpv-dev-aarch64-") || name.contains("aarch64")
+            } else {
+                name.contains("mpv-dev-x86_64-") && !name.contains("-v3-")
+            };
+            if matched {
+                a["browser_download_url"].as_str().map(String::from)
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            assets.iter().find_map(|a| {
+                let name = a["name"].as_str()?;
+                if name.ends_with(".7z") && name.contains("mpv-dev-x86_64-v3-") {
+                    a["browser_download_url"].as_str().map(String::from)
+                } else {
+                    None
+                }
+            })
+        })
+        .ok_or_else(|| "Could not find a matching mpv-dev .7z asset.".to_string())?;
+
+    let temp_dir = std::env::temp_dir().join("vortex_mpv_dl");
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Failed to create temp directory: {}", e))?;
+    let archive_path = temp_dir.join("mpv-dev.7z");
+
+    let mut dl_resp = ureq::get(&asset_url)
+        .header("User-Agent", "VortexPlayer-Updater")
+        .call()
+        .map_err(|e| format!("Failed to download libmpv archive: {}", e))?;
+
+    let total_bytes: u64 = dl_resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+
+    let mut reader = dl_resp.body_mut().as_reader();
+    let mut out_file = std::fs::File::create(&archive_path)
+        .map_err(|e| format!("Failed to create temp archive: {}", e))?;
+
+    let mut buf = [0u8; 64 * 1024];
+    let mut downloaded: u64 = 0;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Download read error: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        std::io::Write::write_all(&mut out_file, &buf[..n])
+            .map_err(|e| format!("Failed to write archive: {}", e))?;
+        downloaded += n as u64;
+        if let Ok(mut dl) = state.lock() {
+            if total_bytes > 0 {
+                dl.progress_frac = 0.05 + 0.80 * (downloaded as f32 / total_bytes as f32);
+                dl.status = format!(
+                    "Downloading libmpv... ({:.1} / {:.1} MB)",
+                    downloaded as f64 / 1_048_576.0,
+                    total_bytes as f64 / 1_048_576.0
+                );
+            } else {
+                dl.status = format!(
+                    "Downloading libmpv... ({:.1} MB)",
+                    downloaded as f64 / 1_048_576.0
+                );
+            }
+        }
+    }
+    drop(out_file);
+
+    if let Ok(mut dl) = state.lock() {
+        dl.progress_frac = 0.88;
+        dl.status = "Extracting libmpv-2.dll...".to_string();
+    }
+
+    let extract_dir = temp_dir.join("extracted");
+    std::fs::create_dir_all(&extract_dir)
+        .map_err(|e| format!("Failed to create extract directory: {}", e))?;
+
+    let seven_zip = ["7z", r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe"]
+        .into_iter()
+        .find(|p| {
+            std::process::Command::new(p)
+                .arg("--help")
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .is_ok()
+        });
+
+    let extracted = if let Some(sz) = seven_zip {
+        std::process::Command::new(sz)
+            .args([
+                "e",
+                "-y",
+                &format!("-o{}", extract_dir.display()),
+                &archive_path.to_string_lossy(),
+                "*mpv-2.dll",
+                "-r",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    } else {
+        std::process::Command::new("tar.exe")
+            .args([
+                "-xf",
+                &archive_path.to_string_lossy(),
+                "-C",
+                &extract_dir.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    if !extracted {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err("Failed to extract libmpv archive (neither 7z nor tar.exe succeeded).".to_string());
+    }
+
+    let found_dll = find_mpv_dll_in_dir(&extract_dir)
+        .ok_or_else(|| "libmpv-2.dll was not found inside the downloaded archive.".to_string())?;
+
+    let mut install_targets: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            install_targets.push(dir.join("libmpv-2.dll"));
+        }
+    }
+    if let Some(local_data) = dirs::data_local_dir() {
+        install_targets.push(local_data.join("VortexPlayer").join("libmpv-2.dll"));
+    }
+
+    let mut installed = false;
+    let mut last_err = String::new();
+    for target in install_targets {
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::copy(&found_dll, &target) {
+            Ok(_) => {
+                installed = true;
+                break;
+            }
+            Err(e) => {
+                last_err = format!("{} ({})", target.display(), e);
+            }
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    if installed {
+        Ok(())
+    } else {
+        Err(format!("Failed to install libmpv-2.dll: {}", last_err))
+    }
+}
+
+#[cfg(windows)]
+fn find_mpv_dll_in_dir(dir: &std::path::Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_mpv_dll_in_dir(&path) {
+                return Some(found);
+            }
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name.eq_ignore_ascii_case("libmpv-2.dll") || name.eq_ignore_ascii_case("mpv-2.dll") {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn download_and_install_libmpv(state: &Arc<Mutex<MpvDownloadState>>) -> Result<(), String> {
+    if let Ok(mut dl) = state.lock() {
+        dl.status = "Running brew install mpv...".to_string();
+        dl.progress_frac = 0.25;
+    }
+
+    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "brew"]
+        .into_iter()
+        .find(|p| std::process::Command::new(p).arg("--version").output().is_ok())
+        .ok_or_else(|| "Homebrew not found. Install Homebrew from https://brew.sh and run: brew install mpv".to_string())?;
+
+    let out = std::process::Command::new(brew)
+        .args(["install", "mpv"])
+        .output()
+        .map_err(|e| format!("Failed to launch brew: {}", e))?;
+
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        Err(format!("brew install mpv failed: {}", stderr.trim()))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn download_and_install_libmpv(_state: &Arc<Mutex<MpvDownloadState>>) -> Result<(), String> {
+    Err("Automatic install is not available on Linux. Install libmpv via your distro package manager and click Retry.".to_string())
 }
 
 // ── Native Win32 child window helpers (legacy, retained for reference) ────
@@ -8764,11 +9222,13 @@ fn update_child_window_geometry(
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
+#[allow(dead_code)]
 fn create_child_video_window(_parent_hwnd: isize) -> isize {
     0
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
+#[allow(dead_code)]
 fn update_child_window_geometry(
     _child_hwnd: isize,
     _x: i32,

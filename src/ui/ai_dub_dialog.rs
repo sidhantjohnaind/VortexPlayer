@@ -1787,6 +1787,7 @@ pub fn default_voice_for_lang(lang: &str) -> &'static str {
 }
 
 fn silent_cmd<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {

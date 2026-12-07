@@ -2144,8 +2144,47 @@ impl SubtitleLookupDialog {
 }
 
 fn fetch_inline_lookup(tr_url: &str, dict_url: Option<&str>) -> Result<InlineTranslationState, String> {
-    let mut cmd = Command::new("powershell");
     #[cfg(windows)]
+    let out = fetch_inline_lookup_powershell(tr_url, dict_url);
+
+    #[cfg(not(windows))]
+    let out = {
+        // Non-Windows: talk to the translation / dictionary endpoints directly.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(6)))
+            .build()
+            .into();
+        let tr_json = agent
+            .get(tr_url)
+            .header("User-Agent", "Mozilla/5.0")
+            .call()
+            .map_err(|e| format!("request failed: {}", e))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("read failed: {}", e))?;
+        let dict_json = dict_url.and_then(|url| {
+            agent
+                .get(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .call()
+                .ok()?
+                .body_mut()
+                .read_to_string()
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+        parse_inline_lookup_response(&tr_json, dict_json.as_deref())
+    };
+
+    out
+}
+
+#[cfg(windows)]
+fn fetch_inline_lookup_powershell(
+    tr_url: &str,
+    dict_url: Option<&str>,
+) -> Result<InlineTranslationState, String> {
+    let mut cmd = Command::new("powershell");
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);

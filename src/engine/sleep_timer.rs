@@ -133,7 +133,11 @@ impl SleepTimerEngine {
                         .creation_flags(0x08000000)
                         .spawn();
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = std::process::Command::new("pmset").arg("sleepnow").spawn();
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
                 {
                     let _ = std::process::Command::new("systemctl").arg("suspend").spawn();
                 }
@@ -147,7 +151,11 @@ impl SleepTimerEngine {
                         .creation_flags(0x08000000)
                         .spawn();
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = std::process::Command::new("pmset").arg("sleepnow").spawn();
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
                 {
                     let _ = std::process::Command::new("systemctl").arg("hibernate").spawn();
                 }
@@ -161,7 +169,13 @@ impl SleepTimerEngine {
                         .creation_flags(0x08000000)
                         .spawn();
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = std::process::Command::new("osascript")
+                        .args(["-e", "tell app \"System Events\" to shut down"])
+                        .spawn();
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
                 {
                     let _ = std::process::Command::new("shutdown").args(["-h", "+1"]).spawn();
                 }

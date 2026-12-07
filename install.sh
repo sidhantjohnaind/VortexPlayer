@@ -149,8 +149,23 @@ elif [ "$OS_KEY" = "linux" ]; then
   fi
 fi
 
-# 6. Linux Desktop Integration (.desktop file)
-if [ "$OS_KEY" = "linux" ]; then
+# 6. Desktop / App Bundle Integration
+if [ "$OS_KEY" = "macos" ]; then
+  APP_SRC="$(find "$TMP_DIR" -maxdepth 3 -type d -name "VortexPlayer.app" | head -n1)"
+  if [ -n "$APP_SRC" ]; then
+    APP_DEST="/Applications/VortexPlayer.app"
+    if [ ! -w "/Applications" ]; then
+      APP_DEST="${HOME}/Applications/VortexPlayer.app"
+      mkdir -p "${HOME}/Applications"
+    fi
+    rm -rf "$APP_DEST"
+    cp -R "$APP_SRC" "$APP_DEST"
+    # The release bundle is ad-hoc signed, not notarized. Clear the download
+    # quarantine flag so Gatekeeper does not block the first launch.
+    xattr -dr com.apple.quarantine "$APP_DEST" 2>/dev/null || true
+    printf "${GREEN}✔ Installed macOS App Bundle:${NC} %s\n" "$APP_DEST"
+  fi
+elif [ "$OS_KEY" = "linux" ]; then
   DESKTOP_DIR="${HOME}/.local/share/applications"
   mkdir -p "$DESKTOP_DIR"
   cat > "${DESKTOP_DIR}/vortexplayer.desktop" <<EOF

@@ -647,7 +647,15 @@ impl Player {
             Self::set_opt_str(&ffi, ctx, "ao", "wasapi");
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            // CoreAudio is the only native audio backend on macOS; naming the
+            // other drivers would just produce "no audio output" failures.
+            Self::set_opt_str(&ffi, ctx, "ao", "coreaudio");
+            Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes");
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             Self::set_opt_str(&ffi, ctx, "ao", "pipewire,alsa,pulse"); // Native Linux PipeWire & ALSA 5.1/7.1 direct audio
             Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes"); // Fast video decoding on Linux too

@@ -196,5 +196,17 @@ impl DiscNavigationDialog {
                     .output();
             });
         }
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::spawn(move || {
+                let _ = std::process::Command::new("drutil").arg("eject").output();
+            });
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::thread::spawn(move || {
+                let _ = std::process::Command::new("eject").output();
+            });
+        }
     }
 }

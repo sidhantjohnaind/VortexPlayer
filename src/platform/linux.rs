@@ -168,6 +168,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[".mkv", ".mp4", ".avi", ".mov", ".webm",
 pub const AUDIO_EXTENSIONS: &[&str] = &[".mp3", ".flac", ".wav", ".aac", ".ogg", ".opus", ".m4a", ".wma", ".alac"];
 pub const PLAYLIST_EXTENSIONS: &[&str] = &[".m3u", ".m3u8", ".dpl", ".pls", ".xspf"];
 
+#[cfg(not(target_os = "macos"))]
 const VIDEO_MIMES: &[&str] = &[
     "video/mp4",
     "video/x-matroska",
@@ -181,6 +182,7 @@ const VIDEO_MIMES: &[&str] = &[
     "video/3gpp",
 ];
 
+#[cfg(not(target_os = "macos"))]
 const AUDIO_MIMES: &[&str] = &[
     "audio/mpeg",
     "audio/mp3",
@@ -195,6 +197,7 @@ const AUDIO_MIMES: &[&str] = &[
     "audio/x-ms-wma",
 ];
 
+#[cfg(not(target_os = "macos"))]
 const PLAYLIST_MIMES: &[&str] = &[
     "audio/x-mpegurl",
     "application/vnd.apple.mpegurl",
@@ -202,6 +205,7 @@ const PLAYLIST_MIMES: &[&str] = &[
     "application/xspf+xml",
 ];
 
+#[cfg(not(target_os = "macos"))]
 fn xdg_data_home() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
@@ -211,6 +215,15 @@ fn xdg_data_home() -> Option<std::path::PathBuf> {
 /// Ensures `vortex-player.png` and `vortex-player.desktop` exist in `~/.local/share/`
 /// so Wayland & X11 docks/taskbars display the VortexPlayer icon for the running binary.
 pub fn ensure_desktop_icon() {
+    // macOS takes the application icon from the `.app` bundle's Info.plist.
+    // There is no XDG icon/desktop-entry system to populate, so this is a no-op.
+    #[cfg(target_os = "macos")]
+    {
+        return;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
     const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
     let Some(data_home) = xdg_data_home() else { return };
 
@@ -267,8 +280,10 @@ pub fn ensure_desktop_icon() {
         );
         let _ = std::fs::write(&desktop_path, desktop_content);
     }
+    }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn desktop_file_path() -> Result<std::path::PathBuf, String> {
     let data_home = xdg_data_home()
         .ok_or_else(|| "Could not resolve XDG data directory".to_string())?;
@@ -276,6 +291,20 @@ fn desktop_file_path() -> Result<std::path::PathBuf, String> {
 }
 
 pub fn register_file_associations(category: AssocCategory) -> Result<usize, String> {
+    // macOS associates file types through the `.app` bundle's Info.plist.
+    // There is no runtime MIME-default database equivalent to xdg-mime.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = category;
+        return Err(
+            "File associations on macOS are declared in the application bundle (Info.plist) \
+             and cannot be changed from inside the running app."
+                .to_string(),
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
     let desktop_path = desktop_file_path()?;
     if let Some(parent) = desktop_path.parent() {
         std::fs::create_dir_all(parent)
@@ -345,9 +374,18 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
     }
 
     Ok(registered)
+    }
 }
 
 pub fn unregister_file_associations() -> Result<(), String> {
+    // Nothing is registered at runtime on macOS; the bundle owns associations.
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
     let desktop_path = desktop_file_path()?;
     if desktop_path.exists() {
         std::fs::remove_file(&desktop_path)
@@ -359,6 +397,16 @@ pub fn unregister_file_associations() -> Result<(), String> {
             .status();
     }
     Ok(())
+    }
 }
 
-pub fn open_windows_default_apps() {}
+pub fn open_windows_default_apps() {
+    // macOS has no single "Default apps" settings pane; open System Settings.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg("-a")
+            .arg("System Settings")
+            .spawn();
+    }
+}

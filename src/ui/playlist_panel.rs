@@ -638,6 +638,21 @@ impl PlaylistPanel {
                                                 .arg(format!("/select,\"{}\"", item_path.display()))
                                                 .spawn();
                                         }
+                                        #[cfg(target_os = "macos")]
+                                        {
+                                            let _ = std::process::Command::new("open")
+                                                .arg("-R")
+                                                .arg(&item_path)
+                                                .spawn();
+                                        }
+                                        #[cfg(all(unix, not(target_os = "macos")))]
+                                        {
+                                            if let Some(parent) = item_path.parent() {
+                                                let _ = std::process::Command::new("xdg-open")
+                                                    .arg(parent)
+                                                    .spawn();
+                                            }
+                                        }
                                         ui.close();
                                     }
                                     if ui.button("Copy File Path").clicked() {

@@ -17,6 +17,17 @@
 
 ---
 
+## ✨ What's New in v1.3.2+
+- **AI Audio Dubbing & Subtitle Studio** *(Audio / Subtitles menu)*:
+  - **Audio Track Extraction (`libmpv`)**: Extract any audio track from MKV/MP4/media files directly via bundled `libmpv` (no external `ffmpeg` required).
+  - **Speech-to-Subtitle & Translation**: Transcribe spoken dialogue (e.g. Japanese) to timestamped `.srt` via Local Whisper (`whisper-cli` / `faster-whisper`) or Cloud Whisper API (Groq / OpenAI), or start from existing subtitles, and batch-translate into English, Hindi, Spanish, and 10+ other languages.
+  - **Built-in Rust Neural Text-to-Audio & Background Ducking**: Synthesize natural neural speech (`msedge-tts` in pure Rust, OS-independent across Windows/Linux/macOS, with offline Windows SAPI5 fallback), auto-fit cue timing, **mix dubbed dialogue with ducked original background audio/music**, and auto-load both the `.srt` and `.dub.wav` tracks into VortexPlayer.
+  - **Standalone Text-to-Audio Converter Tab**: Paste any text, optionally translate it first, pick a neural voice & rate, and generate/play natural `.mp3` / `.wav` audio.
+- **Per-File External Track Persistence & Instant Selection**: Dragged or loaded external audio and subtitle files activate immediately, are saved per video, and auto-reload when you reopen the file.
+- **Millisecond (`ms`) Audio & Subtitle Sync with Total + Delta OSD**: Standardized `±100 ms` and `±500 ms` steps across shortcuts (`Shift+D`/`F`, `Shift+Alt+D`/`F`, `.`/`,`, `[`/`]`), context menu, and Control Panel, with cumulative `libmpv` tracking and OSD toasts showing both total offset and step delta in `ms`.
+- **Redesigned Vortex Disc & Per-File-Type Icons**: New cyan-indigo Vortex swirl app icon plus distinct embedded Windows shell icons for Video, Audio, and Playlist file types.
+- **Silent Windows Background Execution**: All helper calls use `CREATE_NO_WINDOW` so external PowerShell/CMD windows never pop up.
+
 ## ✨ What's New in v1.3.1
 - **On-the-Fly Whole-Subtitle Translator & Converter**: Translate or convert entire subtitle tracks (`.srt`, `.vtt`, `.ass`, `.ssa`, `.smi`, or embedded MKV/MP4 tracks via `ffmpeg`) into **`.srt`**, **`.vtt`**, or tag-safe **`.ass`** (preserving `[V4+ Styles]`, timestamps, drawings, and `{...}` override tags) and hot-load immediately as primary or secondary subtitles.
 - **Interactive Subtitle Word Lookup, Define & Translate HUD (`Shift+W`)**: Click or hover individual subtitle words for instant dictionary definitions, phonetics, synonyms, phrase building, and multi-language translation.
@@ -121,7 +132,8 @@ VortexPlayer elevates the deep power-user feature set of traditional desktop med
 | :--- | :---: | :---: |
 | **Dual Simultaneous Subtitles** | Primary + Secondary subtitle tracks | **Dual Track Subtitle Overlay** |
 | **3D Subtitle Z-Depth Parallax** | Z-axis depth displacement | **Flat, Close (+1), Medium (+2), Far (+3)** |
-| **Live Word Lookup & TTS** | Bing/Google Translate, SAPI5 TTS | **Instant Dictionary Lookup + Windows TTS Voice** |
+| **Live Word Lookup & TTS** | Bing/Google Translate, SAPI5 TTS | **Instant Dictionary Lookup (`Shift+W`) + Pure-Rust Neural TTS** |
+| **AI Audio Dubbing & Speech-to-Sub** | External CLI scripts | **Built-in Audio Extract + Whisper STT + Translate + Neural Dubbing w/ BG Ducking** |
 | **Online Subtitle Downloader** | OpenSubtitles API integration | **Built-in OpenSubtitles Downloader** |
 | **Supported Formats** | ASS, SSA, SRT, VTT, SMI, PGS, SUP | **Full ASS/SSA (libass), SRT, VTT, SMI, PGS** |
 | **Language & Track Priority** | Static language dropdown | **Multi-tier ISO Sequence (alang/slang), Surround Preference, Commentary & SDH Filters** |
@@ -171,6 +183,11 @@ VortexPlayer elevates the deep power-user feature set of traditional desktop med
 | `Left` / `Right` | Seek 5s backward / forward |
 | `Up` / `Down` | Volume control (up to 200% soft-boost) |
 | `F` / `Enter` | Toggle Fullscreen |
+| `Alt + P` | Toggle 1-Click Picture-in-Picture (PiP) |
+| `Shift + W` | Subtitle Word Lookup, Define & Translate HUD |
+| `Shift + D` / `Shift + F` | Audio Sync `-100 ms` / `+100 ms` |
+| `Shift + Alt + D` / `Shift + Alt + F` | Audio Sync `-500 ms` / `+500 ms` |
+| `.` / `,` | Subtitle Sync `-500 ms` / `+500 ms` (`Shift+>` / `Shift+<` for `±100 ms`) |
 | `Ctrl + O` | Open Media File |
 | `Ctrl + U` | Open Network Stream URL |
 | `Ctrl + Shift + 7` | **7.1 Surround Per-Channel Equalizer Studio** |
@@ -193,8 +210,35 @@ VortexPlayer elevates the deep power-user feature set of traditional desktop med
 ## 🛠️ Building & Running
 
 ### Requirements
-* Rust 1.80+ (MSVC toolchain on Windows)
+* Rust 1.80+ (MSVC toolchain on Windows, Xcode Command Line Tools on macOS)
 * `libmpv-2.dll` (automatically bundled in Windows x64 CI releases)
+
+#### macOS
+
+```bash
+# 1. Install the Xcode command line tools (C compiler + SDK headers)
+xcode-select --install
+
+# 2. Install libmpv through Homebrew (Apple Silicon or Intel paths are auto-detected)
+brew install mpv
+
+# 3. Build and run
+cargo build --release --target aarch64-apple-darwin   # Apple Silicon
+# cargo build --release --target x86_64-apple-darwin  # Intel
+cargo run --release
+```
+
+VortexPlayer looks for `libmpv.dylib` in `/opt/homebrew/lib` (Apple Silicon),
+`/usr/local/lib` (Intel), next to the executable, and in `../Frameworks`.
+
+The downloadable `.app` is ad-hoc signed but not notarized. If macOS blocks the
+first launch, right-click the app and choose **Open**, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/VortexPlayer.app
+```
+
+`install.sh` already clears this flag automatically after copying the bundle.
 
 ```bash
 # Build release executable
@@ -203,6 +247,11 @@ cargo build --release
 # Run VortexPlayer
 cargo run --release
 ```
+
+> **Platform notes:** Windows-specific desktop integration (system tray, global
+> hotkeys, taskbar controls, media session/thumbnail toolbars, and file-association
+> registration) is unavailable on macOS/Linux. Use the in-app controls instead;
+> macOS file associations are owned by the app bundle's `Info.plist`.
 
 ---
 

@@ -2834,6 +2834,8 @@ impl VortexApp {
             || self.boss_key_dialog.is_open
             || self.playback_history.is_open
             || self.auto_skip_dialog.is_open
+            || self.subtitle_convert_dialog.is_open
+            || self.ai_dub_dialog.is_open
             || self.show_debug_log_dialog
             || self.shortcuts_dialog.is_open
             || (self.stats_for_nerds.is_open && !self.stats_for_nerds.is_pinned)
@@ -5217,8 +5219,11 @@ impl eframe::App for VortexApp {
                         || (!self.subtitle_lookup.hud_open
                             && self.subtitle_lookup.last_hover_bar_rect.map_or(false, |r| r.contains(p)))
                 });
+                let over_active_popup = pointer_pos
+                    .map_or(false, |p| self.active_popup_rects.iter().any(|r| r.contains(p)));
                 let in_ui_overlay = over_bars
                     || pointer_in_hud
+                    || over_active_popup
                     || self.has_open_dialog()
                     || self.show_main_menu
                     || self.show_speed_popup

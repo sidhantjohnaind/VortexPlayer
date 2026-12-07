@@ -37,30 +37,30 @@ jobs:
       - name: Build Release Binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Download latest libmpv runtime DLL (x64)
-        if: matrix.arch == 'x64'
-        continue-on-error: true
+      - name: Download latest libmpv runtime DLL (${{ matrix.arch }})
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force -Path mpv-dl
-          $fallbackUrl = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261001/mpv-dev-x86_64-20261001-git-3186d369f9.7z"
-          $dlUrl = $fallbackUrl
-          try {
-            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "VortexPlayer-CI" }
-            $asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
-            if ($asset -and $asset.browser_download_url) {
-              $dlUrl = $asset.browser_download_url
-              Write-Host "Resolved latest libmpv asset: $($asset.name)"
-            }
-          } catch {
-            Write-Warning "GitHub API lookup failed, using fallback libmpv URL..."
+          $pattern = if ('${{ matrix.arch }}' -eq 'arm64') { '^mpv-dev-aarch64-.*\.7z$' } else { '^mpv-dev-x86_64-(?!v3).*\.7z$' }
+          $headers = @{ "User-Agent" = "VortexPlayer-CI" }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+          if (-not $asset -or -not $asset.browser_download_url) {
+            throw "Could not find libmpv asset matching $pattern"
           }
-          try {
-            curl.exe -sLo mpv-dl\mpv.7z "$dlUrl"
-            7z e mpv-dl\mpv.7z -o.\ "libmpv-2.dll" -r -y
-          } catch {
-            Write-Warning "Optional libmpv fetch failed, continuing with standalone binary..."
+          Write-Host "Downloading libmpv asset: $($asset.name)"
+          curl.exe -sSLf -o mpv-dl\mpv.7z "$($asset.browser_download_url)"
+          7z e mpv-dl\mpv.7z -o.\ "*mpv-2.dll" -r -y
+          if (-not (Test-Path "libmpv-2.dll") -and (Test-Path "mpv-2.dll")) {
+            Copy-Item "mpv-2.dll" "libmpv-2.dll" -Force
           }
+          if (-not (Test-Path "libmpv-2.dll")) {
+            throw "libmpv-2.dll was not found inside $($asset.name)"
+          }
+          Get-Item "libmpv-2.dll" | Select-Object Name, Length
 
       - name: Package Windows Artifacts
         shell: pwsh

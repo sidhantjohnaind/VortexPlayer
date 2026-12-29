@@ -151,7 +151,7 @@ impl SmtcEngine {
             self.last_artist = artist_str;
             self.last_album = album_str;
             self.last_cover = cover_str;
-            let dur = if duration_sec > 0.0 {
+            let dur = if duration_sec.is_finite() && duration_sec > 0.0 && duration_sec < 1e9 {
                 Some(Duration::from_secs_f64(duration_sec))
             } else {
                 None
@@ -163,7 +163,12 @@ impl SmtcEngine {
                 cover_url,
                 duration: dur,
             });
-            let pos = MediaPosition(Duration::from_secs_f64(time_pos_sec.max(0.0)));
+            let safe_pos = if time_pos_sec.is_finite() && time_pos_sec > 0.0 && time_pos_sec < 1e9 {
+                time_pos_sec
+            } else {
+                0.0
+            };
+            let pos = MediaPosition(Duration::from_secs_f64(safe_pos));
             let _ = controls.set_playback(if is_paused {
                 MediaPlayback::Paused { progress: Some(pos) }
             } else {
@@ -172,7 +177,12 @@ impl SmtcEngine {
             self.last_state = Some(is_paused);
         } else if self.last_state != Some(is_paused) {
             self.last_state = Some(is_paused);
-            let pos = MediaPosition(Duration::from_secs_f64(time_pos_sec.max(0.0)));
+            let safe_pos = if time_pos_sec.is_finite() && time_pos_sec > 0.0 && time_pos_sec < 1e9 {
+                time_pos_sec
+            } else {
+                0.0
+            };
+            let pos = MediaPosition(Duration::from_secs_f64(safe_pos));
             if is_paused {
                 let _ = controls.set_playback(MediaPlayback::Paused {
                     progress: Some(pos),

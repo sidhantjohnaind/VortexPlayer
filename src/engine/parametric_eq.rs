@@ -94,12 +94,16 @@ impl ParametricEqConfig {
 
         let mut filters = Vec::new();
 
-        if self.preamp_gain.abs() > 0.05 {
-            filters.push(format!("volume=volume={:.1}dB:precision=fixed", self.preamp_gain));
+        if self.preamp_gain.is_finite() && self.preamp_gain.abs() > 0.05 {
+            let p = self.preamp_gain.clamp(-24.0, 24.0);
+            filters.push(format!("volume=volume={:.1}dB:precision=fixed", p));
         }
 
         for node in &self.nodes {
             if !node.enabled {
+                continue;
+            }
+            if !node.freq.is_finite() || !node.gain.is_finite() || !node.q.is_finite() {
                 continue;
             }
             let freq = node.freq.clamp(10.0, 22000.0);
@@ -114,19 +118,19 @@ impl ParametricEqConfig {
                 }
                 FilterType::LowShelf => {
                     if gain.abs() > 0.05 {
-                        filters.push(format!("lowshelf=f={:.1}:gain={:.1}:poles=2", freq, gain));
+                        filters.push(format!("lowshelf=f={:.1}:gain={:.1}:width_type=q:w={:.2}", freq, gain, q));
                     }
                 }
                 FilterType::HighShelf => {
                     if gain.abs() > 0.05 {
-                        filters.push(format!("highshelf=f={:.1}:gain={:.1}:poles=2", freq, gain));
+                        filters.push(format!("highshelf=f={:.1}:gain={:.1}:width_type=q:w={:.2}", freq, gain, q));
                     }
                 }
                 FilterType::LowPass => {
-                    filters.push(format!("lowpass=f={:.1}:poles=2", freq));
+                    filters.push(format!("lowpass=f={:.1}:width_type=q:w={:.2}", freq, q));
                 }
                 FilterType::HighPass => {
-                    filters.push(format!("highpass=f={:.1}:poles=2", freq));
+                    filters.push(format!("highpass=f={:.1}:width_type=q:w={:.2}", freq, q));
                 }
                 FilterType::BandPass => {
                     filters.push(format!("bandpass=f={:.1}:width_type=q:w={:.2}", freq, q));
@@ -148,36 +152,44 @@ impl ParametricEqConfig {
         let mut preamp = 0.0;
         let mut nodes = Vec::new();
 
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+        for raw_line in text.lines() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
                 continue;
             }
 
             // Preamp: -6.0 dB
-            if line.to_lowercase().starts_with("preamp:") {
+            if line.to_ascii_lowercase().starts_with("preamp:") {
                 let parts: Vec<&str> = line.split_whitespace().collect();
                 if parts.len() >= 2 {
                     if let Ok(val) = parts[1].parse::<f64>() {
-                        preamp = val;
+                        if val.is_finite() {
+                            preamp = val.clamp(-24.0, 24.0);
+                        }
                     }
                 }
             }
             // Filter 1: ON PK Fc 1200 Hz Gain -3.5 dB Q 1.41
-            else if line.to_lowercase().starts_with("filter") {
+            else if line.to_ascii_lowercase().starts_with("filter") {
                 let parts: Vec<&str> = line.split_whitespace().collect();
                 let is_on = parts.iter().any(|&p| p.eq_ignore_ascii_case("on"));
-                
-                let filter_type = if parts.iter().any(|&p| p.eq_ignore_ascii_case("pk") || p.eq_ignore_ascii_case("peak")) {
+
+                let filter_type = if parts.iter().any(|&p| p.eq_ignore_ascii_case("pk") || p.eq_ignore_ascii_case("peq") || p.eq_ignore_ascii_case("peak")) {
                     FilterType::Peak
-                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("lsc") || p.eq_ignore_ascii_case("lowshelf")) {
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("lsc") || p.eq_ignore_ascii_case("ls") || p.eq_ignore_ascii_case("lowshelf")) {
                     FilterType::LowShelf
-                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("hsc") || p.eq_ignore_ascii_case("highshelf")) {
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("hsc") || p.eq_ignore_ascii_case("hs") || p.eq_ignore_ascii_case("highshelf")) {
                     FilterType::HighShelf
-                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("lp") || p.eq_ignore_ascii_case("lowpass")) {
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("lp") || p.eq_ignore_ascii_case("lpq") || p.eq_ignore_ascii_case("lowpass")) {
                     FilterType::LowPass
-                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("hp") || p.eq_ignore_ascii_case("highpass")) {
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("hp") || p.eq_ignore_ascii_case("hpq") || p.eq_ignore_ascii_case("highpass")) {
                     FilterType::HighPass
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("bp") || p.eq_ignore_ascii_case("bandpass")) {
+                    FilterType::BandPass
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("no") || p.eq_ignore_ascii_case("notch")) {
+                    FilterType::Notch
+                } else if parts.iter().any(|&p| p.eq_ignore_ascii_case("ap") || p.eq_ignore_ascii_case("allpass")) {
+                    FilterType::AllPass
                 } else {
                     FilterType::Peak
                 };
@@ -189,15 +201,15 @@ impl ParametricEqConfig {
                 for (i, &p) in parts.iter().enumerate() {
                     if p.eq_ignore_ascii_case("fc") && i + 1 < parts.len() {
                         if let Ok(v) = parts[i + 1].parse::<f64>() {
-                            freq = v;
+                            if v.is_finite() { freq = v.clamp(10.0, 22000.0); }
                         }
                     } else if p.eq_ignore_ascii_case("gain") && i + 1 < parts.len() {
                         if let Ok(v) = parts[i + 1].parse::<f64>() {
-                            gain = v;
+                            if v.is_finite() { gain = v.clamp(-24.0, 24.0); }
                         }
                     } else if p.eq_ignore_ascii_case("q") && i + 1 < parts.len() {
                         if let Ok(v) = parts[i + 1].parse::<f64>() {
-                            q = v;
+                            if v.is_finite() { q = v.clamp(0.1, 10.0); }
                         }
                     }
                 }

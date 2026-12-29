@@ -20,7 +20,8 @@ impl ChapterManager {
         Self::default()
     }
 
-    pub fn set_chapters(&mut self, chapters: Vec<ChapterItem>) {
+    pub fn set_chapters(&mut self, mut chapters: Vec<ChapterItem>) {
+        chapters.sort_by(|a, b| a.time_pos.partial_cmp(&b.time_pos).unwrap_or(std::cmp::Ordering::Equal));
         self.chapters = chapters;
     }
 

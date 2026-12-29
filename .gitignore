@@ -27,3 +27,10 @@ chat_transcript.jsonl
 json/
 /C:
 C:
+.flatpak-vendor/
+.flatpak-cargo-config.toml
+.flatpak-builder/
+flatpak-build/
+flatpak-repo/
+dist-flatpak/
+*.flatpak

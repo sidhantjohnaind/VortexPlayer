@@ -112,6 +112,7 @@ fn safe_icon(icon: &str) -> &str {
     // that render as missing glyph tofu (□ / ▭ / ■ / ⬛) in standard UI fonts.
     match icon {
         "✓" | "▶" | "⏸" | "•" | "★" | "☆" | " " => icon,
+        "●" => "•",
         _ => "",
     }
 }
@@ -647,67 +648,67 @@ impl VortexMenu {
         menu_section_header(ui, "MEDIA & PLAYLIST");
         if menu_item(ui, &skin, "▶", "Open File...", "F3", false, false).clicked() {
             actions.open_file = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         submenu_item(ui, &skin, "📂", "Open", |ui| {
             ui.set_min_width(330.0);
             if menu_item(ui, &skin, "📁", "Open File(s)...", "Ctrl+O", false, false).clicked() {
                 actions.open_file = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📂", "Open Folder...", "Ctrl+F", false, false).clicked() {
                 actions.open_folder = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🌐", "Open URL / Stream...", "Ctrl+U", false, false).clicked() {
                 actions.open_url = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🖥️", "Desktop Screen Capture...", "Ctrl+Shift+S", false, false).clicked() {
                 actions.toggle_screen_capture = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📺", "IPTV & EPG Broadcasts...", "Ctrl+I", false, false).clicked() {
                 actions.toggle_iptv_guide = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📀", "DVD / Blu-ray Disc Browser...", "Ctrl+D", false, false).clicked() {
                 actions.toggle_disc_nav = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📻", "Internet Radio Directory...", "Ctrl+Alt+I", false, false).clicked() {
                 actions.toggle_radio_directory = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔧", "Damaged Media Repair & Codec Doctor...", "Ctrl+Alt+F", false, false).clicked() {
                 actions.toggle_damaged_file_repair = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📜", "Playback History & Watch Stats...", "Ctrl+Alt+Y", false, false).clicked() {
                 actions.toggle_playback_history = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📹", "Webcam / Device Capture...", "Ctrl+Shift+W", false, false).clicked() {
                 actions.toggle_device_capture = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏺", "Stream & Audio Recorder...", "Ctrl+Shift+R", false, false).clicked() {
                 actions.toggle_record_dialog = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📡", "Live RTMP / Broadcast Stream...", "Ctrl+Alt+L", false, false).clicked() {
                 actions.toggle_broadcast = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "🗗", "Open New Player Window", "", false, false).clicked() {
                 actions.open_new_window = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "✕", "Close File & Return to Home", "Ctrl+W / F4", false, false).clicked() {
                 actions.close_file = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
@@ -722,7 +723,7 @@ impl VortexMenu {
                         let name = pb.file_name().and_then(|n| n.to_str()).unwrap_or(path_str);
                         if menu_item(ui, &skin, "🗎", name, "", false, false).clicked() {
                             chosen_path = Some(pb);
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                     if let Some(p) = chosen_path {
@@ -738,7 +739,7 @@ impl VortexMenu {
                 if !stats.file_path.is_empty() {
                     playlist.toggle_favorite(&PathBuf::from(&stats.file_path));
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📁", "Add Current Folder to Favorites", "Ctrl+Ins", false, stats.file_path.is_empty()).clicked() {
                 if !stats.file_path.is_empty() {
@@ -746,18 +747,18 @@ impl VortexMenu {
                         playlist.toggle_favorite(&parent.to_path_buf());
                     }
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "✕", "Clear Favorites", "", false, false).clicked() {
                 playlist.favorites.clear();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
         if menu_item(ui, &skin, "✕", "Close", "Ctrl+W / F4", false, stats.file_path.is_empty()).clicked() {
             actions.close_file = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         menu_separator(ui);
@@ -772,32 +773,32 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.toggle_pause();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏹", "Stop", "Ctrl+Space", false, false).clicked() {
                 if let Some(p) = player {
                     p.stop();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "⏮", "Previous File", "PageUp", false, false).clicked() {
                 if let Some(p) = playlist.previous() {
                     actions.play_path = Some(p);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏭", "Next File", "PageDown", false, false).clicked() {
                 if let Some(p) = playlist.next() {
                     actions.play_path = Some(p);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "💾", "Restore Prev Playlist on Direct Launch", "", config.restore_last_playlist, false).clicked() {
                 config.restore_last_playlist = !config.restore_last_playlist;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             let has_chapters = !stats.chapters.is_empty();
@@ -805,13 +806,13 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.prev_chapter();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏭", "Next Chapter", "H", false, !has_chapters).clicked() {
                 if let Some(p) = player {
                     p.next_chapter();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
 
             submenu_item(ui, &skin, "📑", "Chapters", |ui| {
@@ -820,17 +821,17 @@ impl VortexMenu {
                     if let Some(p) = player {
                         p.prev_chapter();
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏭", "Next Chapter", "H", false, !has_chapters).clicked() {
                     if let Some(p) = player {
                         p.next_chapter();
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "📑", "Chapter Timeline Manager...", "Ctrl+Alt+J", false, false).clicked() {
                     actions.toggle_chapter_marker = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
 
@@ -853,7 +854,7 @@ impl VortexMenu {
                             if let Some(p) = player {
                                 p.set_chapter(ch.index);
                             }
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 }
@@ -866,7 +867,7 @@ impl VortexMenu {
                     config.skip_intro_enabled = new_state;
                     bookmark_mgr.auto_skip_bookmarks = new_state;
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, if config.skip_chapters_enabled { "✓" } else { " " }, "Auto-Skip Chapters (OP/ED)", "", config.skip_chapters_enabled, false).clicked() {
                     config.skip_chapters_enabled = !config.skip_chapters_enabled;
@@ -875,7 +876,7 @@ impl VortexMenu {
                         bookmark_mgr.auto_skip_bookmarks = true;
                     }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 submenu_item(ui, &skin, "🏷", "Chapter Skip Keywords", |ui| {
                     ui.set_min_width(200.0);
@@ -913,11 +914,11 @@ impl VortexMenu {
                 menu_separator(ui);
                 if menu_item(ui, &skin, "📋", "Auto-Skip Range Table / Manager...", "Ctrl+Shift+A", false, false).clicked() {
                     actions.toggle_auto_skip_dialog = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏭", "Skip Opening (Intro) Now", "S", false, false).clicked() {
                     actions.skip_intro = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 let intro_active = config.skip_intro_sec > 0.0;
@@ -929,7 +930,7 @@ impl VortexMenu {
                 if menu_item(ui, &skin, if intro_active { "✓" } else { " " }, &intro_label, "", intro_active, false).clicked() {
                     config.skip_intro_sec = if intro_active { 0.0 } else { 90.0 };
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 let outro_active = config.skip_outro_sec > 0.0;
                 let outro_label = if outro_active {
@@ -940,26 +941,26 @@ impl VortexMenu {
                 if menu_item(ui, &skin, if outro_active { "✓" } else { " " }, &outro_label, "", outro_active, false).clicked() {
                     config.skip_outro_sec = if outro_active { 0.0 } else { 90.0 };
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 if menu_item(ui, &skin, "⏩", "Skip Forward 10s", "Ctrl+→", false, false).clicked() {
                     if let Some(p) = player {
                         p.seek_relative(10.0);
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏪", "Skip Backward 10s", "Ctrl+←", false, false).clicked() {
                     if let Some(p) = player {
                         p.seek_relative(-10.0);
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏩", "Skip Anime OP (+85s)", "Shift+S", false, false).clicked() {
                     if let Some(p) = player {
                         p.seek_relative(85.0);
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             });
             menu_separator(ui);
@@ -967,68 +968,68 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.seek_relative(config.seek_step_short);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏪", "Jump Backward (-5s)", "←", false, false).clicked() {
                 if let Some(p) = player {
                     p.seek_relative(-config.seek_step_short);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏩", "Jump Forward (+30s)", "Ctrl+→", false, false).clicked() {
                 if let Some(p) = player {
                     p.seek_relative(config.seek_step_medium);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏪", "Jump Backward (-30s)", "Ctrl+←", false, false).clicked() {
                 if let Some(p) = player {
                     p.seek_relative(-config.seek_step_medium);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "⏭", "Frame Step Forward", "F", false, false).clicked() {
                 if let Some(p) = player {
                     p.step_frame_forward();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏮", "Frame Step Backward", "D", false, false).clicked() {
                 if let Some(p) = player {
                     p.step_frame_backward();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "🔁", "A-B Loop: Set Start [A]", "[", false, false).clicked() {
                 let _ = bookmark_mgr.set_loop_a(stats.time_pos);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔁", "A-B Loop: Set End [B]", "]", false, false).clicked() {
                 let _ = bookmark_mgr.set_loop_b(stats.time_pos);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "✕", "A-B Loop: Clear", "\\", false, false).clicked() {
                 bookmark_mgr.clear_ab_loop();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "🎞️", "Go To Frame Number...", "Ctrl+Shift+G", false, false).clicked() {
                 actions.toggle_goto_frame = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "⏱", "Jump to Specific Time...", "G", false, false).clicked() {
                 actions.toggle_jump_time = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
-            if menu_item(ui, &skin, "🔁", "A-B Repeat Studio Looper...", "Ctrl+Shift+L", false, false).clicked() {
+            if menu_item(ui, &skin, "🔁", "A-B Repeat Studio Looper...", "Ctrl+Shift+R", false, false).clicked() {
                 actions.toggle_ab_repeat = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🌙", "Sleep Timer...", "Ctrl+Shift+Z", false, false).clicked() {
                 actions.toggle_sleep_timer = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
@@ -1038,19 +1039,19 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.reset_speed();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🐢", "Speed: Slower (-0.1×)", "X", false, false).clicked() {
                 if let Some(p) = player {
                     p.adjust_speed(-0.1);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🐇", "Speed: Faster (+0.1×)", "C", false, false).clicked() {
                 if let Some(p) = player {
                     p.adjust_speed(0.1);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -1067,7 +1068,7 @@ impl VortexMenu {
                     if let Some(p) = player {
                         p.set_subtitle_track(0);
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if stats.subtitle_tracks.is_empty() {
                     ui.label(RichText::new("  (No subtitle tracks)").size(11.5).color(skin.text_muted));
@@ -1079,7 +1080,7 @@ impl VortexMenu {
                             if let Some(p) = player {
                                 p.set_subtitle_track(track.id);
                             }
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 }
@@ -1095,11 +1096,11 @@ impl VortexMenu {
                         p.set_secondary_subtitle_track(0);
                     }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "📁", "Load Secondary Subtitle File...", "", false, false).clicked() {
                     actions.load_secondary_subtitle = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if !stats.subtitle_tracks.is_empty() {
                     menu_separator(ui);
@@ -1112,54 +1113,54 @@ impl VortexMenu {
                                 p.set_secondary_subtitle_pos(config.subtitle_secondary_pos);
                             }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 }
             });
             menu_separator(ui);
 
-            if menu_item(ui, &skin, "👁", "Show / Hide Subtitles", "Alt+H", false, false).clicked() {
+            if menu_item(ui, &skin, "👁", "Show / Hide Subtitles", "Ctrl+H", false, false).clicked() {
                 if let Some(p) = player {
                     p.toggle_subtitles();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
-            if menu_item(ui, &skin, "🔄", "Cycle Subtitle Track", "S", false, false).clicked() {
+            if menu_item(ui, &skin, "🔄", "Cycle Subtitle Track", "", false, false).clicked() {
                 if let Some(p) = player {
                     p.cycle_subtitle_track();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📂", "Add / Load Subtitles...", "Alt+O", false, false).clicked() {
                 actions.load_subtitle = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔍", "Online Subtitle Search & Download...", "Ctrl+Shift+O", false, false).clicked() {
                 actions.toggle_subtitle_lookup = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🌐", "Translate / Convert Whole Subtitle...", "", false, false).clicked() {
                 actions.open_subtitle_convert = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎙", "AI Speech-to-Subtitle & Dubbing Studio...", "", false, false).clicked() {
                 actions.toggle_ai_dub = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
             if menu_item(ui, &skin, "🎙", "Synchronized Lyrics / Karaoke", "Ctrl+Shift+L", false, false).clicked() {
                 actions.toggle_lyrics = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "↕", "Full Scrolling Lyrics Studio", "Alt+L", false, false).clicked() {
                 actions.toggle_lyrics_expanded = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📜", "Load External Lyrics (.lrc)...", "", false, false).clicked() {
                 actions.load_lyrics_file = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
@@ -1172,17 +1173,17 @@ impl VortexMenu {
                     clean_sub.clone()
                 };
                 let search_label = format!("Search: \"{}\" on Google", short_sub);
-                if menu_item(ui, &skin, "🔍", &search_label, "Ctrl+G", false, false).clicked() {
+                if menu_item(ui, &skin, "🔍", &search_label, "", false, false).clicked() {
                     crate::ui::subtitle_lookup_dialog::SubtitleLookupDialog::open_web_search(&clean_sub, &config.subtitle_search_engine);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "🌐", "Translate Subtitle (Google Translate)", "", false, false).clicked() {
                     crate::ui::subtitle_lookup_dialog::SubtitleLookupDialog::open_web_search(&clean_sub, "Google Translate");
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "📋", "Copy Subtitle to Clipboard", "Ctrl+C", false, false).clicked() {
                     ui.ctx().copy_text(clean_sub);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
             }
@@ -1192,7 +1193,7 @@ impl VortexMenu {
                 if menu_item(ui, &skin, if config.subtitle_click_search { "✓" } else { " " }, "Search on Subtitle Click / Hover", "", config.subtitle_click_search, false).clicked() {
                     config.subtitle_click_search = !config.subtitle_click_search;
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 for engine in &["Google", "Google Translate", "DuckDuckGo", "Bing", "Cambridge"] {
@@ -1200,7 +1201,7 @@ impl VortexMenu {
                     if menu_item(ui, &skin, if is_sel { "✓" } else { " " }, engine, "", is_sel, false).clicked() {
                         config.subtitle_search_engine = engine.to_string();
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1215,19 +1216,19 @@ impl VortexMenu {
                         config.subtitle_font_size = (config.subtitle_font_size + 2.0).clamp(12.0, 72.0);
                         if let Some(p) = player { p.set_subtitle_font_size(config.subtitle_font_size); }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                     if menu_item(ui, &skin, "➖", "Decrease Size (-2 pt)", "Page Down", false, false).clicked() {
                         config.subtitle_font_size = (config.subtitle_font_size - 2.0).clamp(12.0, 72.0);
                         if let Some(p) = player { p.set_subtitle_font_size(config.subtitle_font_size); }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                     if menu_item(ui, &skin, "↺", "Reset Size (28 pt)", "Home", false, false).clicked() {
                         config.subtitle_font_size = 28.0;
                         if let Some(p) = player { p.set_subtitle_font_size(28.0); }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                     menu_separator(ui);
                     for &sz in &[16.0, 20.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0] {
@@ -1236,7 +1237,7 @@ impl VortexMenu {
                             config.subtitle_font_size = sz;
                             if let Some(p) = player { p.set_subtitle_font_size(sz); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1249,7 +1250,7 @@ impl VortexMenu {
                             config.subtitle_sub_font = font.to_string();
                             if let Some(p) = player { p.set_subtitle_font(font); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1259,7 +1260,7 @@ impl VortexMenu {
                     config.subtitle_bold = !config.subtitle_bold;
                     if let Some(p) = player { p.set_subtitle_bold(config.subtitle_bold); }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
 
                 let italic_mark = if config.subtitle_italic { "✓" } else { " " };
@@ -1267,7 +1268,7 @@ impl VortexMenu {
                     config.subtitle_italic = !config.subtitle_italic;
                     if let Some(p) = player { p.set_subtitle_italic(config.subtitle_italic); }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
 
                 submenu_item(ui, &skin, "↔", "Letter Spacing", |ui| {
@@ -1284,7 +1285,7 @@ impl VortexMenu {
                             config.subtitle_letter_spacing = sp;
                             if let Some(p) = player { p.set_subtitle_letter_spacing(sp); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1309,7 +1310,7 @@ impl VortexMenu {
                             config.subtitle_color = hex.to_string();
                             if let Some(p) = player { p.set_subtitle_color(hex); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1329,7 +1330,7 @@ impl VortexMenu {
                             config.subtitle_outline_width = w;
                             if let Some(p) = player { p.set_subtitle_border_size(w); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1348,7 +1349,7 @@ impl VortexMenu {
                             config.subtitle_border_blur = b;
                             if let Some(p) = player { p.set_subtitle_border_blur(b); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1367,7 +1368,7 @@ impl VortexMenu {
                             config.subtitle_shadow_offset = s;
                             if let Some(p) = player { p.set_subtitle_shadow_offset(s); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1377,7 +1378,7 @@ impl VortexMenu {
                     config.subtitle_background_box = !config.subtitle_background_box;
                     if let Some(p) = player { p.set_subtitle_background_box(config.subtitle_background_box, &config.subtitle_background_color); }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
 
                 if config.subtitle_background_box {
@@ -1395,7 +1396,7 @@ impl VortexMenu {
                                 config.subtitle_background_color = hex.to_string();
                                 if let Some(p) = player { p.set_subtitle_background_box(true, hex); }
                                 let _ = config.save();
-                                ui.close();
+                                actions.close_menu = true; ui.close();
                             }
                         }
                     });
@@ -1409,13 +1410,13 @@ impl VortexMenu {
                     config.subtitle_vertical_pos = (config.subtitle_vertical_pos - 5.0).clamp(0.0, 115.0);
                     if let Some(p) = player { p.set_subtitle_pos(config.subtitle_vertical_pos); }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⬇", "Move Down (+5%)", "↓", false, false).clicked() {
                     config.subtitle_vertical_pos = (config.subtitle_vertical_pos + 5.0).clamp(0.0, 115.0);
                     if let Some(p) = player { p.set_subtitle_pos(config.subtitle_vertical_pos); }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 let pos_presets = [
@@ -1431,7 +1432,7 @@ impl VortexMenu {
                         config.subtitle_vertical_pos = pos;
                         if let Some(p) = player { p.set_subtitle_pos(pos); }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
                 menu_separator(ui);
@@ -1443,7 +1444,7 @@ impl VortexMenu {
                             config.subtitle_align_x = val.to_string();
                             if let Some(p) = player { p.set_subtitle_align_x(val); }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1456,7 +1457,7 @@ impl VortexMenu {
                         p.set_property_string("sub-ass-force-margins", "yes");
                     }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 let vid_sel = config.subtitle_render_to_video;
                 if menu_item(ui, &skin, if vid_sel { "✓" } else { " " }, "Force Render Inside Video Frame", "", vid_sel, false).clicked() {
@@ -1466,7 +1467,7 @@ impl VortexMenu {
                         p.set_property_string("sub-ass-force-margins", "no");
                     }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             });
 
@@ -1486,15 +1487,15 @@ impl VortexMenu {
                         config.subtitle_ass_override = mode.to_string();
                         if let Some(p) = player { p.set_subtitle_ass_override(mode); }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
             menu_separator(ui);
 
-            if menu_item(ui, &skin, "📝", "Subtitle Studio...", "Ctrl+T", false, false).clicked() {
+            if menu_item(ui, &skin, "📝", "Subtitle Studio...", "", false, false).clicked() {
                 actions.toggle_subtitle_studio = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             submenu_item(ui, &skin, "⏱", "Subtitle Sync / Delay", |ui| {
@@ -1508,7 +1509,7 @@ impl VortexMenu {
                         p.set_subtitle_delay(next);
                     }
                     actions.sub_sync_delta = Some(-0.5);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏪", "Subtitle +500 ms (Slower)", "< / ,", false, false).clicked() {
                     if let Some(p) = player {
@@ -1516,7 +1517,7 @@ impl VortexMenu {
                         p.set_subtitle_delay(next);
                     }
                     actions.sub_sync_delta = Some(0.5);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏩", "Subtitle -100 ms (Faster)", "Shift+>", false, false).clicked() {
                     if let Some(p) = player {
@@ -1524,7 +1525,7 @@ impl VortexMenu {
                         p.set_subtitle_delay(next);
                     }
                     actions.sub_sync_delta = Some(-0.1);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "⏪", "Subtitle +100 ms (Slower)", "Shift+<", false, false).clicked() {
                     if let Some(p) = player {
@@ -1532,7 +1533,7 @@ impl VortexMenu {
                         p.set_subtitle_delay(next);
                     }
                     actions.sub_sync_delta = Some(0.1);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 if menu_item(ui, &skin, "↺", "Reset Subtitle Sync (0 ms)", "/ (Slash)", false, false).clicked() {
@@ -1544,13 +1545,13 @@ impl VortexMenu {
                         0.0
                     };
                     actions.sub_sync_delta = Some(-prev);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             });
             menu_separator(ui);
             if menu_item(ui, &skin, "⚙", "Subtitle Preferences...", "F5", false, false).clicked() {
                 actions.open_subtitle_preferences = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -1580,7 +1581,7 @@ impl VortexMenu {
                             p.set_aspect_ratio(ratio);
                         }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
                 ui.separator();
@@ -1599,7 +1600,7 @@ impl VortexMenu {
                                 p.set_video_align_y(align);
                             }
                             let _ = config.save();
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
                 });
@@ -1610,13 +1611,13 @@ impl VortexMenu {
                     #[cfg(windows)]
                     crate::platform::windows::taskbar::set_lock_aspect_ratio(config.lock_aspect_ratio);
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 let is_autofit = config.auto_fit_window_to_video;
                 if menu_item(ui, &skin, if is_autofit { "✓" } else { " " }, "Auto-Fit Window on Video Open", "Resize to video on play", is_autofit, false).clicked() {
                     config.auto_fit_window_to_video = !config.auto_fit_window_to_video;
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 let is_autocrop = config.auto_crop_fill_black_bars;
                 if menu_item(ui, &skin, if is_autocrop { "✓" } else { " " }, "Auto-Crop Black Bars in Fullscreen/Maximized", "Shift+C", is_autocrop, false).clicked() {
@@ -1624,7 +1625,7 @@ impl VortexMenu {
                     // The actual panscan value is owned by the app's crop
                     // policy, which only crops in fullscreen/maximized.
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             });
 
@@ -1654,7 +1655,7 @@ impl VortexMenu {
                             p.set_hwdec(hw);
                         }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1676,7 +1677,7 @@ impl VortexMenu {
                             p.set_rotation(deg);
                         }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1689,7 +1690,7 @@ impl VortexMenu {
                     ("2d", "2D (Off / Normal)", "", "✓"),
                     ("sbs_mono", "3D SBS -> 2D Monoscopic", "crop=iw/2:ih:0:0", "👓"),
                     ("tab_mono", "3D TAB -> 2D Monoscopic", "crop=iw:ih/2:0:0", "👓"),
-                    ("sbs_rc", "3D SBS -> Red/Cyan", "stereo3d=sbs2l:arrc", "🔴"),
+                    ("sbs_rc", "3D SBS -> Red/Cyan", "stereo3d=sbs2l:arcc", "🔴"),
                     ("sbs_yb", "3D SBS -> ColorCode", "stereo3d=sbs2l:aybc", "🔵"),
                 ];
                 for &(id, label, vf, icon) in modes {
@@ -1697,9 +1698,9 @@ impl VortexMenu {
                     if menu_item(ui, &skin, if is_sel { "✓" } else { icon }, label, "", is_sel, false).clicked() {
                         ui.ctx().data_mut(|d| d.insert_temp(mode_id, id));
                         if let Some(p) = player {
-                            p.set_property_string("vf", vf);
+                            p.set_named_video_filter("stereo3d", vf);
                         }
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                     if id == "2d" || id == "tab_mono" {
                         menu_separator(ui);
@@ -1709,59 +1710,59 @@ impl VortexMenu {
 
             if menu_item(ui, &skin, "🕶️", "Stereo 3D Studio...", "Ctrl+Alt+3", false, false).clicked() {
                 actions.toggle_stereo_3d = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🖼️", "Watermark & Logo...", "", false, false).clicked() {
                 actions.toggle_logo_watermark = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎞", "Video Wall Grid Matrix...", "Ctrl+Alt+2", false, false).clicked() {
                 actions.toggle_video_wall = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎞️", "Animated GIF / WebP Maker...", "Ctrl+G", false, false).clicked() {
                 actions.toggle_gif_maker = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🖼️", "Thumbnail Contact Sheet Generator...", "Alt+N", false, false).clicked() {
                 actions.toggle_contact_sheet = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
-            if menu_item(ui, &skin, "🎨", "GLSL Shader Studio...", "Ctrl+Alt+S", false, false).clicked() {
+            if menu_item(ui, &skin, "🎨", "GLSL Shader Studio...", "", false, false).clicked() {
                 actions.toggle_shader_studio = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
             if menu_item(ui, &skin, "✂️", "Video Crop...", "Ctrl+Shift+C", false, false).clicked() {
                 actions.toggle_video_crop = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📺", "Deinterlace...", "Ctrl+Shift+I", false, false).clicked() {
                 actions.toggle_deinterlace = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🏎️", "Motion Interpolation...", "Ctrl+Shift+M", false, false).clicked() {
                 actions.toggle_motion_interpolation = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎨", "3D LUT Studio...", "Ctrl+Shift+T", false, false).clicked() {
                 actions.toggle_color_lut = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎭", "Cinema Matte...", "Ctrl+Alt+0", false, false).clicked() {
                 actions.toggle_cinema_matte = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔬", "Motion Vectors...", "", false, false).clicked() {
                 actions.toggle_motion_vector_inspector = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
 
             if menu_item(ui, &skin, "📷", "Screenshot", "Ctrl+E", false, false).clicked() {
                 actions.take_screenshot = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "↺", "Reset Colors", "Q", false, false).clicked() {
                 if let Some(p) = player {
@@ -1773,7 +1774,7 @@ impl VortexMenu {
                 config.video_hue = 0.0;
                 config.video_gamma = 100.0;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -1791,7 +1792,7 @@ impl VortexMenu {
                     if let Some(p) = player {
                         p.cycle_audio_track();
                     }
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
 
                 if stats.audio_tracks.is_empty() {
@@ -1799,12 +1800,11 @@ impl VortexMenu {
                 } else {
                     for track in &stats.audio_tracks {
                         let is_active = track.id == stats.selected_audio_track;
-                        let prefix = if is_active { "●" } else { " " };
-                        if menu_item(ui, &skin, prefix, &track.title, "", false, is_active).clicked() {
+                        if menu_item(ui, &skin, " ", &track.title, "", is_active, false).clicked() {
                             if let Some(p) = player {
                                 p.set_audio_track(track.id);
                             }
-                            ui.close();
+                            actions.close_menu = true; ui.close();
                         }
                     }
 
@@ -1815,32 +1815,29 @@ impl VortexMenu {
                     let is_left = curr_ch == "left";
                     let is_right = curr_ch == "right";
 
-                    if menu_item(ui, &skin, if is_both { "●" } else { " " }, "Both", "", false, is_both).clicked() {
+                    if menu_item(ui, &skin, " ", "Both", "", is_both, false).clicked() {
                         config.audio_channels = "auto".to_string();
                         if let Some(p) = player {
                             p.set_audio_channels("auto");
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
-                    if menu_item(ui, &skin, if is_left { "●" } else { " " }, "Left channel", "", false, is_left).clicked() {
+                    if menu_item(ui, &skin, " ", "Left channel", "", is_left, false).clicked() {
                         config.audio_channels = "left".to_string();
                         if let Some(p) = player {
                             p.set_audio_channels("left");
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
-                    if menu_item(ui, &skin, if is_right { "●" } else { " " }, "Right channel", "", false, is_right).clicked() {
+                    if menu_item(ui, &skin, " ", "Right channel", "", is_right, false).clicked() {
                         config.audio_channels = "right".to_string();
                         if let Some(p) = player {
                             p.set_audio_channels("right");
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1848,32 +1845,32 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.cycle_audio_track();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎵", "Load External Audio Track (Add Dub)...", "", false, false).clicked() {
                 actions.load_audio = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "🎤", "Karaoke Studio...", "Ctrl+K", false, false).clicked() {
                 actions.toggle_karaoke = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             submenu_item(ui, &skin, "📊", "Audio Visualizer Suite", |ui| {
                 ui.set_min_width(260.0);
                 if menu_item(ui, &skin, "👁", "Toggle Visualizer Overlay", "Ctrl+Shift+V", false, false).clicked() {
                     actions.toggle_visualizer = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 if menu_item(ui, &skin, "🔄", "Cycle Mode (FFT/Scope/Phase/LUFS)", "", false, false).clicked() {
                     actions.cycle_visualizer_mode = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 for m in crate::ui::visualizer::VisualizerMode::ALL {
                     if menu_item(ui, &skin, "•", m.display_name(), "", false, false).clicked() {
                         actions.set_visualizer_mode = Some(m);
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1888,8 +1885,7 @@ impl VortexMenu {
                         p.set_audio_device("auto");
                     }
                     let _ = config.save();
-                    actions.close_menu = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 for dev in &stats.audio_device_list {
@@ -1913,8 +1909,7 @@ impl VortexMenu {
                             p.set_audio_device(&dev.name);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -1929,8 +1924,7 @@ impl VortexMenu {
                         p.set_audio_channels("auto");
                     }
                     let _ = config.save();
-                    actions.close_menu = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 menu_separator(ui);
                 let ch_options = [
@@ -1952,8 +1946,7 @@ impl VortexMenu {
                             p.set_audio_channels(id);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
                 menu_separator(ui);
@@ -1964,8 +1957,7 @@ impl VortexMenu {
                         p.set_audio_channels("bs2b");
                     }
                     let _ = config.save();
-                    actions.close_menu = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
                 let is_sofalizer = curr_ch == "sofalizer";
                 if menu_item(ui, &skin, if is_sofalizer { "✓" } else { " " }, "3D Surround (HRTF)", "", is_sofalizer, false).clicked() {
@@ -1974,8 +1966,7 @@ impl VortexMenu {
                         p.set_audio_channels("sofalizer");
                     }
                     let _ = config.save();
-                    actions.close_menu = true;
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             });
 
@@ -2000,8 +1991,7 @@ impl VortexMenu {
                             p.set_audio_samplerate(rate);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -2024,8 +2014,7 @@ impl VortexMenu {
                             p.set_audio_format(id);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -2046,8 +2035,7 @@ impl VortexMenu {
                             p.set_resampler_quality(id);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -2064,18 +2052,18 @@ impl VortexMenu {
                             p.set_equalizer(true, preset.bands);
                         }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
 
             if menu_item(ui, &skin, "📈", "Parametric Equalizer (PEQ)...", "F9", false, false).clicked() {
                 actions.toggle_peq = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎛", "7.1 Surround Per-Channel Equalizer...", "Ctrl+Shift+7", false, false).clicked() {
                 actions.toggle_surround_eq = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
 
             menu_separator(ui);
@@ -2086,8 +2074,7 @@ impl VortexMenu {
                     p.set_audio_normalize(config.audio_normalize);
                 }
                 let _ = config.save();
-                actions.close_menu = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             let excl_label = if cfg!(windows) { "WASAPI Exclusive" } else { "Linux Exclusive" };
             if menu_item(ui, &skin, "🗔", excl_label, "", config.wasapi_exclusive, false).clicked() {
@@ -2096,8 +2083,7 @@ impl VortexMenu {
                     p.set_wasapi_exclusive(config.wasapi_exclusive);
                 }
                 let _ = config.save();
-                actions.close_menu = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             submenu_item(ui, &skin, "🧊", "3D Reverb Space", |ui| {
                 ui.set_min_width(140.0);
@@ -2116,8 +2102,7 @@ impl VortexMenu {
                             p.set_audio_reverb(rev_id);
                         }
                         let _ = config.save();
-                        actions.close_menu = true;
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -2128,28 +2113,27 @@ impl VortexMenu {
                     p.set_audio_passthrough(config.audio_passthrough);
                 }
                 let _ = config.save();
-                actions.close_menu = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎧", "BS2B Headphone Crossfeed...", "Ctrl+Alt+H", false, false).clicked() {
                 actions.toggle_binaural_crossfeed = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔊", "Audio Compressor & Night Mode...", "Ctrl+Shift+N", false, false).clicked() {
                 actions.toggle_audio_compressor = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎙️", "Speech Clarity & Noise Reduction...", "Ctrl+Alt+6", false, false).clicked() {
                 actions.toggle_ai_audio = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "📊", "Loudness Normalizer (EBU R128)...", "Ctrl+Alt+7", false, false).clicked() {
                 actions.toggle_loudness_radar = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎵", "Pitch & Formant Shifter...", "Ctrl+Alt+P", false, false).clicked() {
                 actions.toggle_pitch_formant = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
 
             menu_separator(ui);
@@ -2163,7 +2147,7 @@ impl VortexMenu {
                 if let Some(p) = player {
                     p.toggle_mute();
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             let cur_a_ms = (stats.audio_delay * 1000.0).round() as i64;
             ui.label(RichText::new(format!("Audio Sync: {:+} ms", cur_a_ms)).size(11.0).color(skin.text_muted));
@@ -2173,7 +2157,7 @@ impl VortexMenu {
                     config.audio_delay = next;
                     actions.audio_sync_delta = Some(-0.1);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🕒", "Audio Sync +100 ms", "Shift+F", false, false).clicked() {
                 if let Some(p) = player {
@@ -2181,7 +2165,7 @@ impl VortexMenu {
                     config.audio_delay = next;
                     actions.audio_sync_delta = Some(0.1);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🕒", "Audio Sync -500 ms", "Shift+Alt+D", false, false).clicked() {
                 if let Some(p) = player {
@@ -2189,7 +2173,7 @@ impl VortexMenu {
                     config.audio_delay = next;
                     actions.audio_sync_delta = Some(-0.5);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🕒", "Audio Sync +500 ms", "Shift+Alt+F", false, false).clicked() {
                 if let Some(p) = player {
@@ -2197,7 +2181,7 @@ impl VortexMenu {
                     config.audio_delay = next;
                     actions.audio_sync_delta = Some(0.5);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "↺", "Reset Audio Sync (0 ms)", "Shift+\\", false, false).clicked() {
                 if let Some(p) = player {
@@ -2206,12 +2190,12 @@ impl VortexMenu {
                     config.audio_delay = 0.0;
                     actions.audio_sync_delta = Some(-prev);
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "🎙", "AI Dubbing & Text-to-Audio Studio...", "", false, false).clicked() {
                 actions.toggle_ai_dub = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -2226,31 +2210,43 @@ impl VortexMenu {
                     p.set_property_string("deinterlace", if config.video_deinterlace { "yes" } else { "no" });
                 }
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎨", "Color Temperature", "", false, false).clicked() {
                 actions.toggle_control_panel = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
-            if menu_item(ui, &skin, "🧹", "Denoise (NL-Means)", "", false, false).clicked() {
+            let denoise_id = egui::Id::new("vortex_menu_denoise_on");
+            let denoise_on = ui.ctx().data(|d| d.get_temp::<bool>(denoise_id)).unwrap_or(false);
+            if menu_item(ui, &skin, if denoise_on { "✓" } else { "🧹" }, "Denoise (NL-Means)", "", denoise_on, false).clicked() {
+                let next = !denoise_on;
+                ui.ctx().data_mut(|d| d.insert_temp(denoise_id, next));
                 if let Some(p) = player {
-                    p.set_property_string("vf", "hqdn3d");
+                    p.set_named_video_filter("menu_denoise", if next { "hqdn3d" } else { "" });
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🔍", "Sharpen (Unsharp)", "", config.video_sharpen > 0.01, false).clicked() {
                 config.video_sharpen = if config.video_sharpen > 0.01 { 0.0 } else { 1.5 };
                 if let Some(p) = player {
-                    p.set_property_double("sharpen", config.video_sharpen as f64);
+                    if config.video_sharpen > 0.01 {
+                        p.set_named_video_filter("sharpen", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                    } else {
+                        p.set_named_video_filter("sharpen", "");
+                    }
                 }
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
-            if menu_item(ui, &skin, "🌑", "Vignette Filter", "", false, false).clicked() {
+            let vignette_id = egui::Id::new("vortex_menu_vignette_on");
+            let vignette_on = ui.ctx().data(|d| d.get_temp::<bool>(vignette_id)).unwrap_or(false);
+            if menu_item(ui, &skin, if vignette_on { "✓" } else { "🌑" }, "Vignette Filter", "", vignette_on, false).clicked() {
+                let next = !vignette_on;
+                ui.ctx().data_mut(|d| d.insert_temp(vignette_id, next));
                 if let Some(p) = player {
-                    p.set_property_string("vf", "vignette=PI/4");
+                    p.set_named_video_filter("menu_vignette", if next { "vignette=PI/4" } else { "" });
                 }
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -2262,7 +2258,7 @@ impl VortexMenu {
                     config.theme_mode = mode;
                     let _ = config.save();
                     VortexTheme::apply(ui.ctx(), mode);
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             }
         });
@@ -2272,31 +2268,31 @@ impl VortexMenu {
             if menu_item(ui, &skin, if config.always_on_top { "✓" } else { " " }, "Always on Top", "", config.always_on_top, false).clicked() {
                 config.always_on_top = !config.always_on_top;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, if config.remember_window_size { "✓" } else { " " }, "Remember Position", "", config.remember_window_size, false).clicked() {
                 config.remember_window_size = !config.remember_window_size;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, if config.auto_resume { "✓" } else { " " }, "Auto-Resume", "", config.auto_resume, false).clicked() {
                 config.auto_resume = !config.auto_resume;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, if config.auto_load_next_episode { "✓" } else { " " }, "Auto-Load Next", "", config.auto_load_next_episode, false).clicked() {
                 config.auto_load_next_episode = !config.auto_load_next_episode;
                 let _ = config.save();
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "📱", "Web Remote...", "Ctrl+Alt+W", false, false).clicked() {
                 actions.toggle_web_remote = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🛡️", "Boss Key...", "Ctrl+Alt+K", false, false).clicked() {
                 actions.toggle_boss_key = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
@@ -2327,7 +2323,7 @@ impl VortexMenu {
                         p.set_aspect_ratio(ratio);
                     }
                     let _ = config.save();
-                    ui.close();
+                    actions.close_menu = true; ui.close();
                 }
             }
             ui.separator();
@@ -2346,7 +2342,7 @@ impl VortexMenu {
                             p.set_video_align_y(align);
                         }
                         let _ = config.save();
-                        ui.close();
+                        actions.close_menu = true; ui.close();
                     }
                 }
             });
@@ -2356,60 +2352,60 @@ impl VortexMenu {
             ui.set_min_width(170.0);
             if menu_item(ui, &skin, " ", "50% (Half Size)", "Alt+1", false, false).clicked() {
                 actions.resize_window_factor = Some(0.5);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, " ", "100% (Original Size)", "Alt+2", false, false).clicked() {
                 actions.resize_window_factor = Some(1.0);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, " ", "150% (1.5× Size)", "Alt+3", false, false).clicked() {
                 actions.resize_window_factor = Some(1.5);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, " ", "200% (Double Size)", "Alt+4", false, false).clicked() {
                 actions.resize_window_factor = Some(2.0);
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "📐", "Snap Window to Video Ratio (No Black Bars)", "Shift+A", false, false).clicked() {
                 actions.snap_aspect_ratio = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🎯", "Center Window (Fit Monitor AR)", "Ctrl+Alt+C", false, false).clicked() {
                 actions.center_window = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, " ", "1280 × 720 (HD)", "", false, false).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1280.0, 720.0)));
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, " ", "1920 × 1080 (FHD)", "", false, false).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1920.0, 1080.0)));
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, " ", "2560 × 1440 (2K)", "", false, false).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(2560.0, 1440.0)));
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             menu_separator(ui);
             if menu_item(ui, &skin, "📌", "Picture-in-Picture (PiP)...", "Ctrl+P", false, false).clicked() {
                 actions.toggle_pip = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🗕", "Minimize Window", "Alt+Space+N", false, false).clicked() {
                 actions.minimize_window = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
             if menu_item(ui, &skin, "🗖", "Maximize / Restore Window", "Alt+Space+X", false, false).clicked() {
                 actions.maximize_window = true;
-                ui.close();
+                actions.close_menu = true; ui.close();
             }
         });
 
         if menu_item(ui, &skin, "⛶", "Fullscreen", "Enter", false, false).clicked() {
             actions.toggle_fullscreen = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         menu_separator(ui);
@@ -2420,52 +2416,52 @@ impl VortexMenu {
         menu_section_header(ui, "TOOLS & PREFERENCES");
         if menu_item(ui, &skin, "⚙", "Preferences...", "F5", false, false).clicked() {
             actions.toggle_preferences = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "≣", "Playlist...", "F6", false, false).clicked() {
             actions.toggle_playlist = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "⚙", "Control Panel...", "F7", false, false).clicked() {
             actions.toggle_control_panel = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "ⓘ", "Playback Info...", "Ctrl+F1", false, false).clicked() {
             actions.toggle_media_info = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "📊", "Stats for Nerds (Telemetry)...", "Ctrl+T", false, false).clicked() {
             actions.toggle_stats_for_nerds = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "📋", "Frame Drop Debug Log...", "Ctrl+Shift+D", false, false).clicked() {
             actions.toggle_debug_log = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "📄", "Media Info...", "Ctrl+Shift+F1", false, false).clicked() {
             actions.open_file_info = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "⌨", "Keyboard Shortcuts & Keybinder...", "F2 / ?", false, false).clicked() {
             actions.toggle_shortcuts = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "ⓘ", "About...", "F1", false, false).clicked() {
             actions.show_about = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         if menu_item(ui, &skin, "✨", "Check for Updates...", "Ctrl+Shift+U", false, false).clicked() {
             actions.check_updates = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         menu_separator(ui);
@@ -2475,7 +2471,7 @@ impl VortexMenu {
         // =====================================================================
         if menu_item(ui, &skin, "⏻", "Exit", "Alt+F4", false, false).clicked() {
             actions.quit_app = true;
-            ui.close();
+            actions.close_menu = true; ui.close();
         }
 
         actions

@@ -54,6 +54,17 @@ impl StreamUrlDialog {
         if target_url.is_empty() {
             return;
         }
+        let lower_url = target_url.to_ascii_lowercase();
+        let allowed_scheme = [
+            "http://", "https://", "rtsp://", "rtsps://", "rtmp://", "rtmps://", "mms://",
+            "mmsh://", "udp://",
+        ]
+        .iter()
+        .any(|s| lower_url.starts_with(s));
+        if !allowed_scheme || target_url.chars().any(|c| c.is_control()) {
+            self.probe_error = Some("Unsupported URL scheme (use http/https/rtsp/rtmp/mms/udp).".to_string());
+            return;
+        }
         let cookies = cookies_file.trim().to_string();
         let (tx, rx) = channel();
         self.probe_rx = Some(rx);
@@ -64,13 +75,46 @@ impl StreamUrlDialog {
 
         std::thread::spawn(move || {
             let mut cmd = crate::platform::silent_command("yt-dlp");
-            cmd.args(["-J", "--no-playlist", "--no-warnings", "--skip-download"]);
+            cmd.args([
+                "-J",
+                "--no-playlist",
+                "--no-warnings",
+                "--skip-download",
+                "--socket-timeout",
+                "15",
+            ]);
             if !cookies.is_empty() {
                 cmd.args(["--cookies", &cookies]);
             }
-            cmd.arg(&target_url);
+            cmd.arg("--").arg(&target_url);
+            cmd.stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
 
-            match cmd.output() {
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(_) => {
+                    let _ = tx.send(FormatProbeResult::Error("yt-dlp executable was not found in PATH".to_string()));
+                    return;
+                }
+            };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+            let out_result = loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break child.wait_with_output(),
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = tx.send(FormatProbeResult::Error("yt-dlp timed out after 25s".to_string()));
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                    }
+                    Err(e) => break Err(e),
+                }
+            };
+
+            match out_result {
                 Ok(out) if out.status.success() => {
                     let stdout = String::from_utf8_lossy(&out.stdout);
                     match serde_json::from_str::<serde_json::Value>(&stdout) {
@@ -146,20 +190,30 @@ impl StreamUrlDialog {
         }
 
         if let Some(ref rx) = self.probe_rx {
-            if let Ok(res) = rx.try_recv() {
-                self.is_probing = false;
-                self.probe_rx = None;
-                match res {
-                    FormatProbeResult::Success { title, formats } => {
-                        self.probed_title = title;
-                        self.fetched_formats = formats;
-                    }
-                    FormatProbeResult::Error(e) => {
-                        self.probe_error = Some(e);
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.is_probing = false;
+                    self.probe_rx = None;
+                    match res {
+                        FormatProbeResult::Success { title, formats } => {
+                            self.probed_title = title;
+                            self.fetched_formats = formats;
+                        }
+                        FormatProbeResult::Error(e) => {
+                            self.probe_error = Some(e);
+                        }
                     }
                 }
-            } else if self.is_probing {
-                ctx.request_repaint();
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.is_probing = false;
+                    self.probe_rx = None;
+                    self.probe_error = Some("Format probe terminated unexpectedly.".to_string());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    if self.is_probing {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                    }
+                }
             }
         }
 
@@ -280,18 +334,34 @@ impl StreamUrlDialog {
                         .stroke(Stroke::NONE);
                     if ui.add(play_btn).clicked() {
                         let trimmed = self.url.trim();
-                        if !trimmed.is_empty() {
-                            config.ytdl_format = self.ytdl_format.trim().to_string();
-                            let _ = config.save();
-                            player.apply_ytdl_options(config);
-                            if !self.user_agent.trim().is_empty() {
-                                player.set_property_string("user-agent", self.user_agent.trim());
+                        if !trimmed.is_empty() && !trimmed.chars().any(|c| c.is_control()) {
+                            let lower = trimmed.to_ascii_lowercase();
+                            let allowed = lower.starts_with("http://")
+                                || lower.starts_with("https://")
+                                || lower.starts_with("rtmp://")
+                                || lower.starts_with("rtmps://")
+                                || lower.starts_with("rtsp://")
+                                || lower.starts_with("rtsps://")
+                                || lower.starts_with("mms://")
+                                || lower.starts_with("udp://");
+                            if allowed {
+                                let fmt = self.ytdl_format.trim();
+                                if !fmt.is_empty() && fmt != config.ytdl_format {
+                                    config.ytdl_format = fmt.to_string();
+                                    let _ = config.save();
+                                }
+                                player.apply_ytdl_options(config);
+                                if !self.user_agent.trim().is_empty() {
+                                    player.set_property_string("user-agent", self.user_agent.trim());
+                                }
+                                if !self.referer.trim().is_empty() {
+                                    player.set_property_string("referrer", self.referer.trim());
+                                }
+                                player.load_file(trimmed);
+                                should_close = true;
+                            } else {
+                                self.probe_error = Some("Unsupported URL scheme (use http, https, rtsp, rtmp, mms, or udp).".to_string());
                             }
-                            if !self.referer.trim().is_empty() {
-                                player.set_property_string("referrer", self.referer.trim());
-                            }
-                            player.load_file(trimmed);
-                            should_close = true;
                         }
                     }
                 });

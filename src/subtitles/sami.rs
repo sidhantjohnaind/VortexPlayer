@@ -101,12 +101,15 @@ impl SamiParser {
             }
         }
 
+        // Sort entries by start timestamp before resolving overlaps
+        entries.sort_by_key(|e| e.start_ms);
+
         // Ensure non-overlapping end timestamps
         for i in 0..entries.len() {
             if i + 1 < entries.len() {
                 let next_start = entries[i + 1].start_ms;
                 if entries[i].end_ms > next_start {
-                    entries[i].end_ms = next_start;
+                    entries[i].end_ms = next_start.max(entries[i].start_ms);
                 }
             }
         }
@@ -117,19 +120,32 @@ impl SamiParser {
     fn clean_sami_html(text: &str) -> String {
         let mut clean = String::new();
         let mut in_tag = false;
+        let mut tag_buf = String::new();
 
         for c in text.chars() {
             if c == '<' {
                 in_tag = true;
+                tag_buf.clear();
             } else if c == '>' {
                 in_tag = false;
-            } else if !in_tag {
+                let tag_lc = tag_buf.trim().to_ascii_lowercase();
+                if tag_lc.starts_with("br") || tag_lc.starts_with("p") || tag_lc.starts_with("/p") {
+                    if !clean.ends_with(' ') && !clean.is_empty() {
+                        clean.push(' ');
+                    }
+                }
+            } else if in_tag {
+                tag_buf.push(c);
+            } else {
                 clean.push(c);
             }
         }
 
         clean
             .replace("&nbsp;", " ")
+            .replace("&#160;", " ")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&amp;", "&")
@@ -159,7 +175,11 @@ impl SamiParser {
     }
 
     pub fn load_sami_file_as_srt(path: &Path) -> Result<String, std::io::Error> {
-        let content = fs::read_to_string(path)?;
+        let bytes = fs::read(path)?;
+        let content = match String::from_utf8(bytes.clone()) {
+            Ok(s) => s,
+            Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        };
         let entries = Self::parse(&content);
         Ok(Self::convert_to_srt(&entries))
     }

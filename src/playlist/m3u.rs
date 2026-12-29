@@ -15,6 +15,7 @@ pub struct M3uFile;
 impl M3uFile {
     /// Parse M3U / M3U8 content
     pub fn parse(content: &str, base_dir: Option<&Path>) -> Vec<M3uItem> {
+        let content = content.strip_prefix('\u{feff}').unwrap_or(content);
         let mut items = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
 
@@ -37,7 +38,14 @@ impl M3uFile {
                     current_title = inf_body.trim().to_string();
                 }
             } else if !line.starts_with('#') {
-                let path = if line.starts_with("http://") || line.starts_with("https://") || line.starts_with("rtsp://") {
+                let lower = line.to_ascii_lowercase();
+                let is_url = [
+                    "http://", "https://", "rtsp://", "rtsps://", "rtmp://", "rtmps://",
+                    "mms://", "mmsh://", "udp://", "smb://", "ftp://",
+                ]
+                .iter()
+                .any(|s| lower.starts_with(s));
+                let path = if is_url {
                     PathBuf::from(line)
                 } else if let Some(base) = base_dir {
                     let p = Path::new(line);

@@ -12,6 +12,8 @@ pub struct JsonRpcRequest {
     pub id: Option<u64>,
     pub method: String,
     pub params: Option<serde_json::Value>,
+    #[serde(default)]
+    pub token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,10 +61,80 @@ pub struct IpcServer {
     pub receiver: Receiver<IpcCommand>,
     running: Arc<AtomicBool>,
     repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
+    auth_token: Option<String>,
+    _web_remote: Option<crate::engine::web_remote::WebRemoteServer>,
+}
+
+fn ipc_token_path() -> std::path::PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("VortexPlayer")
+        .join("ipc.token")
+}
+
+fn generate_and_persist_ipc_token() -> String {
+    let token = format!("{:016x}{:016x}", rand::random::<u64>(), rand::random::<u64>());
+    let path = ipc_token_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            let _ = f.write_all(token.as_bytes());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::fs::write(&path, &token);
+    }
+    token
+}
+
+fn load_ipc_token() -> Option<String> {
+    let s = std::fs::read_to_string(ipc_token_path()).ok()?;
+    let trimmed = s.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+}
+
+fn constant_time_eq_ipc(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+impl Drop for IpcServer {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        #[cfg(windows)]
+        if self.auth_token.is_some() {
+            // Best-effort dummy connect to unblock ConnectNamedPipe promptly on exit.
+            let _ = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(r"\\.\pipe\vertexplayer-ipc");
+        }
+    }
 }
 
 impl IpcServer {
     pub const IPC_TCP_ADDR: &'static str = "127.0.0.1:42120";
+    const MAX_IPC_BYTES: usize = 64 * 1024;
 
     pub fn start() -> Self {
         Self::start_with_ipc(true)
@@ -73,32 +145,39 @@ impl IpcServer {
         let running = Arc::new(AtomicBool::new(true));
         let repaint_ctx = Arc::new(std::sync::Mutex::new(None));
 
-        if enable_single_instance_listener {
+        let (auth_token, web_remote) = if enable_single_instance_listener {
+            let token = generate_and_persist_ipc_token();
             #[cfg(windows)]
             {
                 let tx_pipe = tx.clone();
                 let running_pipe = Arc::clone(&running);
                 let ctx_pipe = Arc::clone(&repaint_ctx);
+                let tok_pipe = token.clone();
                 thread::spawn(move || {
-                    Self::listen_named_pipe(tx_pipe, running_pipe, ctx_pipe);
+                    Self::listen_named_pipe(tx_pipe, running_pipe, ctx_pipe, tok_pipe);
                 });
             }
 
             let tx_tcp = tx.clone();
             let running_tcp = Arc::clone(&running);
             let ctx_tcp = Arc::clone(&repaint_ctx);
+            let tok_tcp = token.clone();
             thread::spawn(move || {
-                Self::listen_tcp(tx_tcp, running_tcp, ctx_tcp);
+                Self::listen_tcp(tx_tcp, running_tcp, ctx_tcp, tok_tcp);
             });
-        }
 
-        let tx_web = tx;
-        crate::engine::web_remote::WebRemoteServer::start(9876, tx_web);
+            let wr = crate::engine::web_remote::WebRemoteServer::start(9876, tx, Arc::clone(&repaint_ctx));
+            (Some(token), Some(wr))
+        } else {
+            (None, None)
+        };
 
         Self {
             receiver: rx,
             running,
             repaint_ctx,
+            auth_token,
+            _web_remote: web_remote,
         }
     }
 
@@ -127,6 +206,7 @@ impl IpcServer {
             Err(_) => return false,
         };
 
+        let token = load_ipc_token().unwrap_or_default();
         let send_rpc = |method: &str, path: Option<&str>| -> bool {
             let Ok(mut stream) = TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(220)) else {
                 return false;
@@ -138,12 +218,14 @@ impl IpcServer {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": method,
+                    "token": token,
                     "params": { "path": p }
                 }),
                 None => serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": method,
+                    "token": token,
                 }),
             };
             let body = payload.to_string();
@@ -176,12 +258,36 @@ impl IpcServer {
     }
 
     pub fn handle_json_rpc(raw: &str, tx: &Sender<IpcCommand>) -> String {
+        Self::handle_json_rpc_internal(raw, tx, None)
+    }
+
+    pub fn handle_json_rpc_authed(raw: &str, tx: &Sender<IpcCommand>, expected_token: &str) -> String {
+        Self::handle_json_rpc_internal(raw, tx, Some(expected_token))
+    }
+
+    fn handle_json_rpc_internal(
+        raw: &str,
+        tx: &Sender<IpcCommand>,
+        expected_token: Option<&str>,
+    ) -> String {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return String::new();
         }
 
         if let Ok(req) = serde_json::from_str::<JsonRpcRequest>(trimmed) {
+            if let Some(expected) = expected_token {
+                let provided = req.token.as_deref().unwrap_or("");
+                if !constant_time_eq_ipc(provided, expected) {
+                    let resp = JsonRpcResponse {
+                        jsonrpc: "2.0".to_string(),
+                        id: req.id,
+                        result: None,
+                        error: Some("Unauthorized: missing or invalid IPC token".to_string()),
+                    };
+                    return serde_json::to_string(&resp).unwrap_or_default();
+                }
+            }
             let method = req.method.as_str();
             let cmd = match method {
                 "play" => Some(IpcCommand::Play),
@@ -193,7 +299,7 @@ impl IpcServer {
                         p.get("offset")
                             .and_then(|v| v.as_f64())
                             .or_else(|| p.get(0).and_then(|v| v.as_f64()))
-                    }).unwrap_or(5.0);
+                    }).filter(|v| v.is_finite()).unwrap_or(5.0);
                     Some(IpcCommand::SeekRelative(offset))
                 }
                 "seek" | "seek_absolute" => {
@@ -201,7 +307,7 @@ impl IpcServer {
                         p.get("position")
                             .and_then(|v| v.as_f64())
                             .or_else(|| p.get(0).and_then(|v| v.as_f64()))
-                    }).unwrap_or(0.0);
+                    }).filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0);
                     Some(IpcCommand::SeekAbsolute(pos))
                 }
                 "seek_percent" | "seek_pct" => {
@@ -209,7 +315,7 @@ impl IpcServer {
                         p.get("percent")
                             .and_then(|v| v.as_f64())
                             .or_else(|| p.get(0).and_then(|v| v.as_f64()))
-                    }).unwrap_or(0.0);
+                    }).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 100.0);
                     Some(IpcCommand::SeekPercent(pct))
                 }
                 "set_volume" => {
@@ -217,7 +323,7 @@ impl IpcServer {
                         p.get("volume")
                             .and_then(|v| v.as_f64())
                             .or_else(|| p.get(0).and_then(|v| v.as_f64()))
-                    }).unwrap_or(100.0);
+                    }).filter(|v| v.is_finite()).unwrap_or(100.0).clamp(0.0, 200.0);
                     Some(IpcCommand::SetVolume(vol))
                 }
                 "toggle_mute" | "mute" => Some(IpcCommand::ToggleMute),
@@ -227,7 +333,7 @@ impl IpcServer {
                         p.get("speed")
                             .and_then(|v| v.as_f64())
                             .or_else(|| p.get(0).and_then(|v| v.as_f64()))
-                    }).unwrap_or(1.0);
+                    }).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.1, 10.0);
                     Some(IpcCommand::SetSpeed(speed))
                 }
                 "load_file" | "open_file" => {
@@ -250,7 +356,13 @@ impl IpcServer {
                         p.get("url")
                             .and_then(|v| v.as_str())
                             .or_else(|| p.get(0).and_then(|v| v.as_str()))
-                    }).map(|s| IpcCommand::OpenUrl(s.to_string()))
+                    }).filter(|s| {
+                        let lower = s.trim().to_ascii_lowercase();
+                        !s.chars().any(|c| c.is_control())
+                            && ["http://", "https://", "rtsp://", "rtsps://", "rtmp://", "rtmps://", "mms://", "mmsh://", "udp://"]
+                                .iter()
+                                .any(|sch| lower.starts_with(sch))
+                    }).map(|s| IpcCommand::OpenUrl(s.trim().to_string()))
                 }
                 "next" | "next_track" => Some(IpcCommand::NextTrack),
                 "prev" | "prev_track" | "previous" => Some(IpcCommand::PrevTrack),
@@ -262,9 +374,19 @@ impl IpcServer {
                         p.get("path")
                             .and_then(|v| v.as_str())
                             .or_else(|| p.get(0).and_then(|v| v.as_str()))
+                    }).filter(|s| {
+                        let p = std::path::Path::new(s);
+                        !s.is_empty()
+                            && !s.chars().any(|c| c.is_control())
+                            && p.is_absolute()
+                            && p.parent().is_some_and(|dir| dir.is_dir())
                     }).map(|s| IpcCommand::StartRecording(s.to_string()))
                 }
                 "stop_recording" => Some(IpcCommand::StopRecording),
+                "mark_intro_start" => Some(IpcCommand::MarkIntroStart),
+                "mark_intro_end" => Some(IpcCommand::MarkIntroEnd),
+                "submit_intro_db" => Some(IpcCommand::SubmitIntroDb),
+                "skip_active_segment" | "skip_intro" => Some(IpcCommand::SkipActiveSegment),
                 _ => None,
             };
 
@@ -305,6 +427,7 @@ impl IpcServer {
         tx: Sender<IpcCommand>,
         running: Arc<AtomicBool>,
         repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
+        expected_token: String,
     ) {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
@@ -316,6 +439,7 @@ impl IpcServer {
         const PIPE_UNLIMITED_INSTANCES: u32 = 255;
         const INVALID_HANDLE_VALUE: isize = -1;
         const ERROR_PIPE_CONNECTED: u32 = 535;
+        const ERROR_MORE_DATA: u32 = 234;
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
@@ -338,6 +462,8 @@ impl IpcServer {
             fn DisconnectNamedPipe(
                 hNamedPipe: isize,
             ) -> i32;
+
+            fn FlushFileBuffers(hFile: isize) -> i32;
 
             fn ReadFile(
                 hFile: isize,
@@ -383,20 +509,32 @@ impl IpcServer {
                 }
 
                 let connected = ConnectNamedPipe(handle, std::ptr::null_mut());
-                if connected != 0 || GetLastError() == ERROR_PIPE_CONNECTED {
-                    let mut buffer = [0u8; 4096];
-                    let mut bytes_read = 0u32;
-                    let success = ReadFile(
-                        handle,
-                        buffer.as_mut_ptr() as *mut _,
-                        buffer.len() as u32,
-                        &mut bytes_read,
-                        std::ptr::null_mut(),
-                    );
+                if running.load(Ordering::Relaxed)
+                    && (connected != 0 || GetLastError() == ERROR_PIPE_CONNECTED)
+                {
+                    let mut req_buf = Vec::with_capacity(4096);
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let mut bytes_read = 0u32;
+                        let success = ReadFile(
+                            handle,
+                            chunk.as_mut_ptr() as *mut _,
+                            chunk.len() as u32,
+                            &mut bytes_read,
+                            std::ptr::null_mut(),
+                        );
+                        if bytes_read > 0 {
+                            let take = (bytes_read as usize).min(Self::MAX_IPC_BYTES.saturating_sub(req_buf.len()));
+                            req_buf.extend_from_slice(&chunk[..take]);
+                        }
+                        if success != 0 || GetLastError() != ERROR_MORE_DATA || req_buf.len() >= Self::MAX_IPC_BYTES {
+                            break;
+                        }
+                    }
 
-                    if success != 0 && bytes_read > 0 {
-                        if let Ok(text) = std::str::from_utf8(&buffer[..bytes_read as usize]) {
-                            let response_json = Self::handle_json_rpc(text, &tx);
+                    if !req_buf.is_empty() {
+                        if let Ok(text) = std::str::from_utf8(&req_buf) {
+                            let response_json = Self::handle_json_rpc_authed(text, &tx, &expected_token);
                             if let Ok(guard) = repaint_ctx.lock() {
                                 if let Some(ref c) = *guard {
                                     c.request_repaint();
@@ -411,6 +549,7 @@ impl IpcServer {
                                     &mut bytes_written,
                                     std::ptr::null_mut(),
                                 );
+                                FlushFileBuffers(handle);
                             }
                         }
                     }
@@ -425,6 +564,7 @@ impl IpcServer {
         tx: Sender<IpcCommand>,
         running: Arc<AtomicBool>,
         repaint_ctx: Arc<std::sync::Mutex<Option<eframe::egui::Context>>>,
+        expected_token: String,
     ) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
@@ -433,18 +573,31 @@ impl IpcServer {
             let _ = listener.set_nonblocking(true);
             while running.load(Ordering::Relaxed) {
                 if let Ok((mut stream, _)) = listener.accept() {
-                    let mut buf = [0u8; 4096];
-                    if let Ok(n) = stream.read(&mut buf) {
-                        if n > 0 {
-                            if let Ok(text) = std::str::from_utf8(&buf[..n]) {
-                                let resp = Self::handle_json_rpc(text, &tx);
-                                if let Ok(guard) = repaint_ctx.lock() {
-                                    if let Some(ref c) = *guard {
-                                        c.request_repaint();
-                                    }
-                                }
-                                let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+                    let mut req_buf = Vec::with_capacity(4096);
+                    let mut chunk = [0u8; 4096];
+                    while req_buf.len() < Self::MAX_IPC_BYTES {
+                        match stream.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                let take = n.min(Self::MAX_IPC_BYTES - req_buf.len());
+                                req_buf.extend_from_slice(&chunk[..take]);
                             }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    if !req_buf.is_empty() {
+                        if let Ok(text) = std::str::from_utf8(&req_buf) {
+                            let resp = Self::handle_json_rpc_authed(text, &tx, &expected_token);
+                            if let Ok(guard) = repaint_ctx.lock() {
+                                if let Some(ref c) = *guard {
+                                    c.request_repaint();
+                                }
+                            }
+                            let _ = stream.write_all(resp.as_bytes());
                         }
                     }
                 }

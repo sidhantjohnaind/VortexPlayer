@@ -115,9 +115,9 @@ impl Stereo3dMode {
             Self::Off => None,
             Self::SideBySideToAnaglyphRedCyan => Some("stereo3d=sbsl:arcd"),
             Self::TopBottomToAnaglyphRedCyan => Some("stereo3d=abl:arcd"),
-            Self::SideBySideToAnaglyphGreenMagenta => Some("stereo3d=sbsl:al"),
-            Self::SideBySideTo2D => Some("stereo3d=sbsl:mono"),
-            Self::TopBottomTo2D => Some("stereo3d=abl:mono"),
+            Self::SideBySideToAnaglyphGreenMagenta => Some("stereo3d=sbsl:agmc"),
+            Self::SideBySideTo2D => Some("stereo3d=sbsl:ml"),
+            Self::TopBottomTo2D => Some("stereo3d=abl:ml"),
             Self::SwapEyes => Some("stereo3d=sbsl:sbsr"),
         }
     }
@@ -302,8 +302,15 @@ impl VideoEffectsConfig {
         // ── 3D LUT Color Calibration ─────────────────────────────────────
         if let Some(ref lut) = self.lut_file {
             if !lut.is_empty() {
-                let clean_path = lut.replace('\\', "/");
-                filters.push(format!("lut3d=file='{}'", clean_path));
+                let escaped_path = lut
+                    .replace('\\', "/")
+                    .replace(':', "\\:")
+                    .replace('\'', "\\'")
+                    .replace(',', "\\,")
+                    .replace(';', "\\;")
+                    .replace('[', "\\[")
+                    .replace(']', "\\]");
+                filters.push(format!("lut3d=file='{}'", escaped_path));
             }
         }
 
@@ -342,12 +349,15 @@ impl VideoEffectsConfig {
         self.pan_scan = 0.0;
     }
 
-    /// Reset all post-processing (sharpen, denoise, vignette) to defaults.
+    /// Reset all post-processing (sharpen, denoise, vignette, deband, stereo3d, etc.) to defaults.
     pub fn reset_processing(&mut self) {
         self.sharpen = 0.0;
         self.denoise = 0.0;
         self.vignette = false;
+        self.deband = false;
         self.deinterlace = DeinterlaceMode::Off;
+        self.stereo3d = Stereo3dMode::Off;
+        self.motion_interpolation = false;
     }
 
     /// Reset every field to its default value.

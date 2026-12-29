@@ -486,7 +486,7 @@ impl MultiChannelAudioMeterState {
         self.overall_peak_dbfs = max_p;
         self.overall_sample_peak_dbfs = max_p;
         self.overall_rms_lufs = if rms_cnt > 0 {
-            (10.0 * (sum_rms / rms_cnt as f32).log10() - 0.691).clamp(-70.0, 0.0)
+            (10.0 * (sum_rms / count.max(1) as f32).log10() - 0.691).clamp(-70.0, 0.0)
         } else {
             -70.0
         };

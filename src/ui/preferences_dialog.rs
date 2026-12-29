@@ -619,7 +619,7 @@ impl PreferencesDialog {
                 config.video_deband = false;
                 config.video_sharpen = 0.0;
                 config.video_sync_mode = "audio".to_string();
-                config.framedrop_mode = "nonref".to_string();
+                config.framedrop_mode = "decoder".to_string();
                 if let Some(p) = player {
                     p.set_hwdec("auto-copy");
                     p.set_property_string("deband", "no");
@@ -1582,25 +1582,40 @@ impl PreferencesDialog {
                                                 if has_pending_dc && ui.button("✓ Complete Authorization").clicked() {
                                                     let dc_opt = self.trakt_device_code.lock().ok().and_then(|g| g.clone());
                                                     if let Some(dc) = dc_opt {
-                                                        match crate::jasp::trakt::poll_device_token(
-                                                            &dc.device_code,
-                                                            &config.jasp_trakt_client_id,
-                                                            &config.jasp_trakt_client_secret,
-                                                        ) {
-                                                            Ok(Some(tok)) => {
-                                                                config.jasp_trakt_access_token = tok.access_token;
-                                                                config.jasp_trakt_refresh_token = tok.refresh_token;
-                                                                if let Ok(mut g) = self.trakt_device_code.lock() { *g = None; }
-                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = "Trakt connected!".to_string(); }
+                                                        let cid = config.jasp_trakt_client_id.clone();
+                                                        let csec = config.jasp_trakt_client_secret.clone();
+                                                        let st_arc = std::sync::Arc::clone(&self.trakt_status);
+                                                        let dc_arc = std::sync::Arc::clone(&self.trakt_device_code);
+                                                        let tok_slot = ui.ctx().data_mut(|d| {
+                                                            d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Option<crate::jasp::trakt::TraktToken>>>>(egui::Id::new("trakt_token_slot")).clone()
+                                                        });
+                                                        if let Ok(mut s) = st_arc.lock() { *s = "Checking authorization...".to_string(); }
+                                                        let ctx_c = ui.ctx().clone();
+                                                        std::thread::spawn(move || {
+                                                            match crate::jasp::trakt::poll_device_token(&dc.device_code, &cid, &csec) {
+                                                                Ok(Some(tok)) => {
+                                                                    if let Ok(mut slot) = tok_slot.lock() { *slot = Some(tok); }
+                                                                    if let Ok(mut g) = dc_arc.lock() { *g = None; }
+                                                                    if let Ok(mut s) = st_arc.lock() { *s = "Trakt connected!".to_string(); }
+                                                                }
+                                                                Ok(None) => {
+                                                                    if let Ok(mut s) = st_arc.lock() { *s = "Still waiting for activation on trakt.tv/activate...".to_string(); }
+                                                                }
+                                                                Err(e) => {
+                                                                    if let Ok(mut s) = st_arc.lock() { *s = e; }
+                                                                }
                                                             }
-                                                            Ok(None) => {
-                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = "Still waiting for activation on trakt.tv/activate...".to_string(); }
-                                                            }
-                                                            Err(e) => {
-                                                                if let Ok(mut s) = self.trakt_status.lock() { *s = e; }
-                                                            }
-                                                        }
+                                                            ctx_c.request_repaint();
+                                                        });
                                                     }
+                                                }
+                                                let completed_tok = ui.ctx()
+                                                    .data(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Option<crate::jasp::trakt::TraktToken>>>>(egui::Id::new("trakt_token_slot")))
+                                                    .and_then(|slot| slot.lock().ok().and_then(|mut g| g.take()));
+                                                if let Some(tok) = completed_tok {
+                                                    config.jasp_trakt_access_token = tok.access_token;
+                                                    config.jasp_trakt_refresh_token = tok.refresh_token;
+                                                    let _ = config.save();
                                                 }
                                                 if connected && ui.button("Disconnect").clicked() {
                                                     config.jasp_trakt_access_token.clear();
@@ -1916,7 +1931,11 @@ impl PreferencesDialog {
                                                 let sl = ui.add(egui::Slider::new(&mut config.video_sharpen, 0.0..=5.0));
                                                 if sl.changed() {
                                                     if let Some(p) = player {
-                                                        p.set_property_string("vf", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                                                        if config.video_sharpen > 0.01 {
+                                                            p.set_named_video_filter("sharpen", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                                                        } else {
+                                                            p.set_named_video_filter("sharpen", "");
+                                                        }
                                                     }
                                                     let _ = config.save();
                                                 }
@@ -1930,10 +1949,11 @@ impl PreferencesDialog {
                                                     config.video_contrast = 100.0;
                                                     config.video_saturation = 100.0;
                                                     config.video_hue = 0.0;
+                                                    config.video_gamma = 100.0;
                                                     config.video_sharpen = 0.0;
                                                     if let Some(p) = player {
                                                         p.reset_video_colors();
-                                                        p.set_property_string("vf", "");
+                                                        p.set_named_video_filter("sharpen", "");
                                                     }
                                                     let _ = config.save();
                                                 }
@@ -2508,7 +2528,7 @@ impl PreferencesDialog {
                                                     if ui.checkbox(&mut en, label).changed() {
                                                         config.surround_eq.enabled = en;
                                                         if let Some(p) = player {
-                                                            p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                            p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                         }
                                                         let _ = config.save();
                                                     }
@@ -2522,7 +2542,7 @@ impl PreferencesDialog {
                                                     if ui.button("Flat / Reset All").on_hover_text("Reset all 8 surround channels to 0 dB flat").clicked() {
                                                         config.surround_eq.reset_all();
                                                         if let Some(p) = player {
-                                                            p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                            p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                         }
                                                         let _ = config.save();
                                                     }
@@ -2545,7 +2565,7 @@ impl PreferencesDialog {
                                                                 if ui.selectable_label(config.surround_eq.profile_name == pr, pr).clicked() {
                                                                     config.surround_eq.apply_preset(pr);
                                                                     if let Some(p) = player {
-                                                                        p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                        p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                                     }
                                                                     let _ = config.save();
                                                                 }
@@ -2572,7 +2592,7 @@ impl PreferencesDialog {
                                                             if ui.checkbox(&mut ch_en, "Active").changed() {
                                                                 config.surround_eq.channels[ch_idx].enabled = ch_en;
                                                                 if let Some(p) = player {
-                                                                    p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                    p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                                 }
                                                                 let _ = config.save();
                                                             }
@@ -2586,7 +2606,7 @@ impl PreferencesDialog {
                                                                     }
                                                                 }
                                                                 if let Some(p) = player {
-                                                                    p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                    p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                                 }
                                                                 let _ = config.save();
                                                             }
@@ -2620,7 +2640,7 @@ impl PreferencesDialog {
                                                         if ui.checkbox(&mut ch_en, "Active Channel").changed() {
                                                             config.surround_eq.channels[ch_idx].enabled = ch_en;
                                                             if let Some(p) = player {
-                                                                p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                             }
                                                             let _ = config.save();
                                                         }
@@ -2636,7 +2656,7 @@ impl PreferencesDialog {
                                                                 }
                                                             }
                                                             if let Some(p) = player {
-                                                                p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                             }
                                                             let _ = config.save();
                                                         }
@@ -2650,7 +2670,7 @@ impl PreferencesDialog {
                                                                 }
                                                             }
                                                             if let Some(p) = player {
-                                                                p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                             }
                                                             let _ = config.save();
                                                         }
@@ -2705,7 +2725,7 @@ impl PreferencesDialog {
                                                                                 config.surround_eq.channels[p_idx].bands[b_idx] = val;
                                                                             }
                                                                             if let Some(p) = player {
-                                                                                p.set_audio_filter(&config.surround_eq.build_audio_filter_string());
+                                                                                p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
                                                                             }
                                                                             let _ = config.save();
                                                                         }
@@ -3204,7 +3224,7 @@ impl PreferencesDialog {
                                                     });
                                             });
                                             ui.separator();
-                                            settings_row(ui, "Automatic Online Subtitle Downloads", "Search and fetch missing subtitles via OpenSubtitles on playback startup", |ui| {
+                                            settings_row(ui, "Automatic Online Subtitle Downloads", "Not yet auto-triggered on playback start (use Shift+W Lookup / OPENSUBTITLES_API_KEY)", |ui| {
                                                 fluent_switch(ui, &mut config.auto_download_subtitles);
                                             });
                                         });
@@ -3306,30 +3326,59 @@ impl PreferencesDialog {
                                                 }
                                             }
                                         });
-                                        if let Ok(subs) = self.stremio_results.lock() {
-                                            if !subs.is_empty() {
-                                                ui.add_space(8.0);
-                                                settings_card(ui, |ui| {
-                                                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                                        for sub in subs.iter().take(40) {
-                                                            ui.horizontal(|ui| {
-                                                                ui.label(RichText::new(format!("[{}]", sub.lang.to_uppercase())).strong().size(11.0).color(VortexTheme::current_skin().accent_primary));
-                                                                ui.label(RichText::new(&sub.addon_name).size(11.0));
-                                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                    if ui.small_button("Load").clicked() {
-                                                                        if let Ok(sub_path) = crate::jasp::stremio::download_subtitle_to_temp(&sub.url, &sub.lang) {
-                                                                            if let Some(p) = player {
-                                                                                p.load_external_subtitle(&sub_path.to_string_lossy());
-                                                                            }
-                                                                            self.feedback_message = format!("Loaded {} subtitle", sub.lang);
-                                                                        }
-                                                                    }
-                                                                });
-                                                            });
-                                                        }
-                                                    });
-                                                });
+                                        // Poll any completed background Stremio subtitle download
+                                        let finished_sub: Option<(String, Result<std::path::PathBuf, String>)> = ui
+                                            .ctx()
+                                            .data(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Option<(String, Result<std::path::PathBuf, String>)>>>>(egui::Id::new("stremio_dl_slot")))
+                                            .and_then(|slot| slot.lock().ok().and_then(|mut g| g.take()));
+                                        if let Some((lang, res)) = finished_sub {
+                                            match res {
+                                                Ok(sub_path) => {
+                                                    if let Some(p) = player {
+                                                        p.load_external_subtitle(&sub_path.to_string_lossy());
+                                                    }
+                                                    self.feedback_message = format!("Loaded {} subtitle", lang);
+                                                }
+                                                Err(e) => {
+                                                    self.feedback_message = format!("Subtitle download failed: {}", e);
+                                                }
                                             }
+                                        }
+                                        let subs_snapshot: Vec<crate::jasp::stremio::StremioSubtitle> = self
+                                            .stremio_results
+                                            .lock()
+                                            .map(|g| g.iter().take(40).cloned().collect())
+                                            .unwrap_or_default();
+                                        if !subs_snapshot.is_empty() {
+                                            ui.add_space(8.0);
+                                            settings_card(ui, |ui| {
+                                                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                                    for sub in &subs_snapshot {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(RichText::new(format!("[{}]", sub.lang.to_uppercase())).strong().size(11.0).color(VortexTheme::current_skin().accent_primary));
+                                                            ui.label(RichText::new(&sub.addon_name).size(11.0));
+                                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                                if ui.small_button("Load").clicked() {
+                                                                    let slot = ui.ctx().data_mut(|d| {
+                                                                        d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Option<(String, Result<std::path::PathBuf, String>)>>>>(egui::Id::new("stremio_dl_slot")).clone()
+                                                                    });
+                                                                    let url = sub.url.clone();
+                                                                    let lang = sub.lang.clone();
+                                                                    let ctx_c = ui.ctx().clone();
+                                                                    self.feedback_message = format!("Downloading {} subtitle...", lang);
+                                                                    std::thread::spawn(move || {
+                                                                        let res = crate::jasp::stremio::download_subtitle_to_temp(&url, &lang);
+                                                                        if let Ok(mut g) = slot.lock() {
+                                                                            *g = Some((lang, res));
+                                                                        }
+                                                                        ctx_c.request_repaint();
+                                                                    });
+                                                                }
+                                                            });
+                                                        });
+                                                    }
+                                                });
+                                            });
                                         }
                                     }
 
@@ -3421,7 +3470,15 @@ impl PreferencesDialog {
                                                         .save_file()
                                                     {
                                                         if let Ok(json_str) = serde_json::to_string_pretty(config) {
-                                                            let _ = std::fs::write(dest, json_str);
+                                                            match std::fs::write(&dest, json_str) {
+                                                                Ok(()) => {
+                                                                    self.feedback_message = format!("Exported settings to {}", dest.file_name().and_then(|n| n.to_str()).unwrap_or("file"));
+                                                                }
+                                                                Err(e) => {
+                                                                    self.feedback_message = format!("Export failed: {}", e);
+                                                                }
+                                                            }
+                                                            self.save_feedback_time = ui.ctx().input(|i| i.time);
                                                         }
                                                     }
                                                 }
@@ -3430,12 +3487,22 @@ impl PreferencesDialog {
                                                         .add_filter("Configuration (*.json)", &["json"])
                                                         .pick_file()
                                                     {
-                                                        if let Ok(json_str) = std::fs::read_to_string(src) {
-                                                            if let Ok(imported) = serde_json::from_str::<AppConfig>(&json_str) {
-                                                                *config = imported;
-                                                                VortexTheme::apply(ui.ctx(), config.theme_mode);
+                                                        match std::fs::read_to_string(&src) {
+                                                            Ok(json_str) => match serde_json::from_str::<AppConfig>(&json_str) {
+                                                                Ok(imported) => {
+                                                                    *config = imported;
+                                                                    VortexTheme::apply(ui.ctx(), config.theme_mode);
+                                                                    self.feedback_message = format!("Imported settings from {}", src.file_name().and_then(|n| n.to_str()).unwrap_or("file"));
+                                                                }
+                                                                Err(e) => {
+                                                                    self.feedback_message = format!("Invalid settings file: {}", e);
+                                                                }
+                                                            },
+                                                            Err(e) => {
+                                                                self.feedback_message = format!("Import failed: {}", e);
                                                             }
                                                         }
+                                                        self.save_feedback_time = ui.ctx().input(|i| i.time);
                                                     }
                                                 }
                                                 if ui.button(RichText::new("Reset All Defaults").color(Color32::from_rgb(235, 95, 95))).clicked() {
@@ -3488,6 +3555,9 @@ impl PreferencesDialog {
                                             "1.0" => "mono",
                                             other => other,
                                         };
+                                        p.set_audio_device(&cfg.audio_device);
+                                        p.set_audio_format(&cfg.audio_bit_depth);
+                                        p.set_resampler_quality(&cfg.resampler_quality);
                                         p.set_audio_channels(ch_str);
                                         p.set_audio_delay(cfg.audio_delay);
                                         p.set_wasapi_exclusive(cfg.wasapi_exclusive);
@@ -3495,6 +3565,12 @@ impl PreferencesDialog {
                                         p.set_hwdec(&cfg.hardware_decoding);
                                         p.set_aspect_ratio(&cfg.aspect_ratio);
                                         p.set_video_align_y(&cfg.video_align_y);
+                                        p.set_video_brightness(cfg.video_brightness - 100.0);
+                                        p.set_video_contrast(cfg.video_contrast - 100.0);
+                                        p.set_video_saturation(cfg.video_saturation - 100.0);
+                                        p.set_video_hue(cfg.video_hue);
+                                        p.set_video_gamma(cfg.video_gamma - 100.0);
+                                        p.set_named_audio_filter("surround_eq", &cfg.surround_eq.build_audio_filter_string());
                                         p.apply_all_subtitle_settings(cfg);
                                         p.set_property_string("video-sync", &cfg.video_sync_mode);
                                         p.set_property_string("framedrop", &cfg.framedrop_mode);
@@ -3509,6 +3585,11 @@ impl PreferencesDialog {
                                         fx.flip_horizontal = cfg.video_flip_horizontal;
                                         fx.flip_vertical = cfg.video_flip_vertical;
                                         fx.lut_file = cfg.lut_file.clone();
+                                        fx.sharpen = cfg.video_sharpen;
+                                        fx.auto_crop_black_bars = cfg.auto_crop_black_bars;
+                                        if cfg.video_deinterlace {
+                                            fx.deinterlace = crate::engine::DeinterlaceMode::Yadif;
+                                        }
                                         p.set_property_string("deband", if cfg.video_deband { "yes" } else { "no" });
                                         p.set_video_filter(&fx.build_video_filter_string());
                                         p.set_speed(cfg.playback_speed);
@@ -3519,10 +3600,27 @@ impl PreferencesDialog {
                                         p.set_replaygain(&cfg.replaygain_mode, cfg.replaygain_preamp);
                                         p.apply_ytdl_options(cfg);
                                         p.set_audio_normalize(cfg.audio_normalize);
-                                        if cfg.resample_rate > 0 {
-                                            p.set_property_string("audio-resample-max-output-rate", &format!("{}", cfg.resample_rate));
+                                        let mut dsp = crate::engine::AudioDspConfig::default();
+                                        dsp.enabled = cfg.eq_enabled;
+                                        dsp.bands = cfg.eq_bands.clone();
+                                        dsp.normalize = cfg.audio_normalize;
+                                        dsp.vocal_remover = cfg.vocal_remover;
+                                        dsp.voice_enhance = cfg.voice_enhance;
+                                        dsp.stereo_widen = cfg.stereo_widen;
+                                        dsp.audio_delay = cfg.audio_delay;
+                                        p.apply_audio_dsp(&dsp);
+                                        if cfg.stereo_widen.is_finite() && cfg.stereo_widen > 0.01 {
+                                            p.set_named_audio_filter(
+                                                "stereo_widen",
+                                                &format!("extrastereo=m={:.2}", (1.0 + cfg.stereo_widen).clamp(1.0, 3.0)),
+                                            );
                                         } else {
-                                            p.set_property_string("audio-resample-max-output-rate", "0");
+                                            p.set_named_audio_filter("stereo_widen", "");
+                                        }
+                                        if cfg.resample_rate > 0 {
+                                            p.set_property_string("audio-samplerate", &format!("{}", cfg.resample_rate));
+                                        } else {
+                                            p.set_property_string("audio-samplerate", "0");
                                         }
                                         p.set_property_double("demuxer-readahead-secs", cfg.cache_demuxer_sec);
                                         let cache_bytes = (cfg.cache_demuxer_mb as u64) * 1024 * 1024;
@@ -3585,6 +3683,7 @@ impl PreferencesDialog {
                                     if let Some(backup) = self.backup_config.take() {
                                         *config = backup;
                                         apply_to_player(config);
+                                        crate::ui::theme::VortexTheme::apply(ui.ctx(), config.theme_mode);
                                         let _ = config.save();
                                     }
                                     should_close = true;
@@ -3595,9 +3694,26 @@ impl PreferencesDialog {
             });
 
         if should_close {
-            if self.backup_config.is_some() {
-                let _ = config.save();
-                self.backup_config = None;
+            if let Some(backup) = self.backup_config.take() {
+                *config = backup;
+                crate::ui::theme::VortexTheme::apply(ctx, config.theme_mode);
+                if let Some(p) = player {
+                    p.set_audio_device(&config.audio_device);
+                    p.set_audio_format(&config.audio_bit_depth);
+                    p.set_resampler_quality(&config.resampler_quality);
+                    p.set_audio_samplerate(config.resample_rate);
+                    p.set_video_brightness(config.video_brightness - 100.0);
+                    p.set_video_contrast(config.video_contrast - 100.0);
+                    p.set_video_saturation(config.video_saturation - 100.0);
+                    p.set_video_hue(config.video_hue);
+                    p.set_video_gamma(config.video_gamma - 100.0);
+                    if config.video_sharpen > 0.01 {
+                        p.set_named_video_filter("sharpen", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                    } else {
+                        p.set_named_video_filter("sharpen", "");
+                    }
+                    p.set_named_audio_filter("surround_eq", &config.surround_eq.build_audio_filter_string());
+                }
             }
             *is_open = false;
         }

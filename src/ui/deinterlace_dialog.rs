@@ -91,8 +91,13 @@ impl DeinterlaceDialog {
                 player.set_property_string("deinterlace", "no");
                 vf_parts.push("lavfi=[bwdif=mode=1]".to_string());
             }
-            DeinterlaceMode::Linear | DeinterlaceMode::Blend => {
-                player.set_property_string("deinterlace", "yes");
+            DeinterlaceMode::Linear => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[yadif=mode=0:deint=all]".to_string());
+            }
+            DeinterlaceMode::Blend => {
+                player.set_property_string("deinterlace", "no");
+                vf_parts.push("lavfi=[w3fdif=filter=simple]".to_string());
             }
         }
         player.set_property_string("deband", if self.enable_deband { "yes" } else { "no" });
@@ -104,7 +109,7 @@ impl DeinterlaceDialog {
             let s = (self.denoise_strength * 6.0).clamp(1.0, 10.0);
             vf_parts.push(format!("lavfi=[nlmeans=s={:.1}]", s));
         }
-        player.set_property_string("vf", &vf_parts.join(","));
+        player.set_named_video_filter("deinterlace", &vf_parts.join(","));
     }
 
     pub fn render(&mut self, ctx: &egui::Context, player: &crate::engine::Player) {

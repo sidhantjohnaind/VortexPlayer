@@ -51,6 +51,7 @@ impl BookmarkOverlay {
                             });
                         } else {
                             let mut delete_idx = None;
+                            let mut title_edited = false;
 
                             for (idx, bm) in bookmark_mgr.bookmarks.iter_mut().enumerate() {
                                 ui.horizontal(|ui| {
@@ -68,13 +69,23 @@ impl BookmarkOverlay {
                                     }
 
                                     // Title Text Edit
-                                    ui.add(egui::TextEdit::singleline(&mut bm.title).desired_width(ui.available_width() - 35.0));
+                                    let edit_resp = ui.add(egui::TextEdit::singleline(&mut bm.title).desired_width(ui.available_width() - 35.0));
+                                    if edit_resp.lost_focus() {
+                                        title_edited = true;
+                                    }
 
                                     // Delete Button
                                     if ui.button(RichText::new("✕").size(10.5).color(VortexTheme::current_skin().text_muted)).clicked() {
                                         delete_idx = Some(idx);
                                     }
                                 });
+                            }
+
+                            if title_edited {
+                                bookmark_mgr.is_dirty = true;
+                                if let Some(ref path) = bookmark_mgr.current_video_path {
+                                    let _ = PbfFile::save_for_video(path, &bookmark_mgr.bookmarks);
+                                }
                             }
 
                             if let Some(idx) = delete_idx {
@@ -89,14 +100,28 @@ impl BookmarkOverlay {
                 ui.horizontal(|ui| {
                     if ui.button("Export .PBF").clicked() {
                         if let Some(ref path) = bookmark_mgr.current_video_path {
-                            let _ = PbfFile::save_for_video(path, &bookmark_mgr.bookmarks);
+                            if let Err(e) = PbfFile::save_for_video(path, &bookmark_mgr.bookmarks) {
+                                eprintln!("⚠️ Failed to export .PBF bookmarks: {}", e);
+                            }
                         }
                     }
                     if ui.button("Import .PBF...").clicked() {
-                        if let Some(file) = rfd::FileDialog::new().add_filter("VertexPlayer Bookmark (*.pbf)", &["pbf"]).pick_file() {
-                            if let Ok(content) = std::fs::read_to_string(&file) {
-                                let imported = PbfFile::parse(&content);
-                                bookmark_mgr.bookmarks = imported;
+                        if let Some(file) = rfd::FileDialog::new().add_filter("VortexPlayer Bookmark (*.pbf)", &["pbf"]).pick_file() {
+                            match std::fs::read_to_string(&file) {
+                                Ok(content) => {
+                                    let imported = PbfFile::parse(&content);
+                                    bookmark_mgr.bookmarks = imported;
+                                    bookmark_mgr.is_dirty = true;
+                                    bookmark_mgr.load_skip_intervals_from_bookmarks();
+                                    if let Some(ref path) = bookmark_mgr.current_video_path {
+                                        if let Err(e) = PbfFile::save_for_video(path, &bookmark_mgr.bookmarks) {
+                                            eprintln!("⚠️ Failed to save imported .PBF bookmarks: {}", e);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    eprintln!("⚠️ Failed to read .PBF file {}: {}", file.display(), e);
+                                }
                             }
                         }
                     }

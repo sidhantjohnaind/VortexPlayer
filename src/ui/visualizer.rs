@@ -212,13 +212,15 @@ impl VisualizerSuite {
             x_tab += tab_w + 6.0;
         }
 
-        painter.text(
-            Pos2::new(header_rect.center().x + 40.0, header_rect.center().y),
-            Align2::CENTER_CENTER,
-            self.mode.display_name(),
-            FontId::proportional(11.5),
-            Color32::from_rgb(180, 190, 210),
-        );
+        if header_rect.right() - x_tab > 170.0 {
+            painter.text(
+                Pos2::new(x_tab + (header_rect.right() - 28.0 - x_tab) * 0.5, header_rect.center().y),
+                Align2::CENTER_CENTER,
+                self.mode.display_name(),
+                FontId::proportional(11.5),
+                Color32::from_rgb(180, 190, 210),
+            );
+        }
 
         let close_rect = Rect::from_center_size(
             Pos2::new(header_rect.right() - 14.0, header_rect.center().y),
@@ -371,7 +373,12 @@ impl VisualizerSuite {
             VisualizerMode::LufsMeter => {
                 // Real Multi-Channel Telemetry Bars (Momentary Peak, Rolling Average, Peak Hold, Left/Right Avg)
                 let lr_avg_db = if is_playing {
-                    0.5 * (stats.audio_channel_levels[0] + stats.audio_channel_levels[1.min(ch_count.saturating_sub(1))])
+                    let l_db = stats.audio_channel_levels[0];
+                    let r_db = stats.audio_channel_levels[1.min(ch_count.saturating_sub(1))];
+                    let p_l = if l_db <= -89.5 { 0.0 } else { 10.0f32.powf(l_db / 10.0) };
+                    let p_r = if r_db <= -89.5 { 0.0 } else { 10.0f32.powf(r_db / 10.0) };
+                    let avg_p = 0.5 * (p_l + p_r);
+                    if avg_p <= 1e-9 { -90.0 } else { (10.0 * avg_p.log10()).clamp(-90.0, 6.0) }
                 } else {
                     -90.0
                 };

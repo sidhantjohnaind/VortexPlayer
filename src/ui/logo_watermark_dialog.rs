@@ -169,7 +169,7 @@ impl LogoWatermarkDialog {
                     ui.horizontal(|ui| {
                         if ui.button("↺ Clear Overlays").clicked() {
                             self.watermark_enabled = false;
-                            player.set_video_filter("");
+                            player.set_named_video_filter("logo", "");
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -187,7 +187,7 @@ impl LogoWatermarkDialog {
 
     pub fn apply_watermark_filter(&self, player: &crate::engine::Player) {
         if !self.watermark_enabled || self.watermark_text.is_empty() {
-            player.set_video_filter("");
+            player.set_named_video_filter("logo", "");
             return;
         }
 
@@ -199,15 +199,30 @@ impl LogoWatermarkDialog {
             WatermarkPosition::Center => ("(w-tw)/2", "(h-th)/2"),
         };
 
+        let escaped_text = self
+            .watermark_text
+            .replace('\\', "\\\\")
+            .replace(':', "\\:")
+            .replace('\'', "\\'")
+            .replace(',', "\\,")
+            .replace(';', "\\;")
+            .replace('[', "\\[")
+            .replace(']', "\\]")
+            .replace('%', "\\%")
+            .replace(['\r', '\n'], " ");
+        let [r, g, b, _] = self.watermark_color.to_srgba_unmultiplied();
+        let color_hex = format!("0x{:02X}{:02X}{:02X}", r, g, b);
+
         let filter_str = format!(
-            "drawtext=text='{}':x={}:y={}:fontsize={}:fontcolor=white@{:.2}:shadowcolor=black@0.6:shadowx=2:shadowy=2",
-            self.watermark_text.replace('\'', "\\'"),
+            "drawtext=text='{}':x={}:y={}:fontsize={}:fontcolor={}@{:.2}:shadowcolor=black@0.6:shadowx=2:shadowy=2",
+            escaped_text,
             x,
             y,
             self.watermark_font_size,
-            self.watermark_opacity
+            color_hex,
+            self.watermark_opacity.clamp(0.05, 1.0)
         );
 
-        player.set_video_filter(&filter_str);
+        player.set_named_video_filter("logo", &filter_str);
     }
 }

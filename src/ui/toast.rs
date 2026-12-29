@@ -156,14 +156,14 @@ impl ToastManager {
             painter.rect_filled(
                 rect,
                 CornerRadius::same(4),
-                Color32::from_rgba_premultiplied(16, 18, 24, alpha),
+                Color32::from_rgba_unmultiplied(16, 18, 24, alpha),
             );
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(4),
                 Stroke::new(
                     1.0,
-                    Color32::from_rgba_premultiplied(48, 52, 65, alpha),
+                    Color32::from_rgba_unmultiplied(48, 52, 65, alpha),
                 ),
                 StrokeKind::Inside,
             );
@@ -178,7 +178,7 @@ impl ToastManager {
                     sw: 4,
                     se: 0,
                 },
-                Color32::from_rgba_premultiplied(
+                Color32::from_rgba_unmultiplied(
                     accent_color.r(),
                     accent_color.g(),
                     accent_color.b(),
@@ -192,7 +192,7 @@ impl ToastManager {
                 Align2::LEFT_CENTER,
                 icon,
                 FontId::proportional(13.0),
-                Color32::from_rgba_premultiplied(
+                Color32::from_rgba_unmultiplied(
                     accent_color.r(),
                     accent_color.g(),
                     accent_color.b(),
@@ -206,7 +206,7 @@ impl ToastManager {
                 Align2::LEFT_CENTER,
                 &toast.message,
                 FontId::proportional(11.5),
-                Color32::from_rgba_premultiplied(235, 238, 245, alpha),
+                Color32::from_rgba_unmultiplied(235, 238, 245, alpha),
             );
         }
     }

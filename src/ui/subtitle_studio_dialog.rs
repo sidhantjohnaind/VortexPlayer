@@ -38,6 +38,7 @@ pub struct SubtitleStudioDialog {
     pub tts_volume: u32,
     pub tts_voice: String,
     last_spoken_text: String,
+    status_message: String,
 }
 
 impl Default for SubtitleStudioDialog {
@@ -55,6 +56,7 @@ impl Default for SubtitleStudioDialog {
             tts_volume: 100,
             tts_voice: "Microsoft David".to_string(),
             last_spoken_text: String::new(),
+            status_message: String::new(),
         }
     }
 }
@@ -82,7 +84,7 @@ impl SubtitleStudioDialog {
         crate::ui::native_window::show_native_window(
             ctx,
             "vortex_subtitle_studio_dialog_window",
-            "📝 Subtitle Studio & Timeline Editor (Ctrl+T)",
+            "📝 Subtitle Studio & Timeline Editor",
             eframe::egui::Vec2::new(760.0, 520.0),
             true,
             &mut open,
@@ -139,8 +141,7 @@ impl SubtitleStudioDialog {
             ui.add_space(8.0);
             if ui.button("➕ Insert Cue").clicked() {
                 let current_time = player.stats().time_pos;
-                let new_id = self.cues.len() + 1;
-
+                let new_id = self.cues.iter().map(|c| c.id).max().unwrap_or(0) + 1;
 
                 self.cues.push(SubtitleCue {
                     id: new_id,
@@ -149,6 +150,7 @@ impl SubtitleStudioDialog {
                     text: "New subtitle line".to_string(),
                 });
                 self.cues.sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap_or(std::cmp::Ordering::Equal));
+                self.selected_cue_idx = self.cues.iter().position(|c| c.id == new_id);
             }
 
             if ui.button("🗑️ Delete Selected").clicked() {
@@ -183,7 +185,10 @@ impl SubtitleStudioDialog {
                         .save_file()
                     {
                         let srt_content = self.generate_srt_string();
-                        let _ = fs::write(&path, srt_content);
+                        self.status_message = match fs::write(&path, srt_content) {
+                            Ok(()) => format!("Exported {} cues to {}", self.cues.len(), path.file_name().and_then(|n| n.to_str()).unwrap_or("subtitles.srt")),
+                            Err(e) => format!("Export failed: {}", e),
+                        };
                     }
                 }
                 if ui.button("📂 Load Subtitle").clicked() {
@@ -191,24 +196,33 @@ impl SubtitleStudioDialog {
                         .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
                         .pick_file()
                     {
-                        if let Ok(raw) = fs::read_to_string(&path) {
-                            let parsed = crate::subtitles::parse_subtitles_from_content(&raw);
-                            self.cues = parsed
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, (s, e, text))| SubtitleCue {
-                                    id: i + 1,
-                                    start_time: s,
-                                    end_time: e,
-                                    text,
-                                })
-                                .collect();
-                            self.selected_cue_idx = None;
+                        match fs::read_to_string(&path) {
+                            Ok(raw) => {
+                                let parsed = crate::subtitles::parse_subtitles_from_content(&raw);
+                                self.cues = parsed
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, (s, e, text))| SubtitleCue {
+                                        id: i + 1,
+                                        start_time: s,
+                                        end_time: e,
+                                        text,
+                                    })
+                                    .collect();
+                                self.selected_cue_idx = None;
+                                self.status_message = format!("Loaded {} cues from {}", self.cues.len(), path.file_name().and_then(|n| n.to_str()).unwrap_or("file"));
+                            }
+                            Err(e) => {
+                                self.status_message = format!("Failed to read subtitle file: {}", e);
+                            }
                         }
                     }
                 }
             });
         });
+        if !self.status_message.is_empty() {
+            ui.label(RichText::new(&self.status_message).small().color(if self.status_message.contains("fail") || self.status_message.contains("Fail") { Color32::from_rgb(255, 110, 110) } else { Color32::from_rgb(130, 210, 160) }));
+        }
 
         ui.add_space(4.0);
 
@@ -273,7 +287,7 @@ impl SubtitleStudioDialog {
             );
             ui.add_space(8.0);
 
-            ui.checkbox(&mut self.tts_enabled, "🔊 Enable Real-Time Text-to-Speech Subtitle Reading");
+            ui.checkbox(&mut self.tts_enabled, "🔊 Voice Synthesizer Preference (manual preview only)");
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -326,16 +340,18 @@ impl SubtitleStudioDialog {
     pub fn speak_text(&self, text: &str) {
         #[cfg(windows)]
         {
-            let text_escaped = text.replace('\'', "''");
+            let text_owned = text.to_string();
             let voice_name = self.tts_voice.clone();
-            let rate = self.tts_rate;
-            let volume = self.tts_volume;
+            let rate = self.tts_rate.clamp(-10, 10);
+            let volume = self.tts_volume.clamp(0, 100);
             let script = format!(
-                "Add-Type -AssemblyName System.speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; try {{ $synth.SelectVoice('{}') }} catch {{}}; $synth.Rate = {}; $synth.Volume = {}; $synth.Speak('{}');",
-                voice_name, rate, volume, text_escaped
+                "Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:VORTEX_TTS_VOICE) {{ try {{ $synth.SelectVoice($env:VORTEX_TTS_VOICE) }} catch {{}} }}; $synth.Rate = {}; $synth.Volume = {}; $synth.Speak($env:VORTEX_TTS_TEXT);",
+                rate, volume
             );
             std::thread::spawn(move || {
                 let _ = std::process::Command::new("powershell")
+                    .env("VORTEX_TTS_VOICE", &voice_name)
+                    .env("VORTEX_TTS_TEXT", &text_owned)
                     .args(["-NoProfile", "-NonInteractive", "-Command", &script])
                     .creation_flags(0x08000000) // CREATE_NO_WINDOW
                     .output();
@@ -345,14 +361,20 @@ impl SubtitleStudioDialog {
         {
             let text_owned = text.to_string();
             std::thread::spawn(move || {
-                let _ = std::process::Command::new("say").arg(&text_owned).output();
+                let _ = std::process::Command::new("say").arg("--").arg(&text_owned).output();
             });
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             let text_owned = text.to_string();
             std::thread::spawn(move || {
-                let _ = std::process::Command::new("espeak").arg(&text_owned).output();
+                let mut cmd = std::process::Command::new("espeak-ng");
+                crate::platform::strip_appimage_env(&mut cmd);
+                if cmd.arg("--").arg(&text_owned).output().is_err() {
+                    let mut fallback = std::process::Command::new("espeak");
+                    crate::platform::strip_appimage_env(&mut fallback);
+                    let _ = fallback.arg("--").arg(&text_owned).output();
+                }
             });
         }
     }

@@ -121,7 +121,22 @@ impl PbfFile {
             return Ok(pbf_path);
         }
         let content = Self::serialize(bookmarks);
-        fs::write(&pbf_path, content)?;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_name = format!(
+            "{}.tmp.{}.{}",
+            pbf_path.file_name().and_then(|n| n.to_str()).unwrap_or("bookmarks.pbf"),
+            std::process::id(),
+            ts
+        );
+        let tmp_path = pbf_path.with_file_name(tmp_name);
+        fs::write(&tmp_path, content)?;
+        if let Err(e) = fs::rename(&tmp_path, &pbf_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
         Ok(pbf_path)
     }
 }

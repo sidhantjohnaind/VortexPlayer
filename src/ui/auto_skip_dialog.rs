@@ -966,15 +966,17 @@ impl AutoSkipDialog {
             config.skip_intervals = self.intervals.clone();
             let _ = config.save();
 
-            // Sync with bookmark manager
+            // Sync with bookmark manager (only "Skip" intervals belong in skip_intervals)
             bookmark_mgr.auto_skip_bookmarks = self.enable_skip_feature;
             bookmark_mgr.skip_intervals.clear();
             for item in &self.intervals {
-                bookmark_mgr.add_skip_interval(
-                    item.start,
-                    item.start + item.length,
-                    "Skip Interval".to_string(),
-                );
+                if item.enabled && item.interval_type == "Skip" {
+                    bookmark_mgr.add_skip_interval(
+                        item.start,
+                        item.start + item.length,
+                        "Skip Interval".to_string(),
+                    );
+                }
             }
             bookmark_mgr.sync_skip_intervals_to_bookmarks();
 

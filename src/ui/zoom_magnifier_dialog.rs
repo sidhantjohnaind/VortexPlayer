@@ -41,8 +41,8 @@ impl ZoomMagnifierDialog {
             player.set_property_string("video-pan-x", "0");
             player.set_property_string("video-pan-y", "0");
         } else {
-            let log_zoom = (self.zoom_level - 1.0).max(0.0);
-            player.set_property_string("video-zoom", &format!("{:.2}", log_zoom));
+            let log_zoom = self.zoom_level.max(1.0).log2();
+            player.set_property_string("video-zoom", &format!("{:.3}", log_zoom));
             player.set_property_string("video-pan-x", &format!("{:.2}", self.pan_x));
             player.set_property_string("video-pan-y", &format!("{:.2}", self.pan_y));
         }

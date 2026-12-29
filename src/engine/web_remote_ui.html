@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0d0e15">
-<title>VertexPlayer Touch Remote</title>
+<title>VortexPlayer Touch Remote</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   body {
@@ -299,14 +299,14 @@
 <div class="container">
   <div class="header">
     <div class="logo">
-      <span>🌌</span> VertexPlayer
+      <span>🌌</span> VortexPlayer
     </div>
     <div class="badge online" id="status-badge">ONLINE</div>
   </div>
 
   <div class="card">
     <div class="track-info">
-      <div class="now-playing-title" id="track-title">VertexPlayer Ready</div>
+      <div class="now-playing-title" id="track-title">VortexPlayer Ready</div>
       <div class="track-badges">
         <span class="track-pill" id="audio-track-pill">🔊 Audio: Default</span>
         <span class="track-pill" id="sub-track-pill">💬 Sub: Off</span>
@@ -349,7 +349,7 @@
       </div>
       <div class="vol-controls">
         <button class="btn btn-mute" id="btn-mute" onclick="sendCmd('toggle_mute')">🔊</button>
-        <input type="range" id="vol-slider" min="0" max="150" value="100" oninput="onVolInput(this.value)" onchange="sendVol(this.value)">
+        <input type="range" id="vol-slider" min="0" max="200" value="100" oninput="onVolInput(this.value)" onchange="sendVol(this.value)">
       </div>
     </div>
 
@@ -390,6 +390,11 @@
 <script>
 let isUserSeeking = false;
 let currentDuration = 0;
+const VORTEX_TOKEN = "__VORTEX_TOKEN__";
+
+function authHeaders() {
+  return { 'X-Vortex-Token': VORTEX_TOKEN };
+}
 
 function haptic() {
   if (navigator.vibrate) {
@@ -420,7 +425,7 @@ function showToast(msg) {
 
 function sendCmd(action, label) {
   haptic();
-  fetch(`/api/command?action=${encodeURIComponent(action)}`)
+  fetch(`/api/command?action=${encodeURIComponent(action)}`, { method: 'POST', headers: authHeaders() })
     .then(() => {
       if (label) showToast(label);
       pollStatus();
@@ -434,7 +439,7 @@ function onVolInput(val) {
 
 function sendVol(val) {
   haptic();
-  fetch(`/api/command?action=volume&val=${encodeURIComponent(val)}`)
+  fetch(`/api/command?action=volume&val=${encodeURIComponent(val)}`, { method: 'POST', headers: authHeaders() })
     .then(() => showToast(`Volume: ${Math.round(val)}%`));
 }
 
@@ -442,7 +447,7 @@ function sendSpeed(spd, btn) {
   haptic();
   document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  fetch(`/api/command?action=speed&val=${encodeURIComponent(spd)}`)
+  fetch(`/api/command?action=speed&val=${encodeURIComponent(spd)}`, { method: 'POST', headers: authHeaders() })
     .then(() => showToast(`Speed: ${spd}x`));
 }
 
@@ -462,7 +467,7 @@ seekSlider.addEventListener('change', (e) => {
   isUserSeeking = false;
   haptic();
   const pct = parseFloat(e.target.value);
-  fetch(`/api/command?action=seek_pct&pct=${encodeURIComponent(pct)}`)
+  fetch(`/api/command?action=seek_pct&pct=${encodeURIComponent(pct)}`, { method: 'POST', headers: authHeaders() })
     .then(() => {
       if (currentDuration > 0) {
         showToast(`Seek: ${formatTime((pct / 100.0) * currentDuration)}`);
@@ -475,7 +480,7 @@ seekSlider.addEventListener('touchend', () => { setTimeout(() => { isUserSeeking
 
 // Real-time Status Polling (every 600ms)
 function pollStatus() {
-  fetch('/api/status')
+  fetch('/api/status', { headers: authHeaders() })
     .then(r => r.json())
     .then(data => {
       const badge = document.getElementById('status-badge');
@@ -483,7 +488,7 @@ function pollStatus() {
       badge.className = 'badge online';
 
       // Title & Tracks
-      document.getElementById('track-title').innerText = data.title || 'VertexPlayer Ready';
+      document.getElementById('track-title').innerText = data.title || 'VortexPlayer Ready';
       document.getElementById('audio-track-pill').innerText = '🔊 Audio: ' + (data.audio_track || 'Default');
       document.getElementById('sub-track-pill').innerText = '💬 Sub: ' + (data.subtitle_track || 'Off');
 
@@ -502,8 +507,9 @@ function pollStatus() {
       // Volume & Mute
       const volSlider = document.getElementById('vol-slider');
       if (document.activeElement !== volSlider) {
-        volSlider.value = data.volume || 100;
-        document.getElementById('vol-label').innerText = Math.round(data.volume || 100) + '%';
+        const vol = (typeof data.volume === 'number' && isFinite(data.volume)) ? data.volume : 100;
+        volSlider.value = vol;
+        document.getElementById('vol-label').innerText = Math.round(vol) + '%';
       }
       document.getElementById('btn-mute').innerText = data.is_muted ? '🔇' : '🔊';
 

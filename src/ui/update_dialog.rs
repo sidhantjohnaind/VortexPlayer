@@ -61,82 +61,69 @@ impl UpdateDialog {
         });
     }
 
+    fn parse_semver(tag: &str) -> Option<(u64, u64, u64)> {
+        let core = tag.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next()?;
+        let mut parts = core.split('.');
+        let maj = parts.next()?.parse().ok()?;
+        let min = parts.next().unwrap_or("0").parse().ok()?;
+        let pat = parts.next().unwrap_or("0").parse().ok()?;
+        Some((maj, min, pat))
+    }
+
+    fn is_remote_newer(remote_tag: &str, current_tag: &str) -> bool {
+        match (Self::parse_semver(remote_tag), Self::parse_semver(current_tag)) {
+            (Some(r), Some(c)) => r > c,
+            _ => remote_tag.trim() != current_tag.trim(),
+        }
+    }
+
     fn fetch_latest_release() -> Result<ReleaseInfo, String> {
         let url = "https://api.github.com/repos/sidhantjohnaind/VortexPlayer/releases/latest";
 
-        #[cfg(windows)]
-        {
-            // Use PowerShell Invoke-RestMethod for native TLS and zero extra heavy deps
-            let cmd_str = format!(
-                "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $r = Invoke-RestMethod -Uri '{}' -Headers @{{'User-Agent'='VortexPlayer-Updater'}}; $r | ConvertTo-Json -Depth 4",
-                url
-            );
-            let mut cmd = std::process::Command::new("powershell");
-            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &cmd_str]);
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-            let output = cmd
-                .output()
-                .map_err(|e| format!("Network request failed: {}", e))?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let resp = agent
+            .get(url)
+            .header("User-Agent", "VortexPlayer-Updater")
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("Network request failed: {}", e))?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(format!("GitHub API returned HTTP {} (rate limit or unavailable).", status));
+        }
+        let text = resp
+            .into_body()
+            .read_to_string()
+            .map_err(|e| format!("Failed to read response: {}", e))?;
+        let json: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid JSON response: {}", e))?;
 
-            if !output.status.success() {
-                return Err("Failed to query GitHub Releases API (rate limit or offline).".to_string());
-            }
+        let tag = json["tag_name"].as_str().unwrap_or("").to_string();
+        let name = json["name"].as_str().unwrap_or("").to_string();
+        let body = json["body"].as_str().unwrap_or("").to_string();
+        let raw_html_url = json["html_url"].as_str().unwrap_or("");
+        let html_url = if raw_html_url.starts_with("https://github.com/sidhantjohnaind/VortexPlayer/") {
+            raw_html_url.to_string()
+        } else {
+            "https://github.com/sidhantjohnaind/VortexPlayer/releases".to_string()
+        };
+        let published_at = json["published_at"].as_str().unwrap_or("").to_string();
 
-            let text = String::from_utf8_lossy(&output.stdout);
-            let json: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("Invalid JSON response: {}", e))?;
-
-            let tag = json["tag_name"].as_str().unwrap_or("").to_string();
-            let name = json["name"].as_str().unwrap_or("").to_string();
-            let body = json["body"].as_str().unwrap_or("").to_string();
-            let html_url = json["html_url"].as_str().unwrap_or("https://github.com/sidhantjohnaind/VortexPlayer/releases").to_string();
-            let published_at = json["published_at"].as_str().unwrap_or("").to_string();
-
-            if tag.is_empty() {
-                return Err("No release tag found in GitHub response.".to_string());
-            }
-
-            Ok(ReleaseInfo {
-                tag_name: tag,
-                name,
-                body,
-                html_url,
-                published_at,
-            })
+        if tag.is_empty() {
+            return Err("No release tag found in GitHub response.".to_string());
         }
 
-        #[cfg(not(windows))]
-        {
-            let output = std::process::Command::new("curl")
-                .args(["-s", "-H", "User-Agent: VortexPlayer-Updater", url])
-                .output()
-                .map_err(|e| format!("curl command failed: {}", e))?;
-
-            let text = String::from_utf8_lossy(&output.stdout);
-            let json: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("JSON parsing failed: {}", e))?;
-
-            let tag = json["tag_name"].as_str().unwrap_or("").to_string();
-            let name = json["name"].as_str().unwrap_or("").to_string();
-            let body = json["body"].as_str().unwrap_or("").to_string();
-            let html_url = json["html_url"].as_str().unwrap_or("https://github.com/sidhantjohnaind/VortexPlayer/releases").to_string();
-            let published_at = json["published_at"].as_str().unwrap_or("").to_string();
-
-            if tag.is_empty() {
-                return Err("No release tag found.".to_string());
-            }
-
-            Ok(ReleaseInfo {
-                tag_name: tag,
-                name,
-                body,
-                html_url,
-                published_at,
-            })
-        }
+        Ok(ReleaseInfo {
+            tag_name: tag,
+            name,
+            body,
+            html_url,
+            published_at,
+        })
     }
 
     pub fn render(
@@ -150,22 +137,31 @@ impl UpdateDialog {
 
         // Poll background thread
         if let Some(ref rx) = self.rx {
-            if let Ok(res) = rx.try_recv() {
-                match res {
-                    Ok(info) => {
-                        let is_newer = info.tag_name != CURRENT_VERSION;
-                        if is_newer {
-                            self.status = UpdateStatus::Available(info.tag_name.clone());
-                        } else {
-                            self.status = UpdateStatus::UpToDate(info.tag_name.clone());
+            match rx.try_recv() {
+                Ok(res) => {
+                    match res {
+                        Ok(info) => {
+                            let is_newer = Self::is_remote_newer(&info.tag_name, CURRENT_VERSION);
+                            if is_newer {
+                                self.status = UpdateStatus::Available(info.tag_name.clone());
+                            } else {
+                                self.status = UpdateStatus::UpToDate(info.tag_name.clone());
+                            }
+                            self.release = Some(info);
                         }
-                        self.release = Some(info);
+                        Err(err) => {
+                            self.status = UpdateStatus::Error(err);
+                        }
                     }
-                    Err(err) => {
-                        self.status = UpdateStatus::Error(err);
-                    }
+                    self.rx = None;
                 }
-                self.rx = None;
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = UpdateStatus::Error("Update check worker stopped unexpectedly.".to_string());
+                    self.rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                }
             }
         }
 

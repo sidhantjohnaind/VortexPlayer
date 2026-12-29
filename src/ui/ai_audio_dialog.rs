@@ -52,7 +52,7 @@ impl AiAudioDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || self.mode == AiAudioFilterMode::Off {
-            player.set_audio_filter("");
+            player.set_named_audio_filter("ai_audio", "");
         } else {
             let nf_db = -(10.0 + self.noise_reduction_strength * 40.0);
             let af = match self.mode {
@@ -72,7 +72,7 @@ impl AiAudioDialog {
                 ),
                 AiAudioFilterMode::Off => String::new(),
             };
-            player.set_audio_filter(&format!("lavfi=[{}]", af));
+            player.set_named_audio_filter("ai_audio", &format!("lavfi=[{}]", af));
         }
     }
 
@@ -82,7 +82,7 @@ impl AiAudioDialog {
         crate::ui::native_window::show_native_window(
             ctx,
             "vortex_ai_audio_dialog_window",
-            "🎙️ AI Voice Isolation & RNNoise Denoising",
+            "🎙️ Voice Isolation & FFT Denoising",
             eframe::egui::Vec2::new(620.0, 420.0),
             true,
             &mut open,

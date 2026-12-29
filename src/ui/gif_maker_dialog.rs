@@ -100,38 +100,72 @@ impl GifMakerDialog {
                     ui.add_space(10.0);
 
                     if ui.add(egui::Button::new(RichText::new("🚀 Export Snippet / Clip").color(Color32::WHITE)).fill(Color32::from_rgb(90, 50, 180))).clicked() {
-                        let out_dir = dirs::video_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-                        let ext = match self.output_format.as_str() {
-                            "WebP" => "webp",
-                            "Lossless MP4" => "mp4",
-                            _ => "gif",
-                        };
-                        let out_file = out_dir.join(format!("Vortex_Clip_{}.{}", (self.start_time) as u64, ext));
-                        let out_str = out_file.to_string_lossy().to_string();
-
-                        if self.output_format == "Lossless MP4" {
-                            let _ = crate::platform::silent_command("ffmpeg")
-                                .args(&[
-                                    "-ss", &format!("{:.2}", self.start_time),
-                                    "-to", &format!("{:.2}", self.end_time),
-                                    "-i", &stats.file_path,
-                                    "-c", "copy",
-                                    "-y", &out_str
-                                ])
-                                .spawn();
+                        if stats.file_path.is_empty() {
+                            self.status = "Open a video file first.".to_string();
+                        } else if self.end_time <= self.start_time {
+                            self.status = "End time must be after start time.".to_string();
                         } else {
-                            let vf = format!("fps={},scale={}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", self.fps, self.scale_width);
-                            let _ = crate::platform::silent_command("ffmpeg")
-                                .args(&[
-                                    "-ss", &format!("{:.2}", self.start_time),
-                                    "-to", &format!("{:.2}", self.end_time),
-                                    "-i", &stats.file_path,
-                                    "-vf", &vf,
-                                    "-y", &out_str
-                                ])
-                                .spawn();
+                            let out_dir = dirs::video_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+                            let ext = match self.output_format.as_str() {
+                                "WebP" => "webp",
+                                "Lossless MP4" => "mp4",
+                                _ => "gif",
+                            };
+                            let out_file = out_dir.join(format!("Vortex_Clip_{}.{}", self.start_time.max(0.0) as u64, ext));
+                            let out_str = out_file.to_string_lossy().to_string();
+
+                            let sub_filter = if self.burn_subtitles && stats.selected_subtitle_track > 0 {
+                                // Escape Windows drive colons/backslashes for FFmpeg's subtitles filter.
+                                let escaped = stats
+                                    .file_path
+                                    .replace('\\', "/")
+                                    .replace(':', "\\:")
+                                    .replace('\'', "\\'");
+                                let si = (stats.selected_subtitle_track - 1).max(0);
+                                format!(",subtitles='{}':si={}", escaped, si)
+                            } else {
+                                String::new()
+                            };
+
+                            let res = if self.output_format == "Lossless MP4" {
+                                crate::platform::silent_command("ffmpeg")
+                                    .args([
+                                        "-ss", &format!("{:.2}", self.start_time.max(0.0)),
+                                        "-to", &format!("{:.2}", self.end_time),
+                                        "-i", &stats.file_path,
+                                        "-c", "copy",
+                                        "-y", &out_str,
+                                    ])
+                                    .spawn()
+                            } else if self.output_format == "WebP" {
+                                let vf = format!("fps={},scale={}:-1:flags=lanczos{}", self.fps, self.scale_width, sub_filter);
+                                crate::platform::silent_command("ffmpeg")
+                                    .args([
+                                        "-ss", &format!("{:.2}", self.start_time.max(0.0)),
+                                        "-to", &format!("{:.2}", self.end_time),
+                                        "-i", &stats.file_path,
+                                        "-vf", &vf,
+                                        "-loop", "0",
+                                        "-y", &out_str,
+                                    ])
+                                    .spawn()
+                            } else {
+                                let vf = format!("fps={},scale={}:-1:flags=lanczos{},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", self.fps, self.scale_width, sub_filter);
+                                crate::platform::silent_command("ffmpeg")
+                                    .args([
+                                        "-ss", &format!("{:.2}", self.start_time.max(0.0)),
+                                        "-to", &format!("{:.2}", self.end_time),
+                                        "-i", &stats.file_path,
+                                        "-vf", &vf,
+                                        "-y", &out_str,
+                                    ])
+                                    .spawn()
+                            };
+                            self.status = match res {
+                                Ok(_) => format!("Exporting to {}!", out_file.file_name().and_then(|n| n.to_str()).unwrap_or("clip")),
+                                Err(e) => format!("Failed to start ffmpeg: {}", e),
+                            };
                         }
-                        self.status = format!("Exporting to {}!", out_file.file_name().and_then(|n| n.to_str()).unwrap_or("clip"));
                     }
 
                     if !self.status.is_empty() {

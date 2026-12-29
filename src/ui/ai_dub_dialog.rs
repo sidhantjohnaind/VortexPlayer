@@ -341,6 +341,7 @@ pub struct AiDubDialog {
     pub generate_subtitles: bool,
     pub generate_dubbed_audio: bool,
     pub auto_load_into_player: bool,
+    pub tta_auto_play: bool,
 
     // Quick Text-to-Audio tab state
     pub tta_input_text: String,
@@ -349,6 +350,7 @@ pub struct AiDubDialog {
     pub tta_output_path: Option<PathBuf>,
 
     pub detected_tools: DetectedTools,
+    tools_scan_rx: Option<std::sync::mpsc::Receiver<DetectedTools>>,
     pub model_download: Arc<Mutex<ModelDownloadState>>,
     pub progress: Arc<Mutex<AiDubProgress>>,
     pub cancel_flag: Arc<AtomicBool>,
@@ -412,11 +414,13 @@ impl AiDubDialog {
             generate_subtitles: true,
             generate_dubbed_audio: true,
             auto_load_into_player: true,
+            tta_auto_play: true,
             tta_input_text: String::new(),
             tta_translate_first: false,
             tta_translated_preview: String::new(),
             tta_output_path: None,
             detected_tools: DetectedTools::default(),
+            tools_scan_rx: None,
             model_download: Arc::new(Mutex::new(ModelDownloadState::default())),
             progress: Arc::new(Mutex::new(AiDubProgress::default())),
             cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -429,15 +433,12 @@ impl AiDubDialog {
 
     pub fn open_for_current_media(&mut self, stats: &MediaStats) {
         self.is_open = true;
-        if !self.detected_tools.scanned {
-            self.detected_tools = DetectedTools::detect();
-            if !self.detected_tools.has_any_local_whisper()
-                && self.stt_engine == SttEngine::AutoLocalWhisper
-            {
-                if !self.api_key.trim().is_empty() {
-                    self.stt_engine = SttEngine::CloudWhisperApi;
-                }
-            }
+        if !self.detected_tools.scanned && self.tools_scan_rx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.tools_scan_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(DetectedTools::detect());
+            });
         }
         if self.selected_aid.is_none() && stats.selected_audio_track > 0 {
             self.selected_aid = Some(stats.selected_audio_track);
@@ -455,7 +456,28 @@ impl AiDubDialog {
             return None;
         }
 
-        if !self.detected_tools.scanned {
+        if let Some(ref rx) = self.tools_scan_rx {
+            match rx.try_recv() {
+                Ok(detected) => {
+                    self.detected_tools = detected;
+                    self.tools_scan_rx = None;
+                    if !self.detected_tools.has_any_local_whisper()
+                        && self.stt_engine == SttEngine::AutoLocalWhisper
+                        && !self.api_key.trim().is_empty()
+                    {
+                        self.stt_engine = SttEngine::CloudWhisperApi;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.detected_tools.scanned = true;
+                    self.tools_scan_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                }
+            }
+        }
+        if !self.detected_tools.scanned && self.tools_scan_rx.is_none() {
             self.open_for_current_media(stats);
         }
 
@@ -465,7 +487,12 @@ impl AiDubDialog {
                 self.tta_translated_preview = t;
             }
         }
-        if self.auto_load_into_player {
+        let should_auto_apply = if self.active_tab == DubTab::TextToAudio {
+            self.tta_auto_play
+        } else {
+            self.auto_load_into_player
+        };
+        if should_auto_apply {
             let (done_sub, done_aud) = if let Ok(p) = self.progress.lock() {
                 if !p.is_running && p.error.is_none() {
                     (p.output_sub_path.clone(), p.output_audio_path.clone())
@@ -493,23 +520,28 @@ impl AiDubDialog {
         let mut is_open = self.is_open;
         let mut popup_rect = None;
 
-        let win_resp = egui::Window::new("🎙 AI Audio Dubbing & Subtitle Studio")
+        let win_resp = egui::Window::new("AI Audio Dubbing & Subtitle Studio")
             .id(egui::Id::new("vortex_ai_dub_studio"))
-            .open(&mut is_open)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
-            .fixed_size(Vec2::new(560.0, 470.0))
+            .default_width(660.0)
+            .min_width(660.0)
+            .max_width(660.0)
+            .auto_sized()
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.global_style())
-                    .fill(Color32::from_rgb(16, 19, 28))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 175, 255, 110)))
+                    .fill(skin.bg_panel)
+                    .stroke(Stroke::new(1.0, skin.border_light))
                     .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(14)),
+                    .inner_margin(Margin::same(0)),
             )
             .show(ctx, |ui| {
+                ui.set_width(660.0);
+
                 let (is_running, prog_frac, status, error, out_sub, out_aud, logs) = {
-                    let p = self.progress.lock().unwrap();
+                    let p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
                     (
                         p.is_running,
                         p.progress_frac,
@@ -521,88 +553,177 @@ impl AiDubDialog {
                     )
                 };
 
-                // Clean 3-tab header
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.active_tab, DubTab::VideoPipeline, RichText::new("🎬 Dub & Subtitles").strong().size(12.5));
-                    ui.add_space(6.0);
-                    ui.selectable_value(&mut self.active_tab, DubTab::TextToAudio, RichText::new("🗣 Text to Audio").strong().size(12.5));
-                    ui.add_space(6.0);
-                    ui.selectable_value(&mut self.active_tab, DubTab::Models, RichText::new("📦 Offline Models").strong().size(12.5));
-                });
-                ui.separator();
-                ui.add_space(6.0);
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
+                // Custom full-width title bar
+                egui::Frame::new()
+                    .fill(skin.bg_titlebar)
+                    .corner_radius(CornerRadius {
+                        nw: 10,
+                        ne: 10,
+                        sw: 0,
+                        se: 0,
+                    })
+                    .inner_margin(Margin::symmetric(16, 11))
                     .show(ui, |ui| {
-                match self.active_tab {
-                    DubTab::VideoPipeline => {
-                        self.render_video_pipeline_tab(
-                            ui,
-                            ctx,
-                            stats,
-                            explorer_cues,
-                            player,
-                            is_running,
-                        );
-                    }
-                    DubTab::TextToAudio => {
-                        self.render_text_to_audio_tab(ui, ctx, player, is_running);
-                    }
-                    DubTab::Models => {
-                        self.render_model_manager(ui, ctx);
-                    }
-                }
+                        ui.horizontal(|ui| {
+                            egui::Frame::new()
+                                .fill(skin.accent_primary.gamma_multiply(0.18))
+                                .stroke(Stroke::new(1.0, skin.accent_primary.gamma_multiply(0.55)))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("AI STUDIO")
+                                            .size(9.5)
+                                            .strong()
+                                            .color(skin.accent_bright),
+                                    );
+                                });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Audio Dubbing & Subtitle Studio")
+                                    .size(14.0)
+                                    .strong()
+                                    .color(skin.text_primary),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let close_btn = egui::Button::new(
+                                    RichText::new("×").size(16.0).color(skin.text_muted),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .min_size(Vec2::new(24.0, 24.0));
+                                if ui.add(close_btn).on_hover_text("Close").clicked() {
+                                    is_open = false;
+                                }
+                            });
+                        });
+                    });
 
-                // Progress, Error & Output Controls
-                if is_running || !status.is_empty() || error.is_some() || out_sub.is_some() || out_aud.is_some() {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(4.0);
+                // Subtle divider below titlebar
+                let (div_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+                ui.painter().rect_filled(div_rect, 0.0, skin.border_light);
 
-                    if is_running {
-                        ui.add(
-                            egui::ProgressBar::new(prog_frac.clamp(0.0, 1.0))
-                                .text(status.clone())
-                                .animate(true),
-                        );
-                        ctx.request_repaint_after(std::time::Duration::from_millis(120));
-                    } else if !status.is_empty() {
-                        ui.label(RichText::new(&status).size(11.5).color(Color32::from_rgb(185, 220, 255)));
-                    }
-
-                    if let Some(ref err) = error {
-                        ui.add_space(3.0);
-                        ui.label(RichText::new(format!("Error: {}", err)).size(11.5).color(Color32::from_rgb(255, 110, 110)));
-                    }
-
-                    if !logs.is_empty() {
-                        egui::CollapsingHeader::new(RichText::new("Pipeline Log").size(11.0).color(skin.text_muted))
-                            .default_open(false)
+                // Body padding
+                egui::Frame::new()
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        // Segmented tab bar
+                        egui::Frame::new()
+                            .fill(skin.bg_canvas)
+                            .stroke(Stroke::new(1.0, skin.border_dark))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::same(4))
                             .show(ui, |ui| {
-                                egui::ScrollArea::vertical().max_height(95.0).stick_to_bottom(true).show(ui, |ui| {
-                                    for l in &logs {
-                                        ui.label(RichText::new(l).size(10.5).monospace().color(Color32::from_rgb(190, 198, 214)));
+                                ui.horizontal(|ui| {
+                                    let tabs = [
+                                        (DubTab::VideoPipeline, "Dub & Subtitles"),
+                                        (DubTab::TextToAudio, "Text to Audio"),
+                                        (DubTab::Models, "Offline Models"),
+                                    ];
+                                    let tab_w = (ui.available_width() - 8.0) / 3.0;
+                                    for (tab_val, tab_label) in tabs {
+                                        let active = self.active_tab == tab_val;
+                                        let fill = if active {
+                                            skin.accent_primary
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        let text_col = if active {
+                                            Color32::from_rgb(16, 18, 24)
+                                        } else {
+                                            skin.text_secondary
+                                        };
+                                        let btn = egui::Button::new(
+                                            RichText::new(tab_label).size(12.0).strong().color(text_col),
+                                        )
+                                        .fill(fill)
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(tab_w, 28.0));
+                                        if ui.add(btn).clicked() {
+                                            self.active_tab = tab_val;
+                                        }
                                     }
                                 });
                             });
-                    }
 
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if let Some(ref sub_p) = out_sub {
-                            if ui.button("📄 Load Subtitle").clicked() {
-                                self.pending_load_sub = Some(sub_p.clone());
-                            }
-                        }
-                        if let Some(ref aud_p) = out_aud {
-                            if ui.button("🔊 Load Dubbed Audio").clicked() {
-                                self.pending_load_audio = Some(aud_p.clone());
-                            }
-                        }
+                        ui.add_space(12.0);
+
+                        egui::ScrollArea::vertical()
+                            .max_height(500.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                match self.active_tab {
+                                    DubTab::VideoPipeline => {
+                                        self.render_video_pipeline_tab(
+                                            ui,
+                                            ctx,
+                                            stats,
+                                            explorer_cues,
+                                            player,
+                                            is_running,
+                                        );
+                                    }
+                                    DubTab::TextToAudio => {
+                                        self.render_text_to_audio_tab(ui, ctx, player, is_running);
+                                    }
+                                    DubTab::Models => {
+                                        self.render_model_manager(ui, ctx);
+                                    }
+                                }
+
+                                // Progress, Error & Output Controls
+                                if is_running || !status.is_empty() || error.is_some() || out_sub.is_some() || out_aud.is_some() {
+                                    ui.add_space(10.0);
+                                    ui.separator();
+                                    ui.add_space(6.0);
+
+                                    if is_running {
+                                        ui.add(
+                                            egui::ProgressBar::new(prog_frac.clamp(0.0, 1.0))
+                                                .text(status.clone())
+                                                .animate(true),
+                                        );
+                                        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                                    } else if !status.is_empty() {
+                                        ui.label(RichText::new(&status).size(11.5).color(skin.accent_bright));
+                                    }
+
+                                    if let Some(ref err) = error {
+                                        ui.add_space(4.0);
+                                        ui.label(RichText::new(format!("Error: {}", err)).size(11.5).color(Color32::from_rgb(255, 110, 110)));
+                                    }
+
+                                    if !logs.is_empty() {
+                                        egui::CollapsingHeader::new(RichText::new("Pipeline Log").size(11.0).color(skin.text_muted))
+                                            .default_open(false)
+                                            .show(ui, |ui| {
+                                                egui::ScrollArea::vertical().max_height(95.0).stick_to_bottom(true).show(ui, |ui| {
+                                                    for l in &logs {
+                                                        ui.label(RichText::new(l).size(10.5).monospace().color(skin.text_secondary));
+                                                    }
+                                                });
+                                            });
+                                    }
+
+                                    if out_sub.is_some() || out_aud.is_some() {
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            if let Some(ref sub_p) = out_sub {
+                                                if ui.button("Load Subtitle").clicked() {
+                                                    self.pending_load_sub = Some(sub_p.clone());
+                                                }
+                                            }
+                                            if let Some(ref aud_p) = out_aud {
+                                                if ui.button("Load Dubbed Audio").clicked() {
+                                                    self.pending_load_audio = Some(aud_p.clone());
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            }); // ScrollArea
                     });
-                }
-                }); // ScrollArea
             });
 
         if let Some(r) = win_resp {
@@ -635,161 +756,190 @@ impl AiDubDialog {
 
         let card = || {
             egui::Frame::new()
-                .fill(Color32::from_rgb(22, 26, 38))
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+                .fill(skin.bg_canvas)
+                .stroke(Stroke::new(1.0, skin.border_dark))
                 .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::same(12))
+                .inner_margin(Margin::same(14))
         };
 
         card().show(ui, |ui| {
-            // Row 1: Media file
+            ui.set_width(ui.available_width());
+
+            // Row 1: Media source bar
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Media:").size(11.5).color(skin.text_muted));
+                ui.label(RichText::new("Media").size(12.0).color(skin.text_muted));
+                ui.add_space(6.0);
+                let has_media = active_media.is_some();
                 let lbl = active_media
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "(No media loaded)".to_string());
-                ui.label(RichText::new(lbl).size(11.5).strong().color(Color32::WHITE));
-                if ui.small_button("Browse...").clicked() && !is_running {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("Media", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "wav", "flac", "m4a", "ogg"])
-                        .pick_file()
+                    .unwrap_or_else(|| "No media loaded".to_string());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(lbl)
+                            .size(12.0)
+                            .strong()
+                            .color(if has_media { skin.text_primary } else { skin.text_muted }),
+                    )
+                    .truncate(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.source_media_override.is_some()
+                        && ui
+                            .add(egui::Button::new(RichText::new("Reset").size(11.5)).min_size(Vec2::new(56.0, 24.0)))
+                            .clicked()
                     {
-                        self.source_media_override = Some(p);
+                        self.source_media_override = None;
                     }
-                }
-                if self.source_media_override.is_some() && ui.small_button("Reset").clicked() {
-                    self.source_media_override = None;
-                }
-            });
-
-            ui.add_space(6.0);
-
-            // Row 2: Languages
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("From:").size(11.5).color(skin.text_muted));
-                let src_lbl = SOURCE_LANGUAGES
-                    .iter()
-                    .find(|(c, _)| *c == self.source_lang)
-                    .map(|(_, l)| *l)
-                    .unwrap_or(&self.source_lang);
-                egui::ComboBox::from_id_salt("ai_dub_src_lang")
-                    .selected_text(src_lbl)
-                    .width(155.0)
-                    .show_ui(ui, |ui| {
-                        for &(code, label) in SOURCE_LANGUAGES {
-                            ui.selectable_value(&mut self.source_lang, code.to_string(), label);
+                    if ui
+                        .add_enabled(
+                            !is_running,
+                            egui::Button::new(RichText::new("Browse...").size(11.5))
+                                .min_size(Vec2::new(76.0, 24.0)),
+                        )
+                        .clicked()
+                    {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Media", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "wav", "flac", "m4a", "ogg"])
+                            .pick_file()
+                        {
+                            self.source_media_override = Some(p);
                         }
-                    });
-
-                ui.label(RichText::new("→ To:").size(11.5).color(skin.text_muted));
-                let tgt_lbl = CONVERT_TARGET_LANGUAGES
-                    .iter()
-                    .find(|(c, _)| *c == self.target_lang)
-                    .map(|(_, l)| *l)
-                    .unwrap_or(&self.target_lang);
-                let prev_tgt = self.target_lang.clone();
-                egui::ComboBox::from_id_salt("ai_dub_tgt_lang")
-                    .selected_text(tgt_lbl)
-                    .width(165.0)
-                    .show_ui(ui, |ui| {
-                        for &(code, label) in CONVERT_TARGET_LANGUAGES {
-                            if code == "srt_only" {
-                                continue;
-                            }
-                            ui.selectable_value(&mut self.target_lang, code.to_string(), label);
-                        }
-                    });
-                if self.target_lang != prev_tgt {
-                    self.tts_voice = default_voice_for_lang(&self.target_lang).to_string();
-                }
-            });
-
-            ui.add_space(6.0);
-
-            // Row 3: Voice Engine & Voice/Model
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Voice:").size(11.5).color(skin.text_muted));
-                egui::ComboBox::from_id_salt("ai_dub_tts_engine")
-                    .selected_text(self.tts_engine.label())
-                    .width(235.0)
-                    .show_ui(ui, |ui| {
-                        for eng in [
-                            TtsEngine::EdgeNeural,
-                            TtsEngine::Kokoro82M,
-                            TtsEngine::Chatterbox,
-                            TtsEngine::WindowsSapi,
-                        ] {
-                            ui.selectable_value(&mut self.tts_engine, eng, eng.label());
-                        }
-                    });
-
-                match self.tts_engine {
-                    TtsEngine::EdgeNeural => {
-                        let voice_lbl = NEURAL_VOICES
-                            .iter()
-                            .find(|(_, id, _)| *id == self.tts_voice)
-                            .map(|(_, _, lbl)| *lbl)
-                            .unwrap_or(&self.tts_voice);
-                        egui::ComboBox::from_id_salt("ai_dub_voice")
-                            .selected_text(voice_lbl)
-                            .width(195.0)
-                            .show_ui(ui, |ui| {
-                                for &(_, id, label) in NEURAL_VOICES {
-                                    ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
-                                }
-                            });
                     }
-                    TtsEngine::Kokoro82M => {
-                        let kv_lbl = KOKORO_VOICES
-                            .iter()
-                            .find(|(id, _)| *id == self.kokoro_voice)
-                            .map(|(_, lbl)| *lbl)
-                            .unwrap_or(&self.kokoro_voice);
-                        egui::ComboBox::from_id_salt("ai_dub_kokoro_voice")
-                            .selected_text(kv_lbl)
-                            .width(195.0)
-                            .show_ui(ui, |ui| {
-                                for &(id, label) in KOKORO_VOICES {
-                                    ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
-                                }
-                            });
-                    }
-                    TtsEngine::Chatterbox => {
-                        egui::ComboBox::from_id_salt("ai_dub_cb_variant")
-                            .selected_text(self.chatterbox_variant.label())
-                            .width(195.0)
-                            .show_ui(ui, |ui| {
-                                for v in [
-                                    ChatterboxVariant::Turbo,
-                                    ChatterboxVariant::Nano,
-                                    ChatterboxVariant::Standard,
-                                ] {
-                                    ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
-                                }
-                            });
-                    }
-                    TtsEngine::WindowsSapi => {}
-                }
-            });
-
-            if self.stt_engine == SttEngine::CloudWhisperApi {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("API Key:").size(11.0).color(skin.text_muted));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.api_key)
-                            .password(true)
-                            .desired_width(340.0)
-                            .hint_text("Groq (gsk_...) or OpenAI (sk-...) API key"),
-                    );
                 });
-            }
+            });
+
+            ui.add_space(10.0);
+
+            egui::Grid::new("ai_dub_pipeline_grid")
+                .num_columns(2)
+                .spacing([12.0, 10.0])
+                .show(ui, |ui| {
+                    // Row 2: Languages
+                    ui.label(RichText::new("Languages").size(12.0).color(skin.text_muted));
+                    ui.horizontal(|ui| {
+                        let src_lbl = SOURCE_LANGUAGES
+                            .iter()
+                            .find(|(c, _)| *c == self.source_lang)
+                            .map(|(_, l)| *l)
+                            .unwrap_or(&self.source_lang);
+                        egui::ComboBox::from_id_salt("ai_dub_src_lang")
+                            .selected_text(src_lbl)
+                            .width(185.0)
+                            .show_ui(ui, |ui| {
+                                for &(code, label) in SOURCE_LANGUAGES {
+                                    ui.selectable_value(&mut self.source_lang, code.to_string(), label);
+                                }
+                            });
+
+                        ui.label(RichText::new("→").size(13.0).color(skin.accent_primary));
+
+                        let tgt_lbl = CONVERT_TARGET_LANGUAGES
+                            .iter()
+                            .find(|(c, _)| *c == self.target_lang)
+                            .map(|(_, l)| *l)
+                            .unwrap_or(&self.target_lang);
+                        let prev_tgt = self.target_lang.clone();
+                        egui::ComboBox::from_id_salt("ai_dub_tgt_lang")
+                            .selected_text(tgt_lbl)
+                            .width(195.0)
+                            .show_ui(ui, |ui| {
+                                for &(code, label) in CONVERT_TARGET_LANGUAGES {
+                                    if code == "srt_only" {
+                                        continue;
+                                    }
+                                    ui.selectable_value(&mut self.target_lang, code.to_string(), label);
+                                }
+                            });
+                        if self.target_lang != prev_tgt {
+                            self.tts_voice = default_voice_for_lang(&self.target_lang).to_string();
+                        }
+                    });
+                    ui.end_row();
+
+                    // Row 3: Voice Engine & Voice/Model
+                    ui.label(RichText::new("Voice").size(12.0).color(skin.text_muted));
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("ai_dub_tts_engine")
+                            .selected_text(self.tts_engine.label())
+                            .width(245.0)
+                            .show_ui(ui, |ui| {
+                                for eng in [
+                                    TtsEngine::EdgeNeural,
+                                    TtsEngine::Kokoro82M,
+                                    TtsEngine::Chatterbox,
+                                    TtsEngine::WindowsSapi,
+                                ] {
+                                    ui.selectable_value(&mut self.tts_engine, eng, eng.label());
+                                }
+                            });
+
+                        match self.tts_engine {
+                            TtsEngine::EdgeNeural => {
+                                let voice_lbl = NEURAL_VOICES
+                                    .iter()
+                                    .find(|(_, id, _)| *id == self.tts_voice)
+                                    .map(|(_, _, lbl)| *lbl)
+                                    .unwrap_or(&self.tts_voice);
+                                egui::ComboBox::from_id_salt("ai_dub_voice")
+                                    .selected_text(voice_lbl)
+                                    .width(225.0)
+                                    .show_ui(ui, |ui| {
+                                        for &(_, id, label) in NEURAL_VOICES {
+                                            ui.selectable_value(&mut self.tts_voice, id.to_string(), label);
+                                        }
+                                    });
+                            }
+                            TtsEngine::Kokoro82M => {
+                                let kv_lbl = KOKORO_VOICES
+                                    .iter()
+                                    .find(|(id, _)| *id == self.kokoro_voice)
+                                    .map(|(_, lbl)| *lbl)
+                                    .unwrap_or(&self.kokoro_voice);
+                                egui::ComboBox::from_id_salt("ai_dub_kokoro_voice")
+                                    .selected_text(kv_lbl)
+                                    .width(225.0)
+                                    .show_ui(ui, |ui| {
+                                        for &(id, label) in KOKORO_VOICES {
+                                            ui.selectable_value(&mut self.kokoro_voice, id.to_string(), label);
+                                        }
+                                    });
+                            }
+                            TtsEngine::Chatterbox => {
+                                egui::ComboBox::from_id_salt("ai_dub_cb_variant")
+                                    .selected_text(self.chatterbox_variant.label())
+                                    .width(225.0)
+                                    .show_ui(ui, |ui| {
+                                        for v in [
+                                            ChatterboxVariant::Turbo,
+                                            ChatterboxVariant::Nano,
+                                            ChatterboxVariant::Standard,
+                                        ] {
+                                            ui.selectable_value(&mut self.chatterbox_variant, v, v.label());
+                                        }
+                                    });
+                            }
+                            TtsEngine::WindowsSapi => {}
+                        }
+                    });
+                    ui.end_row();
+
+                    if self.stt_engine == SttEngine::CloudWhisperApi {
+                        ui.label(RichText::new("API Key").size(12.0).color(skin.text_muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.api_key)
+                                .password(true)
+                                .desired_width(478.0)
+                                .hint_text("Groq (gsk_...) or OpenAI (sk-...) API key"),
+                        );
+                        ui.end_row();
+                    }
+                });
         });
 
-        ui.add_space(6.0);
-        egui::CollapsingHeader::new(RichText::new("⚙ Settings & Advanced Options").size(11.5).color(skin.text_secondary))
+        ui.add_space(10.0);
+        egui::CollapsingHeader::new(RichText::new("Settings & Advanced Options").size(12.0).color(skin.text_secondary))
             .default_open(false)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
@@ -857,6 +1007,22 @@ impl AiDubDialog {
                                 self.api_model = self.cloud_provider.default_model().to_string();
                             }
                         });
+                        if self.cloud_provider == CloudSttProvider::Custom {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Endpoint:").size(11.0).color(skin.text_muted));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.api_endpoint)
+                                        .desired_width(250.0)
+                                        .hint_text("http://127.0.0.1:8000/v1/audio/transcriptions"),
+                                );
+                                ui.label(RichText::new("Model:").size(11.0).color(skin.text_muted));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.api_model)
+                                        .desired_width(110.0)
+                                        .hint_text("whisper-1"),
+                                );
+                            });
+                        }
                     } else if self.stt_engine == SttEngine::UseExistingSubtitles {
                         ui.horizontal(|ui| {
                             let sub_lbl = self
@@ -970,18 +1136,31 @@ impl AiDubDialog {
                 });
             });
 
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         ui.horizontal(|ui| {
             if is_running {
-                if ui.button("⏹ Cancel").clicked() {
+                let cancel_btn = egui::Button::new(RichText::new("Cancel").size(12.5).strong().color(Color32::WHITE))
+                    .fill(Color32::from_rgb(175, 55, 55))
+                    .corner_radius(CornerRadius::same(6))
+                    .min_size(Vec2::new(100.0, 32.0));
+                if ui.add(cancel_btn).clicked() {
                     self.cancel_flag.store(true, Ordering::SeqCst);
                 }
             } else {
                 let can_run = active_media.is_some() && (self.generate_subtitles || self.generate_dubbed_audio);
+                let btn_fill = if can_run { skin.accent_primary } else { skin.bg_btn };
+                let btn_text = if can_run { Color32::from_rgb(16, 18, 24) } else { skin.text_muted };
                 let btn = ui.add_enabled(
                     can_run,
-                    egui::Button::new(RichText::new("Generate Dub & Subtitles").strong()),
+                    egui::Button::new(RichText::new("Generate Dub & Subtitles").size(12.5).strong().color(btn_text))
+                        .fill(btn_fill)
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(Vec2::new(200.0, 32.0)),
                 );
+                if active_media.is_none() {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Load a video/audio file or click Browse... to begin").size(11.5).color(skin.text_muted));
+                }
                 if btn.clicked() {
                     if let Some(media_path) = active_media {
                         self.start_video_pipeline(
@@ -1104,12 +1283,12 @@ impl AiDubDialog {
         });
 
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("⚙ Voice & Server Settings").size(11.0).color(skin.text_muted))
+        egui::CollapsingHeader::new(RichText::new("Voice & Server Settings").size(11.5).color(skin.text_muted))
             .default_open(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Slider::new(&mut self.tts_rate_pct, -20..=40).suffix("%").text("Speech Rate"));
-                    ui.checkbox(&mut self.auto_load_into_player, "Play when done");
+                    ui.checkbox(&mut self.tta_auto_play, "Play when done");
                 });
                 if self.tts_engine == TtsEngine::Chatterbox {
                     ui.horizontal(|ui| {
@@ -1148,9 +1327,9 @@ impl AiDubDialog {
         ui.horizontal(|ui| {
             let can_run = !is_running && !self.tta_input_text.trim().is_empty();
             let primary_label = if self.tta_translate_first {
-                "🔊 Translate & Convert to Audio"
+                "Translate & Convert to Audio"
             } else {
-                "🔊 Convert Text to Audio"
+                "Convert Text to Audio"
             };
             if ui
                 .add_enabled(can_run, egui::Button::new(RichText::new(primary_label).strong()))
@@ -1196,7 +1375,7 @@ impl AiDubDialog {
         let progress_arc = Arc::clone(&self.progress);
 
         {
-            let mut p = progress_arc.lock().unwrap();
+            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
             *p = AiDubProgress {
                 is_running: true,
                 progress_frac: 0.1,
@@ -1222,7 +1401,7 @@ impl AiDubDialog {
                         t
                     }
                     Err(e) => {
-                        let mut p = progress_arc.lock().unwrap();
+                        let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                         p.is_running = false;
                         p.error = Some(format!("Translation failed: {}", e));
                         egui_ctx.request_repaint();
@@ -1244,7 +1423,7 @@ impl AiDubDialog {
             });
 
             let res = synthesize_speech_clip(&spoken_text, tts_engine, &tts_opts, &out_path);
-            let mut p = progress_arc.lock().unwrap();
+            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
             p.is_running = false;
             match res {
                 Ok(()) => {
@@ -1268,7 +1447,7 @@ impl AiDubDialog {
         let kokoro_voices = base_dir.join("kokoro").join("voices-v1.0.bin");
 
         let (dl_active, dl_frac, dl_status, dl_err) = {
-            let d = self.model_download.lock().unwrap();
+            let d = self.model_download.lock().unwrap_or_else(|e| e.into_inner());
             (d.is_downloading, d.progress_frac, d.status.clone(), d.error.clone())
         };
 
@@ -1299,7 +1478,7 @@ impl AiDubDialog {
                 let w_ok = whisper_bin.exists();
                 if w_ok {
                     ui.label(RichText::new("✓ Downloaded").size(11.0).color(Color32::from_rgb(80, 220, 140)));
-                } else if ui.add_enabled(!dl_active, egui::Button::new("⬇ Download Whisper GGML")).clicked() {
+                } else if ui.add_enabled(!dl_active, egui::Button::new("Download Whisper GGML")).clicked() {
                     let url = format!(
                         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{}.bin",
                         self.whisper_model
@@ -1316,7 +1495,7 @@ impl AiDubDialog {
                 let k_ok = kokoro_onnx.exists() && kokoro_voices.exists();
                 if k_ok {
                     ui.label(RichText::new("✓ Downloaded").size(11.0).color(Color32::from_rgb(80, 220, 140)));
-                } else if ui.add_enabled(!dl_active, egui::Button::new("⬇ Download Kokoro-82M ONNX")).clicked() {
+                } else if ui.add_enabled(!dl_active, egui::Button::new("Download Kokoro-82M ONNX")).clicked() {
                     let files = vec![
                         (
                             "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx".to_string(),
@@ -1357,7 +1536,7 @@ impl AiDubDialog {
     fn start_model_download(&self, egui_ctx: egui::Context, items: Vec<(String, PathBuf)>, label: String) {
         let dl_arc = Arc::clone(&self.model_download);
         {
-            let mut d = dl_arc.lock().unwrap();
+            let mut d = dl_arc.lock().unwrap_or_else(|e| e.into_inner());
             *d = ModelDownloadState {
                 is_downloading: true,
                 progress_frac: 0.02,
@@ -1369,14 +1548,14 @@ impl AiDubDialog {
             let total_items = items.len().max(1);
             for (idx, (url, dest)) in items.into_iter().enumerate() {
                 if let Err(e) = download_url_to_file(&url, &dest, &dl_arc, idx, total_items, &egui_ctx) {
-                    let mut d = dl_arc.lock().unwrap();
+                    let mut d = dl_arc.lock().unwrap_or_else(|e| e.into_inner());
                     d.is_downloading = false;
                     d.error = Some(e);
                     egui_ctx.request_repaint();
                     return;
                 }
             }
-            let mut d = dl_arc.lock().unwrap();
+            let mut d = dl_arc.lock().unwrap_or_else(|e| e.into_inner());
             d.is_downloading = false;
             d.progress_frac = 1.0;
             d.status = format!("{} downloaded to {}", label, models_base_dir().display());
@@ -1393,12 +1572,13 @@ impl AiDubDialog {
         explorer_cues: Vec<(f64, f64, String)>,
         _player: Option<&Player>,
     ) {
-        self.cancel_flag.store(false, Ordering::SeqCst);
+        // Allocate a fresh cancel flag per run so starting a new run never un-cancels a finishing worker.
+        let cancel_arc = Arc::new(AtomicBool::new(false));
+        self.cancel_flag = Arc::clone(&cancel_arc);
         self.auto_applied_sub = None;
         self.auto_applied_audio = None;
 
         let progress_arc = Arc::clone(&self.progress);
-        let cancel_arc = Arc::clone(&self.cancel_flag);
         let source_lang = self.source_lang.clone();
         let target_lang = self.target_lang.clone();
         let stt_engine = self.stt_engine;
@@ -1436,7 +1616,7 @@ impl AiDubDialog {
         let tools = self.detected_tools.clone();
 
         {
-            let mut p = progress_arc.lock().unwrap();
+            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
             *p = AiDubProgress {
                 is_running: true,
                 progress_frac: 0.03,
@@ -1446,7 +1626,11 @@ impl AiDubDialog {
         }
 
         std::thread::spawn(move || {
-            let work_dir = std::env::temp_dir().join(format!("vortex_aidub_{}", std::process::id()));
+            let run_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let work_dir = std::env::temp_dir().join(format!("vortex_aidub_{}_{}", std::process::id(), run_ns));
             let _ = std::fs::create_dir_all(&work_dir);
 
             let stem = media_path
@@ -1588,8 +1772,11 @@ impl AiDubDialog {
                         TranslationEngine::OfflineOllamaLlm => {
                             translate_batch_ollama(&ollama_endpoint, &ollama_model, chunk, &target_lang)
                         }
-                        TranslationEngine::GoogleTranslateOnline | TranslationEngine::OfflineWhisperToEnglish => {
+                        TranslationEngine::GoogleTranslateOnline => {
                             SubtitleConvertDialog::translate_batch(chunk, &target_lang)
+                        }
+                        TranslationEngine::OfflineWhisperToEnglish => {
+                            Err("Offline Whisper translation only supports English output with Local Whisper STT (no data sent online). Switch to Ollama LLM or Google Translate Online.".to_string())
                         }
                     };
                     match batch_res {
@@ -1668,16 +1855,22 @@ impl AiDubDialog {
                         }
                         egui_ctx.request_repaint();
                         match run_demucs_no_vocals(&tools, &orig_48k_path, &work_dir) {
-                            Ok(nv_path) => read_wav_pcm16(&nv_path).ok().map(|(_, _, s)| s),
+                            Ok(nv_path) => read_wav_pcm16(&nv_path)
+                                .ok()
+                                .map(|(sr, ch, s)| normalize_pcm_to_48k_stereo(sr, ch, s)),
                             Err(e) => {
                                 if let Ok(mut p) = progress_arc.lock() {
                                     p.push_log(format!("Demucs unavailable ({}); using Center Vocal Reducer.", e));
                                 }
-                                read_wav_pcm16(&orig_48k_path).ok().map(|(_, _, s)| s)
+                                read_wav_pcm16(&orig_48k_path)
+                                    .ok()
+                                    .map(|(sr, ch, s)| normalize_pcm_to_48k_stereo(sr, ch, s))
                             }
                         }
                     } else if mix_orig {
-                        read_wav_pcm16(&orig_48k_path).ok().map(|(_, _, s)| s)
+                        read_wav_pcm16(&orig_48k_path)
+                            .ok()
+                            .map(|(sr, ch, s)| normalize_pcm_to_48k_stereo(sr, ch, s))
                     } else {
                         None
                     }
@@ -1727,8 +1920,8 @@ impl AiDubDialog {
                         return;
                     }
 
-                    if let Ok((_sr, _ch, samples)) = read_wav_pcm16(&clip_wav) {
-                        synthesized_clips.push((*start_s, *end_s, samples));
+                    if let Ok((sr, ch, samples)) = read_wav_pcm16(&clip_wav) {
+                        synthesized_clips.push((*start_s, *end_s, normalize_pcm_to_48k_stereo(sr, ch, samples)));
                     }
 
                     if let Ok(mut p) = progress_arc.lock() {
@@ -1759,7 +1952,7 @@ impl AiDubDialog {
 
             let _ = std::fs::remove_dir_all(&work_dir);
 
-            let mut p = progress_arc.lock().unwrap();
+            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
             p.is_running = false;
             p.progress_frac = 1.0;
             p.output_sub_path = out_sub_path;
@@ -1877,7 +2070,10 @@ fn download_url_to_file(
         egui_ctx.request_repaint();
     }
     drop(out);
-    let _ = std::fs::rename(&tmp, dest);
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Failed to finalize download {}: {}", dest.display(), e)
+    })?;
     Ok(())
 }
 
@@ -2180,6 +2376,9 @@ fn synthesize_speech_clip(
                     .body_mut()
                     .read_to_vec()
                     .map_err(|e| format!("Kokoro-82M read error: {}", e))?;
+                if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+                    return Err("Kokoro-82M server returned non-WAV response".to_string());
+                }
                 std::fs::write(out_path, &bytes).map_err(|e| format!("Write Kokoro WAV failed: {}", e))?;
                 return Ok(());
             }
@@ -2272,6 +2471,9 @@ with wave.open(out_wav, "wb") as wf:
                     .body_mut()
                     .read_to_vec()
                     .map_err(|e| format!("Chatterbox read error: {}", e))?;
+                if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+                    return Err("Chatterbox server returned non-WAV response".to_string());
+                }
                 std::fs::write(out_path, &bytes).map_err(|e| format!("Write Chatterbox WAV failed: {}", e))?;
                 return Ok(());
             }
@@ -2293,6 +2495,8 @@ if variant == "chatterbox-turbo":
     except Exception:
         from chatterbox.tts import ChatterboxTTS
         m = ChatterboxTTS.from_pretrained(device=dev)
+elif variant == "chatterbox-nano":
+    raise RuntimeError("Chatterbox-Nano requires a compatible HTTP server endpoint; local Python package only ships Standard/Turbo.")
 else:
     from chatterbox.tts import ChatterboxTTS
     m = ChatterboxTTS.from_pretrained(device=dev)
@@ -2327,20 +2531,19 @@ ta.save(out_wav, wav, m.sr)
 
     #[cfg(windows)]
     {
-        let escaped = text.replace('\'', "''");
         let sapi_rate = ((opts.rate_pct as f32) / 10.0).round().clamp(-10.0, 10.0) as i32;
         let ps = format!(
             "Add-Type -AssemblyName System.Speech; \
              $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
              $s.Rate = {}; \
-             $s.SetOutputToWaveFile('{}'); \
-             $s.Speak('{}'); \
+             $s.SetOutputToWaveFile($env:VORTEX_TTS_OUT); \
+             $s.Speak($env:VORTEX_TTS_TEXT); \
              $s.Dispose()",
-            sapi_rate,
-            out_path.to_string_lossy().replace('\'', "''"),
-            escaped
+            sapi_rate
         );
         let out = silent_cmd("powershell")
+            .env("VORTEX_TTS_OUT", out_path)
+            .env("VORTEX_TTS_TEXT", text)
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
             .output()
             .map_err(|e| format!("Windows SAPI TTS failed: {}", e))?;
@@ -2356,6 +2559,43 @@ ta.save(out_wav, wav, m.sr)
     }
 }
 
+/// Resamples/upmixes interleaved 16-bit PCM to 48 kHz stereo (linear interpolation).
+fn normalize_pcm_to_48k_stereo(sr: u32, ch: u16, samples: Vec<i16>) -> Vec<i16> {
+    let ch_u = ch.max(1) as usize;
+    let src_frames = samples.len() / ch_u;
+    if src_frames == 0 {
+        return Vec::new();
+    }
+    if sr == 48000 && ch_u == 2 {
+        return samples;
+    }
+    let dst_frames = if sr > 0 && sr != 48000 {
+        ((src_frames as f64) * 48000.0 / sr as f64).round().max(1.0) as usize
+    } else {
+        src_frames
+    };
+    let mut out = Vec::with_capacity(dst_frames * 2);
+    for i in 0..dst_frames {
+        let src_pos = if sr > 0 && sr != 48000 {
+            (i as f64) * sr as f64 / 48000.0
+        } else {
+            i as f64
+        };
+        let i0 = (src_pos.floor() as usize).min(src_frames - 1);
+        let i1 = (i0 + 1).min(src_frames - 1);
+        let frac = (src_pos - i0 as f64) as f32;
+        let l0 = samples[i0 * ch_u] as f32;
+        let r0 = samples[i0 * ch_u + usize::from(ch_u > 1)] as f32;
+        let l1 = samples[i1 * ch_u] as f32;
+        let r1 = samples[i1 * ch_u + usize::from(ch_u > 1)] as f32;
+        let l = (l0 + (l1 - l0) * frac).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let r = (r0 + (r1 - r0) * frac).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        out.push(l);
+        out.push(r);
+    }
+    out
+}
+
 /// Reads a 16-bit PCM WAV file into `(sample_rate, channels, samples)`.
 pub fn read_wav_pcm16(path: &Path) -> Result<(u32, u16, Vec<i16>), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Read WAV failed: {}", e))?;
@@ -2363,9 +2603,11 @@ pub fn read_wav_pcm16(path: &Path) -> Result<(u32, u16, Vec<i16>), String> {
         return Err("Invalid WAV header".to_string());
     }
     let mut pos = 12usize;
+    let mut audio_format = 1u16;
     let mut sample_rate = 48000u32;
     let mut channels = 2u16;
     let mut bits_per_sample = 16u16;
+    let mut saw_fmt = false;
     let mut pcm_bytes: Option<&[u8]> = None;
 
     while pos + 8 <= bytes.len() {
@@ -2374,16 +2616,23 @@ pub fn read_wav_pcm16(path: &Path) -> Result<(u32, u16, Vec<i16>), String> {
         pos += 8;
         let end = pos.saturating_add(size).min(bytes.len());
         if id == b"fmt " && end - pos >= 16 {
+            audio_format = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
             channels = u16::from_le_bytes([bytes[pos + 2], bytes[pos + 3]]);
             sample_rate = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]);
             bits_per_sample = u16::from_le_bytes([bytes[pos + 14], bytes[pos + 15]]);
-        } else if id == b"data" {
+            saw_fmt = true;
+        } else if id == b"data" && pcm_bytes.is_none() {
             pcm_bytes = Some(&bytes[pos..end]);
-            break;
         }
-        pos = end + (size % 2);
+        pos = end.saturating_add(size % 2);
     }
 
+    if !saw_fmt {
+        return Err("WAV fmt chunk missing".to_string());
+    }
+    if audio_format != 1 {
+        return Err(format!("Unsupported WAV format tag: {} (expected PCM=1)", audio_format));
+    }
     if bits_per_sample != 16 {
         return Err(format!("Unsupported WAV bit depth: {} (expected 16)", bits_per_sample));
     }
@@ -2397,7 +2646,14 @@ pub fn read_wav_pcm16(path: &Path) -> Result<(u32, u16, Vec<i16>), String> {
 
 /// Writes interleaved 16-bit PCM samples to a standard RIFF/WAVE file.
 pub fn write_wav_pcm16(path: &Path, sample_rate: u32, channels: u16, samples: &[i16]) -> Result<(), String> {
-    let data_bytes = (samples.len() * 2) as u32;
+    let data_len_usize = samples
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| "WAV data exceeds addressable size".to_string())?;
+    if data_len_usize > (u32::MAX - 36) as usize {
+        return Err("WAV file exceeds 4 GiB RIFF limit".to_string());
+    }
+    let data_bytes = data_len_usize as u32;
     let riff_size = 36u32.saturating_add(data_bytes);
     let byte_rate = sample_rate * channels as u32 * 2;
     let block_align = channels * 2;
@@ -2478,24 +2734,31 @@ pub fn mix_cues_into_stereo_wav_with_mode(
     let mut mix: Vec<i32> = if let Some(base) = base_stereo {
         let mut buf: Vec<i32> = base.into_iter().map(|s| s as i32).collect();
         buf.resize(total_frames * 2, 0);
-        // Duck or center-vocal-reduce background audio during active speech windows
+        // Duck or center-vocal-reduce each background frame at most once even when cues overlap.
+        let mut ducked = vec![false; total_frames];
         for (start_s, end_s, smp) in clips {
             let sf = (*start_s * sample_rate as f64).round() as usize;
             let ef = (*end_s * sample_rate as f64).round() as usize;
             let clip_end = sf + (smp.len() / 2);
             let duck_end = ef.max(clip_end).min(total_frames);
             for f in sf..duck_end {
-                let l = buf[f * 2] as f32;
-                let r = buf[f * 2 + 1] as f32;
-                if center_vocal_cancel {
-                    let mid = (l + r) * 0.5 * 0.12;
-                    let side = (l - r) * 0.5;
-                    buf[f * 2] = ((mid + side) * bg_duck_gain) as i32;
-                    buf[f * 2 + 1] = ((mid - side) * bg_duck_gain) as i32;
-                } else {
-                    buf[f * 2] = (l * bg_duck_gain) as i32;
-                    buf[f * 2 + 1] = (r * bg_duck_gain) as i32;
-                }
+                ducked[f] = true;
+            }
+        }
+        for (f, &should_duck) in ducked.iter().enumerate() {
+            if !should_duck {
+                continue;
+            }
+            let l = buf[f * 2] as f32;
+            let r = buf[f * 2 + 1] as f32;
+            if center_vocal_cancel {
+                let mid = (l + r) * 0.5 * 0.12;
+                let side = (l - r) * 0.5;
+                buf[f * 2] = ((mid + side) * bg_duck_gain) as i32;
+                buf[f * 2 + 1] = ((mid - side) * bg_duck_gain) as i32;
+            } else {
+                buf[f * 2] = (l * bg_duck_gain) as i32;
+                buf[f * 2 + 1] = (r * bg_duck_gain) as i32;
             }
         }
         buf
@@ -2526,20 +2789,48 @@ pub fn mix_cues_into_stereo_wav_with_mode(
             clip_frames
         };
 
-        for of in 0..out_frames {
-            let dest_f = sf + of;
-            if dest_f >= total_frames {
-                break;
+        if out_frames == clip_frames {
+            for of in 0..clip_frames {
+                let dest_f = sf + of;
+                if dest_f >= total_frames {
+                    break;
+                }
+                mix[dest_f * 2] += smp[of * 2] as i32;
+                mix[dest_f * 2 + 1] += smp[of * 2 + 1] as i32;
             }
-            let src_f = if out_frames == clip_frames {
-                of
-            } else {
-                ((of as f64 / out_frames as f64) * clip_frames as f64) as usize
+        } else {
+            // Pitch-preserving Hann-windowed overlap-add (OLA) time compression.
+            let win_len = ((sample_rate as usize) / 40).clamp(256, 2048).min(out_frames.max(2));
+            let hop_out = (win_len / 2).max(1);
+            let mut acc_l = vec![0.0f32; out_frames];
+            let mut acc_r = vec![0.0f32; out_frames];
+            let mut w_sum = vec![0.0f32; out_frames];
+            let ratio = clip_frames as f64 / out_frames as f64;
+            let mut out_pos = 0usize;
+            while out_pos < out_frames {
+                let in_pos = ((out_pos as f64) * ratio).round() as usize;
+                for k in 0..win_len {
+                    let dp = out_pos + k;
+                    if dp >= out_frames {
+                        break;
+                    }
+                    let sp = (in_pos + k).min(clip_frames - 1);
+                    let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * k as f32 / win_len as f32).cos();
+                    acc_l[dp] += smp[sp * 2] as f32 * w;
+                    acc_r[dp] += smp[sp * 2 + 1] as f32 * w;
+                    w_sum[dp] += w;
+                }
+                out_pos += hop_out;
             }
-            .min(clip_frames - 1);
-
-            mix[dest_f * 2] += smp[src_f * 2] as i32;
-            mix[dest_f * 2 + 1] += smp[src_f * 2 + 1] as i32;
+            for of in 0..out_frames {
+                let dest_f = sf + of;
+                if dest_f >= total_frames {
+                    break;
+                }
+                let norm = w_sum[of].max(1e-4);
+                mix[dest_f * 2] += (acc_l[of] / norm).round() as i32;
+                mix[dest_f * 2 + 1] += (acc_r[of] / norm).round() as i32;
+            }
         }
     }
 

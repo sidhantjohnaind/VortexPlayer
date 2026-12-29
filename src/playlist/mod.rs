@@ -176,15 +176,20 @@ impl Playlist {
     pub fn remove_missing_files(&mut self) {
         let current_path = self.current_item().map(|it| it.path.clone());
         self.items.retain(|it| {
-            let p_str = it.path.to_string_lossy();
-            if p_str.starts_with("http://") || p_str.starts_with("https://") || p_str.starts_with("rtsp://") {
-                true
-            } else {
-                it.path.exists()
-            }
+            let p_str = it.path.to_string_lossy().to_ascii_lowercase();
+            let is_stream = [
+                "http://", "https://", "rtsp://", "rtsps://", "rtmp://", "rtmps://",
+                "mms://", "mmsh://", "udp://", "smb://", "ftp://",
+            ]
+            .iter()
+            .any(|s| p_str.starts_with(s));
+            is_stream || it.path.exists()
         });
         if let Some(path) = current_path {
-            self.current_index = self.items.iter().position(|it| it.path == path);
+            let target_key = crate::engine::player::canonical_media_key(&path.to_string_lossy());
+            self.current_index = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == target_key
+            });
         }
         self.rebuild_shuffle();
     }
@@ -362,6 +367,8 @@ impl Playlist {
                 self.shuffle_pos -= 1;
             } else if self.repeat_mode == RepeatMode::RepeatAll {
                 self.shuffle_pos = self.shuffle_indices.len().saturating_sub(1);
+            } else {
+                return None;
             }
             let prev_idx = self.shuffle_indices[self.shuffle_pos];
             return self.play_index(prev_idx);
@@ -470,7 +477,10 @@ impl Playlist {
         let current_path = self.current_item().map(|it| it.path.clone());
         self.items.sort_by(|a, b| compare(&a.title, &b.title));
         if let Some(path) = current_path {
-            self.current_index = self.items.iter().position(|it| it.path == path);
+            let target_key = crate::engine::player::canonical_media_key(&path.to_string_lossy());
+            self.current_index = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == target_key
+            });
         }
         self.rebuild_shuffle();
     }
@@ -483,7 +493,10 @@ impl Playlist {
             self.items.sort_by(|a, b| b.title.to_lowercase().cmp(&a.title.to_lowercase()));
         }
         if let Some(path) = current_path {
-            self.current_index = self.items.iter().position(|it| it.path == path);
+            let target_key = crate::engine::player::canonical_media_key(&path.to_string_lossy());
+            self.current_index = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == target_key
+            });
         }
         self.rebuild_shuffle();
     }
@@ -496,7 +509,10 @@ impl Playlist {
             self.items.sort_by_key(|a| std::cmp::Reverse(a.file_size_bytes.unwrap_or(0)));
         }
         if let Some(path) = current_path {
-            self.current_index = self.items.iter().position(|it| it.path == path);
+            let target_key = crate::engine::player::canonical_media_key(&path.to_string_lossy());
+            self.current_index = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == target_key
+            });
         }
         self.rebuild_shuffle();
     }
@@ -507,7 +523,10 @@ impl Playlist {
         let current_path = self.current_item().map(|it| it.path.clone());
         self.items.shuffle(&mut rng);
         if let Some(path) = current_path {
-            self.current_index = self.items.iter().position(|it| it.path == path);
+            let target_key = crate::engine::player::canonical_media_key(&path.to_string_lossy());
+            self.current_index = self.items.iter().position(|it| {
+                crate::engine::player::canonical_media_key(&it.path.to_string_lossy()) == target_key
+            });
         }
         self.rebuild_shuffle();
     }
@@ -590,7 +609,7 @@ pub fn probe_media_duration(path: &Path) -> Option<f64> {
         "flac" => probe_flac_duration(data),
         "wav" => probe_wav_duration(data),
         "mp3" => probe_mp3_duration(data, file_size),
-        "mp4" | "m4a" | "mov" | "aac" => probe_mp4_duration(data),
+        "mp4" | "m4a" | "mov" | "aac" => probe_mp4_duration_from_file(path, data),
         "ogg" | "opus" => probe_ogg_duration(path),
         _ => {
             if data.starts_with(b"fLaC") {
@@ -599,8 +618,10 @@ pub fn probe_media_duration(path: &Path) -> Option<f64> {
                 probe_wav_duration(data)
             } else if data.starts_with(b"ID3") || (data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
                 probe_mp3_duration(data, file_size)
+            } else if data.len() >= 8 && &data[4..8] == b"ftyp" {
+                probe_mp4_duration_from_file(path, data)
             } else {
-                probe_mp4_duration(data)
+                None
             }
         }
     }
@@ -704,6 +725,26 @@ fn probe_mp3_duration(data: &[u8], file_size: u64) -> Option<f64> {
     }
 }
 
+fn probe_mp4_duration_from_file(path: &Path, head: &[u8]) -> Option<f64> {
+    if let Some(d) = probe_mp4_duration(head) {
+        return Some(d);
+    }
+    // Many MP4s store the `moov`/`mvhd` atom at the end of the file.
+    use std::fs::File;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let head_len = head.len() as u64;
+    if len <= head_len {
+        return None;
+    }
+    let tail_size = (len - head_len).min(2 * 1024 * 1024);
+    file.seek(SeekFrom::Start(len - tail_size)).ok()?;
+    let mut tail = vec![0u8; tail_size as usize];
+    let n = file.read(&mut tail).ok()?;
+    probe_mp4_duration(&tail[..n])
+}
+
 fn probe_mp4_duration(data: &[u8]) -> Option<f64> {
     if let Some(pos) = data.windows(4).position(|w| w == b"mvhd") {
         if pos + 24 <= data.len() {
@@ -734,12 +775,34 @@ fn probe_ogg_duration(path: &Path) -> Option<f64> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    if len < 8192 {
+    if len < 32 {
         return None;
     }
-    let seek_pos = len - 8192;
-    file.seek(SeekFrom::Start(seek_pos)).ok()?;
-    let mut buf = vec![0u8; 8192];
+    // Read header to determine actual sample rate (OpusHead is always 48000 Hz; Vorbis stores u32 LE).
+    let head_len = len.min(4096) as usize;
+    let mut head = vec![0u8; head_len];
+    let hn = file.read(&mut head).ok()?;
+    let hdata = &head[..hn];
+    let sample_rate: f64 = if let Some(vpos) = hdata.windows(7).position(|w| w == b"\x01vorbis") {
+        if vpos + 16 <= hdata.len() {
+            let sr = u32::from_le_bytes([
+                hdata[vpos + 12],
+                hdata[vpos + 13],
+                hdata[vpos + 14],
+                hdata[vpos + 15],
+            ]);
+            if sr > 0 { sr as f64 } else { 44100.0 }
+        } else {
+            44100.0
+        }
+    } else {
+        // OpusHead and fallback
+        48000.0
+    };
+
+    let tail_len = len.min(8192);
+    file.seek(SeekFrom::Start(len - tail_len)).ok()?;
+    let mut buf = vec![0u8; tail_len as usize];
     let n = file.read(&mut buf).ok()?;
     let data = &buf[..n];
     let mut last_ogg = None;
@@ -754,8 +817,8 @@ fn probe_ogg_duration(path: &Path) -> Option<f64> {
                 data[pos + 6], data[pos + 7], data[pos + 8], data[pos + 9],
                 data[pos + 10], data[pos + 11], data[pos + 12], data[pos + 13],
             ]);
-            if granule > 0 && granule < 1_000_000_000 {
-                return Some(granule as f64 / 48000.0);
+            if granule > 0 && granule < u64::MAX / 2 {
+                return Some(granule as f64 / sample_rate);
             }
         }
     }

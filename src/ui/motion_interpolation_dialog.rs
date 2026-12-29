@@ -68,6 +68,7 @@ impl MotionInterpolationDialog {
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || self.algorithm == InterpolationAlgorithm::Off {
             player.set_property_string("interpolation", "no");
+            player.set_property_string("video-sync", "audio");
         } else {
             player.set_property_string("interpolation", "yes");
             player.set_property_string("tscale", self.algorithm.tscale_str());

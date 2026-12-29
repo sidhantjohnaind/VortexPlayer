@@ -101,14 +101,32 @@ impl VideoCropDialog {
                             .show_ui(ui, |ui| {
                                 for p in [CropPreset::None, CropPreset::Crop16x9From4x3, CropPreset::Crop4x3From16x9, CropPreset::Crop21x9From16x9, CropPreset::Crop1x1Square, CropPreset::CropLetterbox, CropPreset::Custom] {
                                     if ui.selectable_value(&mut self.preset, p, p.display_name()).clicked() {
-                                        match p {
-                                            CropPreset::Crop4x3From16x9 => { self.crop_left = 240; self.crop_right = 240; self.crop_top = 0; self.crop_bottom = 0; }
-                                            CropPreset::Crop16x9From4x3 => { self.crop_left = 0; self.crop_right = 0; self.crop_top = 60; self.crop_bottom = 60; }
-                                            CropPreset::Crop21x9From16x9 => { self.crop_left = 0; self.crop_right = 0; self.crop_top = 120; self.crop_bottom = 120; }
-                                            CropPreset::Crop1x1Square => { self.crop_left = 240; self.crop_right = 240; self.crop_top = 0; self.crop_bottom = 0; }
-                                            CropPreset::CropLetterbox => { self.crop_left = 0; self.crop_right = 0; self.crop_top = 140; self.crop_bottom = 140; }
-                                            _ => { self.crop_left = 0; self.crop_right = 0; self.crop_top = 0; self.crop_bottom = 0; }
-                                        }
+                                        let vw = if video_w > 0 { video_w } else { 1920 };
+                                        let vh = if video_h > 0 { video_h } else { 1080 };
+                                        let crop_to_ar = |target_ar: f64| -> (u32, u32, u32, u32) {
+                                            let src_ar = vw as f64 / vh as f64;
+                                            if src_ar > target_ar {
+                                                let keep_w = ((vh as f64 * target_ar).round() as u32).min(vw);
+                                                let margin = vw.saturating_sub(keep_w) / 2;
+                                                (margin, margin, 0, 0)
+                                            } else {
+                                                let keep_h = ((vw as f64 / target_ar).round() as u32).min(vh);
+                                                let margin = vh.saturating_sub(keep_h) / 2;
+                                                (0, 0, margin, margin)
+                                            }
+                                        };
+                                        let (l, r, t, b) = match p {
+                                            CropPreset::Crop4x3From16x9 => crop_to_ar(4.0 / 3.0),
+                                            CropPreset::Crop16x9From4x3 => crop_to_ar(16.0 / 9.0),
+                                            CropPreset::Crop21x9From16x9 => crop_to_ar(21.0 / 9.0),
+                                            CropPreset::Crop1x1Square => crop_to_ar(1.0),
+                                            CropPreset::CropLetterbox => (0, 0, (vh as f64 * 0.13).round() as u32, (vh as f64 * 0.13).round() as u32),
+                                            _ => (0, 0, 0, 0),
+                                        };
+                                        self.crop_left = l;
+                                        self.crop_right = r;
+                                        self.crop_top = t;
+                                        self.crop_bottom = b;
                                         changed = true;
                                     }
                                 }

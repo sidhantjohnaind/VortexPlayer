@@ -27,13 +27,13 @@ impl Default for DamagedFileRepairDialog {
             is_analyzing: false,
             is_repairing: false,
             progress: 0.0,
-            container_format: "Matroska / AVI Corrupt Container".to_string(),
-            video_fourcc: "H264 / AVC1 (High Profile)".to_string(),
-            audio_fourcc: "A_EAC3 / Dolby Digital Plus".to_string(),
-            index_status: "Corrupt Keyframe Index Detected (Header/Footer Truncated)".to_string(),
-            missing_chunks_detected: true,
+            container_format: "Unknown (click Scan)".to_string(),
+            video_fourcc: "Unknown".to_string(),
+            audio_fourcc: "Unknown".to_string(),
+            index_status: "Not analyzed yet".to_string(),
+            missing_chunks_detected: false,
             auto_reconstruct_index: true,
-            status_message: "Ready to analyze and reconstruct corrupt media headers.".to_string(),
+            status_message: "Select a file and click Scan to inspect container header.".to_string(),
         }
     }
 }
@@ -50,6 +50,12 @@ impl DamagedFileRepairDialog {
 
         if self.file_path.is_empty() && !stats.file_path.is_empty() {
             self.file_path = stats.file_path.clone();
+        }
+        if self.video_fourcc == "Unknown" && !stats.video_codec.is_empty() {
+            self.video_fourcc = stats.video_codec.clone();
+        }
+        if self.audio_fourcc == "Unknown" && !stats.audio_codec.is_empty() {
+            self.audio_fourcc = stats.audio_codec.clone();
         }
 
         let mut open = self.is_open;
@@ -150,7 +156,6 @@ impl DamagedFileRepairDialog {
                         }
 
                         if ui.button("Scan Corrupt Sectors").clicked() {
-                            self.is_repairing = true;
                             if !self.file_path.is_empty() {
                                 if let Ok(meta) = std::fs::metadata(&self.file_path) {
                                     let sz = meta.len();
@@ -166,20 +171,22 @@ impl DamagedFileRepairDialog {
                                     if has_valid_header {
                                         if &header[0..4] == b"RIFF" && &header[8..12] == b"AVI " {
                                             self.container_format = "AVI (Audio Video Interleave)".to_string();
-                                            self.index_status = "AVI idx1 chunk missing/truncated. Virtual recreation enabled.".to_string();
+                                            self.index_status = "AVI header readable. Use Reconstruct Index only if seeking fails.".to_string();
                                         } else if &header[0..4] == &[0x1A, 0x45, 0xDF, 0xA3] {
                                             self.container_format = "Matroska / WebM (EBML Container)".to_string();
-                                            self.index_status = "EBML Cues seekhead checked. Index stream reconstruction ready.".to_string();
+                                            self.index_status = "EBML header readable. Use Reconstruct Index only if seeking fails.".to_string();
                                         } else if &header[4..8] == b"ftyp" {
                                             self.container_format = "MP4 / QuickTime (ISO Base Media)".to_string();
-                                            self.index_status = "moov/mdat atom structure verified.".to_string();
+                                            self.index_status = "MP4 ftyp box readable.".to_string();
                                         } else {
-                                            self.container_format = "Generic Media Container".to_string();
-                                            self.index_status = "Media stream scanned. Direct keyframe index recreation ready.".to_string();
+                                            self.container_format = "Unknown / Generic Media Container".to_string();
+                                            self.index_status = "Unrecognized header magic. Playback index recreation available.".to_string();
+                                            self.missing_chunks_detected = true;
                                         }
                                         self.progress = 1.0;
-                                        self.status_message = format!("Scan complete ({:.2} MB). Media index reconstruction ready.", sz as f64 / 1_048_576.0);
+                                        self.status_message = format!("Header scan complete ({:.2} MB).", sz as f64 / 1_048_576.0);
                                     } else {
+                                        self.missing_chunks_detected = true;
                                         self.progress = 1.0;
                                         self.status_message = "File accessible, but header is truncated or unreadable.".to_string();
                                     }
@@ -191,6 +198,7 @@ impl DamagedFileRepairDialog {
                                 self.progress = 0.0;
                                 self.status_message = "No active media file loaded to scan.".to_string();
                             }
+                            self.is_repairing = false;
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

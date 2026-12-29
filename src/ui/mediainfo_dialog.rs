@@ -1143,8 +1143,8 @@ impl MediaInfoDialog {
         }
 
         // 2. Memory Information
-        let mut mem_total_str = "16.00 GiB (16384 MB)".to_string();
-        let mut mem_avail_str = "12.50 GiB (12800 MB)".to_string();
+        let mut mem_total_str = "Unavailable".to_string();
+        let mut mem_avail_str = "Unavailable".to_string();
 
         #[cfg(target_os = "linux")]
         if let Ok(content) = std::fs::read_to_string("/proc/meminfo") {
@@ -1209,29 +1209,56 @@ impl MediaInfoDialog {
         };
 
         // 4. Graphics & GPU Adapter
+        #[cfg(not(target_os = "linux"))]
         let mut gpu_adapter = String::new();
-        let mut driver_model = if cfg!(windows) { "WDDM 3.1+ (Direct3D 11.4 / DXGI 1.6)" } else { "Direct Rendering Infrastructure (DRI3 / DRM Kernel)" }.to_string();
+        #[cfg(target_os = "linux")]
+        let mut gpu_adapter: String;
+        #[cfg(not(target_os = "linux"))]
+        let driver_model = if cfg!(windows) {
+            "WDDM 3.1+ (Direct3D 11.4 / DXGI 1.6)".to_string()
+        } else {
+            "Metal / CoreGraphics Hardware Surface".to_string()
+        };
+        #[cfg(target_os = "linux")]
+        let driver_model: String;
 
         #[cfg(target_os = "linux")]
         {
-            if let Ok(nv_ver) = std::fs::read_to_string("/proc/driver/nvidia/version") {
-                if let Some(first_line) = nv_ver.lines().next() {
-                    if let Some(pos) = first_line.find("Module") {
-                        driver_model = format!("NVIDIA UNIX Open Driver {}", &first_line[pos + 6..].split("Release").next().unwrap_or("").trim());
-                    }
-                }
-            }
-            if let Ok(output) = std::process::Command::new("lspci").output() {
-                let lspci_str = String::from_utf8_lossy(&output.stdout);
-                for line in lspci_str.lines() {
-                    if line.contains("VGA compatible controller") || line.contains("3D controller") || line.contains("Display controller") {
-                        if let Some(part) = line.split(':').nth(2) {
-                            gpu_adapter = part.trim().to_string();
-                            break;
+            static LINUX_DRIVER_CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            static LINUX_GPU_CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            driver_model = LINUX_DRIVER_CACHE
+                .get_or_init(|| {
+                    if let Ok(nv_ver) = std::fs::read_to_string("/proc/driver/nvidia/version") {
+                        if let Some(first_line) = nv_ver.lines().next() {
+                            if let Some(pos) = first_line.find("Module") {
+                                return format!(
+                                    "NVIDIA UNIX Open Driver {}",
+                                    &first_line[pos + 6..].split("Release").next().unwrap_or("").trim()
+                                );
+                            }
                         }
                     }
-                }
-            }
+                    "Direct Rendering Infrastructure (DRI3 / DRM Kernel)".to_string()
+                })
+                .clone();
+            gpu_adapter = LINUX_GPU_CACHE
+                .get_or_init(|| {
+                    if let Ok(output) = std::process::Command::new("lspci").output() {
+                        let lspci_str = String::from_utf8_lossy(&output.stdout);
+                        for line in lspci_str.lines() {
+                            if line.contains("VGA compatible controller")
+                                || line.contains("3D controller")
+                                || line.contains("Display controller")
+                            {
+                                if let Some(part) = line.splitn(3, ':').nth(2) {
+                                    return part.trim().to_string();
+                                }
+                            }
+                        }
+                    }
+                    String::new()
+                })
+                .clone();
         }
 
         if gpu_adapter.is_empty() {
@@ -1304,7 +1331,7 @@ impl MediaInfoDialog {
         lines.push(format!("  Total Physical RAM      : {}", mem_total_str));
         lines.push(format!("  Available System RAM    : {}", mem_avail_str));
         lines.push(format!("  Memory Page Size        : 4,096 Bytes (4 KB Standard)"));
-        lines.push(format!("  Demuxer Stream Buffer   : 150 MB Ring Buffer (Read-Ahead Cache)"));
+        lines.push("  Demuxer Stream Buffer   : Configurable Read-Ahead Cache (see Preferences)".to_string());
 
         lines.push(String::new());
         lines.push("[Operating System & Desktop Subsystem]".to_string());
@@ -1312,7 +1339,7 @@ impl MediaInfoDialog {
         lines.push(format!("  Desktop Environment     : {}", desktop_session));
         lines.push(format!("  Windowing Subsystem     : {} ({})", session_type.to_uppercase(), native_subsystem));
         lines.push(format!("  Graphics Driver Model   : {}", driver_model));
-        lines.push(format!("  UI Framework & Engine   : Egui 0.31.1 Immediate Mode (eframe glow)"));
+        lines.push("  UI Framework & Engine   : Egui 0.36.1 Immediate Mode (eframe glow)".to_string());
 
         lines.push(String::new());
         lines.push("[Graphics & Display Hardware]".to_string());

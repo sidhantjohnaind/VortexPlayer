@@ -143,7 +143,7 @@ impl AudioMeterWidget {
         let max_meter_w = avail_w;
 
         let (total_rect, _) = ui.allocate_exact_size(
-            Vec2::new(avail_w, meter_height + 22.0),
+            Vec2::new(avail_w, meter_height + 28.0),
             Sense::hover(),
         );
 
@@ -160,7 +160,7 @@ impl AudioMeterWidget {
             let bar_left = (ch_center_x - bar_w / 2.0).round();
 
             let bar_rect = Rect::from_min_size(
-                Pos2::new(bar_left, total_rect.top()),
+                Pos2::new(bar_left, total_rect.top() + 6.0),
                 Vec2::new(bar_w, meter_height),
             );
 
@@ -284,7 +284,7 @@ impl AudioMeterWidget {
         let painter = ui.painter();
 
         // Dark frosted background
-        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_premultiplied(12, 14, 18, 220));
+        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(12, 14, 18, 220));
         painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(60, 65, 80)), StrokeKind::Inside);
 
         let top = rect.top() + 6.0;

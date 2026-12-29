@@ -62,7 +62,7 @@ impl SleepTimerEngine {
 
     pub fn start(&mut self, minutes: u64, action: PlaybackCompletionAction) {
         self.active = true;
-        self.target_duration = Duration::from_secs(minutes * 60);
+        self.target_duration = Duration::from_secs(minutes.saturating_mul(60));
         self.started_at = Instant::now();
         self.completion_action = action;
         self.trigger_on_playlist_end = false;
@@ -120,9 +120,11 @@ impl SleepTimerEngine {
 
     pub fn execute_system_action(&self) {
         match self.completion_action {
-            PlaybackCompletionAction::DoNothing | PlaybackCompletionAction::PausePlayback => {}
-            PlaybackCompletionAction::ExitPlayer => {
-                std::process::exit(0);
+            PlaybackCompletionAction::DoNothing
+            | PlaybackCompletionAction::PausePlayback
+            | PlaybackCompletionAction::ExitPlayer => {
+                // ExitPlayer is handled by the UI loop via ViewportCommand::Close
+                // so config, history, tray, and OpenGL/mpv resources shut down cleanly.
             }
             PlaybackCompletionAction::SleepPc => {
                 #[cfg(windows)]
@@ -139,7 +141,13 @@ impl SleepTimerEngine {
                 }
                 #[cfg(all(unix, not(target_os = "macos")))]
                 {
-                    let _ = std::process::Command::new("systemctl").arg("suspend").spawn();
+                    let mut cmd = std::process::Command::new("systemctl");
+                    crate::platform::strip_appimage_env(&mut cmd);
+                    if cmd.arg("suspend").spawn().is_err() {
+                        let mut fb = std::process::Command::new("loginctl");
+                        crate::platform::strip_appimage_env(&mut fb);
+                        let _ = fb.arg("suspend").spawn();
+                    }
                 }
             }
             PlaybackCompletionAction::HibernatePc => {
@@ -157,7 +165,13 @@ impl SleepTimerEngine {
                 }
                 #[cfg(all(unix, not(target_os = "macos")))]
                 {
-                    let _ = std::process::Command::new("systemctl").arg("hibernate").spawn();
+                    let mut cmd = std::process::Command::new("systemctl");
+                    crate::platform::strip_appimage_env(&mut cmd);
+                    if cmd.arg("hibernate").spawn().is_err() {
+                        let mut fb = std::process::Command::new("loginctl");
+                        crate::platform::strip_appimage_env(&mut fb);
+                        let _ = fb.arg("hibernate").spawn();
+                    }
                 }
             }
             PlaybackCompletionAction::ShutdownPc => {
@@ -177,7 +191,13 @@ impl SleepTimerEngine {
                 }
                 #[cfg(all(unix, not(target_os = "macos")))]
                 {
-                    let _ = std::process::Command::new("shutdown").args(["-h", "+1"]).spawn();
+                    let mut cmd = std::process::Command::new("shutdown");
+                    crate::platform::strip_appimage_env(&mut cmd);
+                    if cmd.args(["-h", "+1"]).spawn().is_err() {
+                        let mut fb = std::process::Command::new("systemctl");
+                        crate::platform::strip_appimage_env(&mut fb);
+                        let _ = fb.arg("poweroff").spawn();
+                    }
                 }
             }
         }

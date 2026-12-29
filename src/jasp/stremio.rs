@@ -102,21 +102,35 @@ pub fn query_stremio_subtitles(
 
 /// Downloads a subtitle URL to a temporary `.srt`/`.vtt`/`.ass` file for `libmpv` loading.
 pub fn download_subtitle_to_temp(url: &str, lang: &str) -> Result<PathBuf, String> {
-    let body = super::http_get(url, &[])?;
-    let ext = if url.to_lowercase().contains(".ass") {
+    let trimmed_url = url.trim();
+    let lower_url = trimmed_url.to_ascii_lowercase();
+    if !(lower_url.starts_with("http://") || lower_url.starts_with("https://")) {
+        return Err("Unsupported subtitle URL scheme (only http/https allowed)".to_string());
+    }
+    let body = super::http_get(trimmed_url, &[])?;
+    let ext = if lower_url.contains(".ass") {
         "ass"
-    } else if url.to_lowercase().contains(".vtt") {
+    } else if lower_url.contains(".vtt") {
         "vtt"
     } else {
         "srt"
     };
+    let safe_lang: String = lang
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(16)
+        .collect();
+    let safe_lang = if safe_lang.is_empty() { "und" } else { safe_lang.as_str() };
     let dir = std::env::temp_dir().join("vortex_stremio_subs");
     let _ = std::fs::create_dir_all(&dir);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let out_path = dir.join(format!("sub_{}_{}.{}", lang, ts, ext));
+    let out_path = dir.join(format!("sub_{}_{}.{}", safe_lang, ts, ext));
+    if !out_path.starts_with(&dir) {
+        return Err("Invalid subtitle output path".to_string());
+    }
     std::fs::write(&out_path, body.as_bytes()).map_err(|e| format!("Write failed: {}", e))?;
     Ok(out_path)
 }

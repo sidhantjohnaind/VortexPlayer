@@ -28,6 +28,8 @@ pub struct TrackInfo {
     pub element_count: i64,
     pub is_default: bool,
     pub is_selected: bool,
+    pub is_external: bool,
+    pub external_filename: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -267,7 +269,9 @@ pub mod sys_metrics {
                 .map(|n| n.get() as f64)
                 .unwrap_or(1.0);
             let mut sampler = Self {
-                last_sample: Instant::now() - std::time::Duration::from_secs(1),
+                last_sample: Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(1))
+                    .unwrap_or_else(Instant::now),
                 prev_total: 0,
                 prev_idle: 0,
                 prev_proc_ticks: 0,
@@ -371,10 +375,13 @@ pub struct AudioFilterState {
     pub eq_bands: Vec<f64>,
     pub reverb: String,
     pub custom_filter: String,
+    pub extra_filters: std::collections::BTreeMap<String, String>,
     pub crossfeed: bool,
     pub voice_enhance: bool,
     pub vocal_remover: bool,
     pub pitch_semitones: f64,
+    pub stereo_widen: f64,
+    pub resample_rate: u32,
 }
 
 impl AudioFilterState {
@@ -401,10 +408,16 @@ impl AudioFilterState {
             }
         }
 
-        // 2. Custom Filter (if any)
+        // 2. Custom Filter (if any) & composable named dialog filters
         let trimmed = self.custom_filter.trim();
         if !trimmed.is_empty() && !trimmed.contains("@astats") {
             filters.push(trimmed.to_string());
+        }
+        for val in self.extra_filters.values() {
+            let v = val.trim();
+            if !v.is_empty() && !v.contains("@astats") {
+                filters.push(v.to_string());
+            }
         }
 
         // 3. 18-Band Parametric Equalizer
@@ -432,9 +445,19 @@ impl AudioFilterState {
         }
 
         // 6. Pitch Shift
-        if self.pitch_semitones.abs() > 0.05 {
-            let scale = (2.0f64).powf(self.pitch_semitones / 12.0);
+        if self.pitch_semitones.is_finite() && self.pitch_semitones.abs() > 0.05 {
+            let scale = (2.0f64).powf(self.pitch_semitones.clamp(-24.0, 24.0) / 12.0);
             filters.push(format!("rubberband=pitch-scale={:.4}", scale));
+        }
+
+        // 6b. Audiophile Soxr Resampler
+        if self.resample_rate > 0 {
+            filters.push(format!("aresample={}:resampler=soxr", self.resample_rate));
+        }
+
+        // 6c. Stereo Widening
+        if self.stereo_widen.is_finite() && self.stereo_widen > 0.01 {
+            filters.push(format!("extrastereo=m={:.2}", self.stereo_widen.clamp(0.0, 2.0)));
         }
 
         // 7. Dynamic Audio Normalization
@@ -533,29 +556,44 @@ pub fn normalize_media_path_buf(path: PathBuf) -> PathBuf {
 /// resume position) used to be lost between runs. Stripping the prefix and
 /// normalising the separators makes both spellings resolve to one entry.
 pub fn canonical_media_key(path: &str) -> String {
+    let trimmed = path.trim();
+    let bytes = trimmed.as_bytes();
+    let looks_windows_path = trimmed.starts_with("\\\\?\\")
+        || trimmed.starts_with("//?/")
+        || trimmed.starts_with("\\\\")
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':');
+    if !cfg!(windows) && !looks_windows_path {
+        return trimmed.to_string();
+    }
     // Normalize separators FIRST so that forward-slash spellings of the
     // extended-length prefix (e.g. `//?/Z:/foo`) collapse too.
-    let normalized = path.trim().replace('/', "\\");
-    let stripped = if let Some(rest) = normalized.strip_prefix("\\\\?\\UNC\\") {
+    let normalized = trimmed.replace('/', "\\");
+    if let Some(rest) = normalized.strip_prefix("\\\\?\\UNC\\") {
         format!("\\\\{}", rest)
     } else if let Some(rest) = normalized.strip_prefix("\\\\?\\") {
         rest.to_string()
     } else {
         normalized
-    };
-    stripped
+    }
 }
+
+static VIDEO_ALIGN_Y_CACHE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+struct RenderCtxPtr(*mut c_void);
+unsafe impl Send for RenderCtxPtr {}
 
 pub struct Player {
     ffi: MpvFfi,
     ctx: *mut c_void,
-    render_context: Arc<Mutex<Option<*mut c_void>>>,
-    update_callback_ctx: Mutex<Option<*mut c_void>>,
+    render_context: Mutex<Option<RenderCtxPtr>>,
+    update_callback_ctx: Mutex<Option<RenderCtxPtr>>,
     cuda_interop_enabled: bool,
     pub stats: Arc<Mutex<MediaStats>>,
     is_running: Arc<AtomicBool>,
     pub audio_bus: crate::engine::AudioAnalysisBus,
     audio_filter_state: Mutex<AudioFilterState>,
+    video_filter_slots: Mutex<std::collections::BTreeMap<String, String>>,
+    glsl_shader_slots: Mutex<std::collections::BTreeMap<String, Vec<String>>>,
     on_eof: Arc<Mutex<Option<Box<dyn Fn() + Send + 'static>>>>,
     manually_stopped: Arc<AtomicBool>,
     /// Last load/playback failure reported by libmpv (e.g. unsupported format,
@@ -657,7 +695,8 @@ impl Player {
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            Self::set_opt_str(&ffi, ctx, "ao", "pipewire,alsa,pulse"); // Native Linux PipeWire & ALSA 5.1/7.1 direct audio
+            // Prefer PipeWire, then PulseAudio (avoids taking exclusive ALSA lock on Pulse-only distros), then ALSA.
+            Self::set_opt_str(&ffi, ctx, "ao", "pipewire,pulse,alsa");
             Self::set_opt_str(&ffi, ctx, "vd-lavc-fast", "yes"); // Fast video decoding on Linux too
             if std::env::var_os("VORTEX_EGL_FALLBACK").is_some() {
                 // Software OpenGL (Mesa llvmpipe) fallback: use fast bilinear scaling
@@ -772,12 +811,19 @@ impl Player {
             let mut was_playing = false;
             let mut local_stats = MediaStats::default();
             while thread_running.load(Ordering::SeqCst) {
-                // Non-blocking poll events from MPV
-                let event_ptr = unsafe { (thread_ffi.mpv_wait_event)(ctx, 0.0) };
-                if !event_ptr.is_null() {
+                // Non-blocking drain of all queued events from MPV
+                loop {
+                    let event_ptr = unsafe { (thread_ffi.mpv_wait_event)(ctx, 0.0) };
+                    if event_ptr.is_null() {
+                        break;
+                    }
                     let event = unsafe { &*event_ptr };
                     match event.event_id {
-                        MPV_EVENT_SHUTDOWN => break,
+                        MPV_EVENT_NONE => break,
+                        MPV_EVENT_SHUTDOWN => {
+                            thread_running.store(false, Ordering::SeqCst);
+                            break;
+                        }
                         MPV_EVENT_END_FILE if !event.data.is_null() => {
                             // Surface genuine playback/load failures (unrecognized
                             // format, missing file, decode error) so the UI stops
@@ -801,48 +847,13 @@ impl Player {
                         _ => {}
                     }
                 }
-
-                if thread_manually_stopped.load(Ordering::SeqCst) {
-                    local_stats.is_idle = true;
-                    local_stats.file_path.clear();
-                    local_stats.title.clear();
-                    local_stats.artist.clear();
-                    local_stats.album.clear();
-                    local_stats.duration = 0.0;
-                    local_stats.time_pos = 0.0;
-                    local_stats.percent_pos = 0.0;
-                    local_stats.video_width = 0;
-                    local_stats.video_height = 0;
-                    local_stats.audio_tracks.clear();
-                    local_stats.subtitle_tracks.clear();
-                    local_stats.chapters.clear();
-                    local_stats.video_tracks_count = 0;
-                    local_stats.total_tracks_count = 0;
-                    local_stats.has_loaded_metadata = false;
-                    ticks_since_file_load = 0;
-                    metadata_stage = 0;
-                    if let Ok(mut lock) = thread_stats.lock() {
-                        lock.is_idle = true;
-                        lock.file_path.clear();
-                        lock.title.clear();
-                        lock.artist.clear();
-                        lock.album.clear();
-                        lock.duration = 0.0;
-                        lock.time_pos = 0.0;
-                        lock.percent_pos = 0.0;
-                        lock.video_width = 0;
-                        lock.video_height = 0;
-                        lock.audio_tracks.clear();
-                        lock.subtitle_tracks.clear();
-                        lock.chapters.clear();
-                        lock.video_tracks_count = 0;
-                        lock.total_tracks_count = 0;
-                        lock.has_loaded_metadata = false;
-                    }
-                } else {
-                    // Poll properties with tiered cadence to prevent mutex contention
-                    Self::poll_properties(&thread_ffi, ctx, &thread_stats, &mut local_stats, &mut audio_transform, &thread_audio_bus, tick, &mut ticks_since_file_load, &mut metadata_stage);
+                if !thread_running.load(Ordering::SeqCst) {
+                    break;
                 }
+
+                // Always poll properties so stop() preserves loaded metadata (paused at 0:00),
+                // while close_media() unloads the file in libmpv and naturally reports idle.
+                Self::poll_properties(&thread_ffi, ctx, &thread_stats, &mut local_stats, &mut audio_transform, &thread_audio_bus, tick, &mut ticks_since_file_load, &mut metadata_stage);
                 tick = tick.wrapping_add(1);
 
                 let is_playing = !local_stats.is_idle && !local_stats.is_paused;
@@ -856,16 +867,20 @@ impl Player {
                     thread_audio_bus.publish_output(audio_transform.get_output_levels_snapshot(0));
 
                     let is_stopped = thread_manually_stopped.load(Ordering::SeqCst);
-                    let eof_reached = if !is_stopped {
-                        local_stats.eof_reached || (local_stats.duration > 1.0 && local_stats.time_pos >= local_stats.duration - 0.5)
-                    } else {
-                        false
-                    };
-
-                    if eof_reached {
-                        if let Ok(cb_opt) = thread_on_eof.lock() {
-                            if let Some(ref cb) = *cb_opt {
-                                cb();
+                    if !is_stopped && local_stats.eof_reached {
+                        // Drop the mutex guard before invoking the EOF callback to avoid deadlocks.
+                        let cb_opt = thread_on_eof.lock().ok().and_then(|g| g.as_ref().map(|_| ()));
+                        if cb_opt.is_some() {
+                            if let Ok(mut guard) = thread_on_eof.lock() {
+                                if let Some(cb) = guard.take() {
+                                    drop(guard);
+                                    cb();
+                                    if let Ok(mut restore) = thread_on_eof.lock() {
+                                        if restore.is_none() {
+                                            *restore = Some(cb);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -885,7 +900,7 @@ impl Player {
             }
         });
 
-        let render_context = Arc::new(Mutex::new(None));
+        let render_context = Mutex::new(None);
         let update_callback_ctx = Mutex::new(None);
 
         Ok(Self {
@@ -898,6 +913,8 @@ impl Player {
             is_running,
             audio_bus,
             audio_filter_state: Mutex::new(AudioFilterState::default()),
+            video_filter_slots: Mutex::new(std::collections::BTreeMap::new()),
+            glsl_shader_slots: Mutex::new(std::collections::BTreeMap::new()),
             on_eof,
             manually_stopped,
             load_error,
@@ -1134,7 +1151,16 @@ impl Player {
     }
 
     pub fn command(&self, args: &[&str]) {
-        let c_strings: Vec<CString> = args.iter().filter_map(|&s| CString::new(s).ok()).collect();
+        let mut c_strings = Vec::with_capacity(args.len());
+        for &s in args {
+            match CString::new(s) {
+                Ok(cs) => c_strings.push(cs),
+                Err(_) => {
+                    crate::log_step(&format!("Player::command rejected argument containing NUL byte in cmd={:?}", args.first()));
+                    return;
+                }
+            }
+        }
         let mut pointers: Vec<*const std::ffi::c_char> = c_strings.iter().map(|s| s.as_ptr()).collect();
         pointers.push(std::ptr::null());
 
@@ -1157,6 +1183,9 @@ impl Player {
         }
         self.set_property_string("video-align-x", "0");
         self.set_property_string("video-align-y", "0");
+        if let Ok(mut lock) = VIDEO_ALIGN_Y_CACHE.lock() {
+            lock.clear();
+        }
         let path_or_url = normalize_media_path(path_or_url);
         let path_or_url = path_or_url.as_str();
         let is_web_url = path_or_url.starts_with("http://") || path_or_url.starts_with("https://");
@@ -1221,12 +1250,23 @@ impl Player {
 
         unsafe extern "C" fn on_mpv_update(ctx: *mut c_void) {
             if !ctx.is_null() {
-                let egui_ctx = unsafe { &*(ctx as *const eframe::egui::Context) };
-                egui_ctx.request_repaint();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let egui_ctx = unsafe { &*(ctx as *const eframe::egui::Context) };
+                    egui_ctx.request_repaint();
+                }));
             }
         }
 
         let boxed_ctx = Box::into_raw(Box::new(egui_ctx));
+        {
+            let mut cb_guard = self.update_callback_ctx.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old_ptr) = cb_guard.take() {
+                unsafe {
+                    drop(Box::from_raw(old_ptr.0 as *mut eframe::egui::Context));
+                }
+            }
+            *cb_guard = Some(RenderCtxPtr(boxed_ctx as *mut c_void));
+        }
         unsafe {
             (self.ffi.mpv_render_context_set_update_callback)(
                 render_ctx,
@@ -1235,18 +1275,33 @@ impl Player {
             );
         }
 
-        if let Ok(mut cb_guard) = self.update_callback_ctx.lock() {
-            if let Some(old_ptr) = cb_guard.take() {
-                unsafe {
-                    drop(Box::from_raw(old_ptr as *mut eframe::egui::Context));
-                }
-            }
-            *cb_guard = Some(boxed_ctx as *mut c_void);
-        }
-
-        *guard = Some(render_ctx);
+        *guard = Some(RenderCtxPtr(render_ctx));
         crate::log_step("mpv_render_context initialized successfully");
         Ok(())
+    }
+
+    /// Tear down `mpv_render_context` while an OpenGL context is current.
+    /// Safe to call multiple times and recovers from poisoned mutexes to prevent UAF.
+    pub fn destroy_render_context(&self) {
+        let mut guard = self.render_context.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(render_ctx) = guard.take() {
+            unsafe {
+                (self.ffi.mpv_render_context_set_update_callback)(
+                    render_ctx.0,
+                    None,
+                    std::ptr::null_mut(),
+                );
+                (self.ffi.mpv_render_context_free)(render_ctx.0);
+            }
+        }
+        // Only free the callback context after mpv_render_context_free returns so libmpv
+        // cannot invoke on_mpv_update on a dangling pointer.
+        let mut cb_guard = self.update_callback_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cb_ptr) = cb_guard.take() {
+            unsafe {
+                drop(Box::from_raw(cb_ptr.0 as *mut eframe::egui::Context));
+            }
+        }
     }
 
     pub fn has_render_context(&self) -> bool {
@@ -1272,8 +1327,8 @@ impl Player {
             return false;
         }
         if let Ok(guard) = self.render_context.lock() {
-            if let Some(render_ctx) = *guard {
-                let flags = unsafe { (self.ffi.mpv_render_context_update)(render_ctx) };
+            if let Some(ref render_ctx) = *guard {
+                let flags = unsafe { (self.ffi.mpv_render_context_update)(render_ctx.0) };
                 let has_new_frame = (flags & 1) != 0;
                 if !has_new_frame && !force {
                     return false;
@@ -1300,12 +1355,12 @@ impl Player {
                     },
                 ];
                 unsafe {
-                    let rc = (self.ffi.mpv_render_context_render)(render_ctx, params.as_mut_ptr());
+                    let rc = (self.ffi.mpv_render_context_render)(render_ctx.0, params.as_mut_ptr());
                     if rc < 0 {
                         crate::log_step(&format!("mpv_render_context_render error: {}", rc));
                     }
                     if has_new_frame || force {
-                        (self.ffi.mpv_render_context_report_swap)(render_ctx);
+                        (self.ffi.mpv_render_context_report_swap)(render_ctx.0);
                     }
                 }
                 return has_new_frame;
@@ -1334,8 +1389,8 @@ impl Player {
 
     pub fn check_update_flags(&self) -> u64 {
         if let Ok(guard) = self.render_context.lock() {
-            if let Some(render_ctx) = *guard {
-                return unsafe { (self.ffi.mpv_render_context_update)(render_ctx) };
+            if let Some(ref render_ctx) = *guard {
+                return unsafe { (self.ffi.mpv_render_context_update)(render_ctx.0) };
             }
         }
         0
@@ -1343,9 +1398,9 @@ impl Player {
 
     pub fn report_swap(&self) {
         if let Ok(guard) = self.render_context.lock() {
-            if let Some(render_ctx) = *guard {
+            if let Some(ref render_ctx) = *guard {
                 unsafe {
-                    (self.ffi.mpv_render_context_report_swap)(render_ctx);
+                    (self.ffi.mpv_render_context_report_swap)(render_ctx.0);
                 }
             }
         }
@@ -1361,11 +1416,8 @@ impl Player {
     }
 
     pub fn toggle_pause(&self) {
-        let is_paused = self.stats.lock().unwrap_or_else(|e| e.into_inner()).is_paused;
-        if is_paused {
-            self.manually_stopped.store(false, Ordering::SeqCst);
-        }
-        self.set_property_bool("pause", !is_paused);
+        self.manually_stopped.store(false, Ordering::SeqCst);
+        self.command(&["cycle", "pause"]);
     }
 
     pub fn stop(&self) {
@@ -1518,8 +1570,7 @@ impl Player {
     }
 
     pub fn set_video_align_y(&self, align: &str) {
-        static CURRENT_ALIGN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-        if let Ok(mut lock) = CURRENT_ALIGN.lock() {
+        if let Ok(mut lock) = VIDEO_ALIGN_Y_CACHE.lock() {
             if *lock == align {
                 return;
             }
@@ -1606,12 +1657,17 @@ impl Player {
     }
 
     pub fn set_rotation(&self, degrees: i32) {
-        let deg_str = format!("{}", degrees % 360);
+        let deg_str = format!("{}", degrees.rem_euclid(360));
         self.set_property_string("video-rotate", &deg_str);
     }
 
     pub fn set_zoom(&self, zoom: f64) {
-        self.set_property_double("video-zoom", (zoom - 1.0).clamp(-1.0, 3.0));
+        let log_zoom = if zoom.is_finite() && zoom > 0.05 {
+            zoom.log2().clamp(-2.0, 3.0)
+        } else {
+            0.0
+        };
+        self.set_property_double("video-zoom", log_zoom);
     }
 
     pub fn set_panscan(&self, panscan: f64) {
@@ -1636,13 +1692,46 @@ impl Player {
         self.set_rotation(config.rotation as i32);
         self.set_zoom(config.zoom);
         self.set_panscan(config.pan_scan);
-        self.set_deinterlace(config.deinterlace != super::video_effects::DeinterlaceMode::Off);
+        // VideoEffectsConfig::build_video_filter_string() already emits the
+        // deinterlace filter (yadif/w3fdif/bwdif); keeping mpv's `deinterlace`
+        // flag on would double-deinterlace the frame.
+        self.set_deinterlace(false);
         let vf_str = config.build_video_filter_string();
-        self.set_property_string("vf", &vf_str);
+        self.set_named_video_filter("effects", &vf_str);
+    }
+
+    pub fn set_named_video_filter(&self, slot: &str, vf: &str) {
+        let combined = if let Ok(mut slots) = self.video_filter_slots.lock() {
+            let trimmed = vf.trim();
+            if trimmed.is_empty() {
+                slots.remove(slot);
+            } else {
+                slots.insert(slot.to_string(), trimmed.to_string());
+            }
+            slots.values().cloned().collect::<Vec<_>>().join(",")
+        } else {
+            vf.trim().to_string()
+        };
+        self.set_property_string("vf", &combined);
     }
 
     pub fn set_video_filter(&self, vf: &str) {
-        self.set_property_string("vf", vf);
+        self.set_named_video_filter("effects", vf);
+    }
+
+    pub fn set_named_audio_filter(&self, slot: &str, af: &str) {
+        let full_af = if let Ok(mut state) = self.audio_filter_state.lock() {
+            let trimmed = af.trim();
+            if trimmed.is_empty() {
+                state.extra_filters.remove(slot);
+            } else {
+                state.extra_filters.insert(slot.to_string(), trimmed.to_string());
+            }
+            state.build_filter_string()
+        } else {
+            self.build_full_af_string(af)
+        };
+        self.set_property_string("af", &full_af);
     }
 
     pub fn build_full_af_string(&self, custom_filters: &str) -> String {
@@ -1676,9 +1765,12 @@ impl Player {
             state.voice_enhance = config.voice_enhance;
             state.vocal_remover = config.vocal_remover;
             state.pitch_semitones = config.pitch_semitones;
+            state.stereo_widen = config.stereo_widen;
+            state.resample_rate = config.resample_rate;
             let full_af = state.build_filter_string();
             self.set_property_string("af", &full_af);
         }
+        self.set_replaygain(&config.replaygain_mode, config.replaygain_preamp);
         self.set_audio_delay(config.audio_delay);
     }
 
@@ -1749,14 +1841,15 @@ impl Player {
     }
 
     pub fn set_3d_mode(&self, mode: &str) {
-        match mode {
-            "sbs_to_2d" => self.set_property_string("vf", "stereo3d=sbs2l:ml"),
-            "tab_to_2d" => self.set_property_string("vf", "stereo3d=tbl:ml"),
-            "sbs_to_anaglyph" => self.set_property_string("vf", "stereo3d=sbs2l:arcc"),
-            "tab_to_anaglyph" => self.set_property_string("vf", "stereo3d=tbl:arcc"),
-            "sbs_to_amber_blue" => self.set_property_string("vf", "stereo3d=sbs2l:aycg"),
-            _ => self.set_property_string("vf", ""),
-        }
+        let vf = match mode {
+            "sbs_to_2d" => "stereo3d=sbs2l:ml",
+            "tab_to_2d" => "stereo3d=tbl:ml",
+            "sbs_to_anaglyph" => "stereo3d=sbs2l:arcc",
+            "tab_to_anaglyph" => "stereo3d=tbl:arcc",
+            "sbs_to_amber_blue" => "stereo3d=sbs2l:aybc",
+            _ => "",
+        };
+        self.set_named_video_filter("stereo3d", vf);
     }
 
     pub fn start_stream_recording(&self, file_path: &str) {
@@ -1848,32 +1941,42 @@ impl Player {
 
         let is_hw = stats.hwdec_current != "no" && !stats.hwdec_current.is_empty();
 
-        // Dynamically detect GPU adapter name
+        // Dynamically detect GPU adapter name (cached once so UI never spawns lspci every frame)
         let gpu_name: String = {
-            #[allow(unused_mut)]
-            let mut name = String::new();
             #[cfg(target_os = "linux")]
             {
-                if let Ok(output) = std::process::Command::new("lspci").output() {
-                    let lspci_str = String::from_utf8_lossy(&output.stdout);
-                    for line in lspci_str.lines() {
-                        if line.contains("VGA compatible controller") || line.contains("3D controller") || line.contains("Display controller") {
-                            if let Some(part) = line.split(':').nth(2) {
-                                name = part.trim().to_string();
-                                // Strip "(rev XX)" suffix for cleaner display
-                                if let Some(rev_pos) = name.find("(rev") {
-                                    name = name[..rev_pos].trim().to_string();
+                static GPU_NAME_CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                GPU_NAME_CACHE
+                    .get_or_init(|| {
+                        let mut name = String::new();
+                        if let Ok(output) = std::process::Command::new("lspci").output() {
+                            let lspci_str = String::from_utf8_lossy(&output.stdout);
+                            for line in lspci_str.lines() {
+                                if line.contains("VGA compatible controller")
+                                    || line.contains("3D controller")
+                                    || line.contains("Display controller")
+                                {
+                                    if let Some(part) = line.splitn(3, ':').nth(2) {
+                                        name = part.trim().to_string();
+                                        if let Some(rev_pos) = name.find("(rev") {
+                                            name = name[..rev_pos].trim().to_string();
+                                        }
+                                        break;
+                                    }
                                 }
-                                break;
                             }
                         }
-                    }
-                }
+                        if name.is_empty() {
+                            "Hardware Video Adapter".to_string()
+                        } else {
+                            name
+                        }
+                    })
+                    .clone()
             }
-            if name.is_empty() {
+            #[cfg(not(target_os = "linux"))]
+            {
                 "Hardware Video Adapter".to_string()
-            } else {
-                name
             }
         };
 
@@ -2098,7 +2201,8 @@ impl Player {
     }
 
     pub fn load_external_subtitle(&self, path: &str) {
-        self.command(&["sub-add", path, "select"]);
+        let normalized = normalize_media_path(path);
+        self.command(&["sub-add", &normalized, "select"]);
     }
 
     pub fn load_external_audio(&self, path: &str) {
@@ -2204,8 +2308,26 @@ impl Player {
         self.command(&["add", "chapter", if forward { "1" } else { "-1" }]);
     }
 
+    fn sync_glsl_shaders(&self) {
+        let combined: Vec<String> = if let Ok(slots) = self.glsl_shader_slots.lock() {
+            slots.values().flat_map(|v| v.iter().cloned()).collect()
+        } else {
+            Vec::new()
+        };
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        self.set_property_string("glsl-shaders", &combined.join(sep));
+    }
+
     pub fn apply_custom_glsl_shader(&self, shader_path: &str) {
-        self.set_property_string("glsl-shaders", shader_path);
+        if let Ok(mut slots) = self.glsl_shader_slots.lock() {
+            let trimmed = shader_path.trim();
+            if trimmed.is_empty() {
+                slots.remove("studio");
+            } else {
+                slots.insert("studio".to_string(), vec![trimmed.to_string()]);
+            }
+        }
+        self.sync_glsl_shaders();
     }
 
     pub fn apply_shaders(&self, config: &super::shaders::ShaderConfig) {
@@ -2214,29 +2336,37 @@ impl Player {
         self.set_property_string("dscale", config.dscale.to_mpv_str());
 
         // Anime4K / CAS Shaders
-        let mut shaders = Vec::new();
+        let mut shaders: Vec<String> = Vec::new();
         match config.anime4k {
             super::shaders::Anime4kPreset::ModeA => {
-                shaders.push("~~/shaders/Anime4K_Restore_CNN_M.glsl");
-                shaders.push("~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl");
+                shaders.push("~~/shaders/Anime4K_Restore_CNN_M.glsl".to_string());
+                shaders.push("~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl".to_string());
             }
             super::shaders::Anime4kPreset::ModeB => {
-                shaders.push("~~/shaders/Anime4K_Restore_CNN_Soft_M.glsl");
-                shaders.push("~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl");
+                shaders.push("~~/shaders/Anime4K_Restore_CNN_Soft_M.glsl".to_string());
+                shaders.push("~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl".to_string());
             }
             super::shaders::Anime4kPreset::ModeC => {
-                shaders.push("~~/shaders/Anime4K_Upscale_Denoise_CNN_x2_M.glsl");
+                shaders.push("~~/shaders/Anime4K_Upscale_Denoise_CNN_x2_M.glsl".to_string());
             }
             super::shaders::Anime4kPreset::Off => {}
         }
         for custom in &config.custom_glsl {
-            shaders.push(custom.as_str());
+            shaders.push(custom.clone());
         }
 
-        if !shaders.is_empty() {
-            self.set_property_string("glsl-shaders", &shaders.join(";"));
+        if let Ok(mut slots) = self.glsl_shader_slots.lock() {
+            if shaders.is_empty() {
+                slots.remove("config");
+            } else {
+                slots.insert("config".to_string(), shaders);
+            }
+        }
+        self.sync_glsl_shaders();
+        if config.cas_sharpen {
+            self.set_named_video_filter("cas_sharpen", "cas=strength=0.45");
         } else {
-            self.set_property_string("glsl-shaders", "");
+            self.set_named_video_filter("cas_sharpen", "");
         }
     }
 
@@ -2507,7 +2637,8 @@ impl Player {
     }
 
     pub fn load_secondary_subtitle(&self, path: &str) {
-        self.command(&["sub-add", path, "auto"]);
+        let normalized = normalize_media_path(path);
+        self.command(&["sub-add", &normalized, "auto"]);
     }
 
     pub fn set_video_pan_x(&self, pan_x: f64) {
@@ -2573,11 +2704,17 @@ impl Player {
         // and used to be reported as track 1 - which made the app remember
         // (and later re-enable) a subtitle track the user had switched off.
         let sid_value = match get_str("sid").as_deref() {
-            Some("no") | Some("off") | Some("none") => 0,
-            Some(s) => s.parse::<i64>().unwrap_or(1),
-            None => get_int("sid").unwrap_or(1),
+            Some("no") | Some("off") | Some("none") | Some("auto") => 0,
+            Some(s) => s.parse::<i64>().unwrap_or(0),
+            None => get_int("sid").unwrap_or(0),
         };
-        stats.selected_audio_track = get_int("aid").unwrap_or(1);
+        let aid_value = match get_str("aid").as_deref() {
+            Some("no") | Some("off") | Some("none") => 0,
+            Some("auto") => get_int("aid").unwrap_or(0),
+            Some(s) => s.parse::<i64>().unwrap_or(0),
+            None => get_int("aid").unwrap_or(0),
+        };
+        stats.selected_audio_track = aid_value;
         stats.selected_subtitle_track = sid_value;
 
         let mut audio_tracks = Vec::new();
@@ -2594,6 +2731,8 @@ impl Player {
             let codec = get_str(&format!("track-list/{}/codec", i)).unwrap_or_default();
             let is_default = get_bool(&format!("track-list/{}/default", i)).unwrap_or(false);
             let is_selected = get_bool(&format!("track-list/{}/selected", i)).unwrap_or(false);
+            let is_external = get_bool(&format!("track-list/{}/external", i)).unwrap_or(false);
+            let external_filename = get_str(&format!("track-list/{}/external-filename", i)).unwrap_or_default();
 
             // Count video tracks so known_track_count accounts for video + audio + subtitles
             if track_type == "video" {
@@ -2629,11 +2768,15 @@ impl Player {
                     element_count: 0,
                     is_default,
                     is_selected,
+                    is_external,
+                    external_filename,
                 });
                 continue;
             }
 
-            // Otherwise track_type == "audio"
+            if track_type != "audio" {
+                continue;
+            }
             audio_stream_counter += 1;
             let channels_str = get_str(&format!("track-list/{}/demux-channels", i))
                 .or_else(|| get_str(&format!("track-list/{}/audio-channels", i)))
@@ -2904,6 +3047,8 @@ impl Player {
                 element_count,
                 is_default,
                 is_selected,
+                is_external,
+                external_filename,
             });
         }
 
@@ -3201,11 +3346,15 @@ impl Player {
                         .unwrap_or(0.0)
                 };
                 // Fast in-memory track selection update (zero FFI overhead)
-                let aid = get_int("aid").unwrap_or(1);
+                let aid = match get_str("aid").as_deref() {
+                    Some("no") | Some("off") | Some("none") | Some("auto") => 0,
+                    Some(s) => s.parse::<i64>().unwrap_or(0),
+                    None => get_int("aid").unwrap_or(0),
+                };
                 let sid = match get_str("sid").as_deref() {
-                    Some("no") | Some("off") | Some("none") => 0,
-                    Some(s) => s.parse::<i64>().unwrap_or(1),
-                    None => get_int("sid").unwrap_or(1),
+                    Some("no") | Some("off") | Some("none") | Some("auto") => 0,
+                    Some(s) => s.parse::<i64>().unwrap_or(0),
+                    None => get_int("sid").unwrap_or(0),
                 };
                 let sec_sid = get_int("secondary-sid").unwrap_or(0);
                 if stats.selected_audio_track != aid {
@@ -3620,9 +3769,16 @@ impl Player {
             stats.subtitle_delay = d;
         }
 
-        // Atomically publish updated snapshot to shared Mutex in < 1 microsecond
+        // Atomically publish updated snapshot while preserving UI-thread presentation metrics.
         if let Ok(mut lock) = stats_arc.lock() {
-            *lock = stats.clone();
+            let jitter = lock.present_jitter_ms;
+            let drops = lock.present_drop_count;
+            let actual_fps = lock.actual_present_fps;
+            let mut next = stats.clone();
+            next.present_jitter_ms = jitter;
+            next.present_drop_count = drops;
+            next.actual_present_fps = actual_fps;
+            *lock = next;
         }
     }
 }
@@ -3633,21 +3789,7 @@ impl Drop for Player {
         if let Some(handle) = self.thread_handle.take() {
             let _ = handle.join();
         }
-        if let Ok(mut guard) = self.render_context.lock() {
-            if let Some(render_ctx) = guard.take() {
-                unsafe {
-                    (self.ffi.mpv_render_context_set_update_callback)(render_ctx, None, std::ptr::null_mut());
-                    (self.ffi.mpv_render_context_free)(render_ctx);
-                }
-            }
-        }
-        if let Ok(mut cb_guard) = self.update_callback_ctx.lock() {
-            if let Some(cb_ptr) = cb_guard.take() {
-                unsafe {
-                    drop(Box::from_raw(cb_ptr as *mut eframe::egui::Context));
-                }
-            }
-        }
+        self.destroy_render_context();
         unsafe {
             (self.ffi.mpv_terminate_destroy)(self.ctx);
         }

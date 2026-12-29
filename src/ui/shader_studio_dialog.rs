@@ -107,7 +107,7 @@ vec4 hook() {
                     ui.horizontal(|ui| {
                         if ui.add(egui::Button::new(RichText::new("⚡ Compile & Apply to Video").color(Color32::WHITE)).fill(Color32::from_rgb(80, 40, 170))).clicked() {
                             let tmp_dir = std::env::temp_dir();
-                            let shader_file = tmp_dir.join("vortex_custom_shader.hook");
+                            let shader_file = tmp_dir.join(format!("vortex_custom_shader_{}.hook", std::process::id()));
                             if fs::write(&shader_file, &self.shader_code).is_ok() {
                                 player.apply_custom_glsl_shader(&shader_file.to_string_lossy());
                                 self.status = "Shader compiled & active in video pipeline!".to_string();

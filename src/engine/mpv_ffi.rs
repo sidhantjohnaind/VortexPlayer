@@ -176,18 +176,43 @@ impl MpvFfi {
             PathBuf::from("libmpv.so.2"),
             PathBuf::from("libmpv.so.1"),
             PathBuf::from("libmpv.so"),
+            // Debian / Ubuntu x86_64
             PathBuf::from("/lib/x86_64-linux-gnu/libmpv.so.2"),
             PathBuf::from("/lib/x86_64-linux-gnu/libmpv.so.1"),
             PathBuf::from("/lib/x86_64-linux-gnu/libmpv.so"),
             PathBuf::from("/usr/lib/x86_64-linux-gnu/libmpv.so.2"),
             PathBuf::from("/usr/lib/x86_64-linux-gnu/libmpv.so.1"),
             PathBuf::from("/usr/lib/x86_64-linux-gnu/libmpv.so"),
+            // Fedora / RHEL / Rocky / Alma / openSUSE
+            PathBuf::from("/usr/lib64/libmpv.so.2"),
+            PathBuf::from("/usr/lib64/libmpv.so.1"),
+            PathBuf::from("/usr/lib64/libmpv.so"),
+            PathBuf::from("/lib64/libmpv.so.2"),
+            PathBuf::from("/lib64/libmpv.so.1"),
+            // Debian / Ubuntu multiarch (ARM64, ARMv7, RISC-V)
+            PathBuf::from("/usr/lib/aarch64-linux-gnu/libmpv.so.2"),
+            PathBuf::from("/usr/lib/aarch64-linux-gnu/libmpv.so.1"),
+            PathBuf::from("/lib/aarch64-linux-gnu/libmpv.so.2"),
+            PathBuf::from("/usr/lib/arm-linux-gnueabihf/libmpv.so.2"),
+            PathBuf::from("/usr/lib/arm-linux-gnueabihf/libmpv.so.1"),
+            PathBuf::from("/usr/lib/riscv64-linux-gnu/libmpv.so.2"),
+            PathBuf::from("/usr/lib/riscv64-linux-gnu/libmpv.so.1"),
+            // Arch / Void / Alpine / Gentoo / generic
             PathBuf::from("/usr/lib/libmpv.so.2"),
             PathBuf::from("/usr/lib/libmpv.so.1"),
             PathBuf::from("/usr/lib/libmpv.so"),
             PathBuf::from("/lib/libmpv.so.2"),
             PathBuf::from("/lib/libmpv.so"),
+            PathBuf::from("/usr/local/lib64/libmpv.so.2"),
+            PathBuf::from("/usr/local/lib/libmpv.so.2"),
             PathBuf::from("/usr/local/lib/libmpv.so"),
+            // Flatpak bundle
+            PathBuf::from("/app/lib/libmpv.so.2"),
+            PathBuf::from("/app/lib/libmpv.so.1"),
+            PathBuf::from("/app/lib/libmpv.so"),
+            // NixOS
+            PathBuf::from("/run/current-system/sw/lib/libmpv.so.2"),
+            PathBuf::from("/run/current-system/sw/lib/libmpv.so"),
         ];
 
         #[cfg(target_os = "macos")]
@@ -198,7 +223,12 @@ impl MpvFfi {
             PathBuf::from("/opt/homebrew/lib/libmpv.dylib"),
             PathBuf::from("/usr/local/lib/libmpv.2.dylib"),
             PathBuf::from("/usr/local/lib/libmpv.dylib"),
+            PathBuf::from("/opt/local/lib/libmpv.2.dylib"),
+            PathBuf::from("/opt/local/lib/libmpv.dylib"),
         ];
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+        let search_paths: Vec<PathBuf> = Vec::new();
 
         // Check relative to current exe
         if let Ok(exe_path) = std::env::current_exe() {
@@ -356,6 +386,9 @@ impl MpvFfi {
 
 #[cfg(windows)]
 pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    if name.is_null() {
+        return std::ptr::null_mut();
+    }
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
     type FnwglGetProcAddress = unsafe extern "system" fn(*const c_char) -> *mut c_void;
     static mut WGL_GET_PROC: Option<FnwglGetProcAddress> = None;
@@ -394,104 +427,15 @@ pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_
     use std::ffi::CStr;
     use std::sync::OnceLock;
 
-    type FnGetProc = unsafe extern "C" fn(*const c_char) -> *mut c_void;
-
-    struct GlLookups {
-        egl_get_proc: Option<FnGetProc>,
-        glx_get_proc: Option<FnGetProc>,
-        lib_gl: Option<libloading::Library>,
-        lib_opengl: Option<libloading::Library>,
-        lib_egl: Option<libloading::Library>,
-    }
-
-    // Keep libraries alive for the lifetime of the process
-    static LOOKUPS: OnceLock<GlLookups> = OnceLock::new();
-    let l = LOOKUPS.get_or_init(|| unsafe {
-        let lib_egl = libloading::Library::new("libEGL.so.1")
-            .or_else(|_| libloading::Library::new("libEGL.so"))
-            .ok();
-        let egl_get_proc = lib_egl
-            .as_ref()
-            .and_then(|lib| lib.get::<FnGetProc>(b"eglGetProcAddress\0").ok())
-            .map(|s| *s);
-
-        let lib_gl = libloading::Library::new("libGL.so.1")
-            .or_else(|_| libloading::Library::new("libGL.so"))
-            .ok();
-        let glx_get_proc = lib_gl
-            .as_ref()
-            .and_then(|lib| {
-                lib.get::<FnGetProc>(b"glXGetProcAddressARB\0")
-                    .or_else(|_| lib.get::<FnGetProc>(b"glXGetProcAddress\0"))
-                    .ok()
-            })
-            .map(|s| *s);
-
-        let lib_opengl = libloading::Library::new("libOpenGL.so.0")
-            .or_else(|_| libloading::Library::new("libOpenGL.so"))
-            .ok();
-
-        GlLookups {
-            egl_get_proc,
-            glx_get_proc,
-            lib_gl,
-            lib_opengl,
-            lib_egl,
-        }
-    });
-
     if name.is_null() {
         return std::ptr::null_mut();
     }
 
     let name_bytes = unsafe { CStr::from_ptr(name).to_bytes_with_nul() };
 
-    if let Some(egl_fn) = l.egl_get_proc {
-        let p = unsafe { egl_fn(name) };
-        if !p.is_null() {
-            return p;
-        }
-    }
-
-    if let Some(glx_fn) = l.glx_get_proc {
-        let p = unsafe { glx_fn(name) };
-        if !p.is_null() {
-            return p;
-        }
-    }
-
-    if let Some(ref lib) = l.lib_gl {
-        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
-            let p = *sym;
-            if !p.is_null() {
-                return p;
-            }
-        }
-    }
-
-    if let Some(ref lib) = l.lib_opengl {
-        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
-            let p = *sym;
-            if !p.is_null() {
-                return p;
-            }
-        }
-    }
-
-    if let Some(ref lib) = l.lib_egl {
-        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
-            let p = *sym;
-            if !p.is_null() {
-                return p;
-            }
-        }
-    }
-
-    // macOS: OpenGL entry points live in the OpenGL framework, not in EGL/GLX.
+    // macOS: OpenGL entry points live in OpenGL.framework, not in EGL/GLX.
     #[cfg(target_os = "macos")]
     {
-        use std::sync::OnceLock;
-
         static GL_FRAMEWORK: OnceLock<Option<libloading::Library>> = OnceLock::new();
         let framework = GL_FRAMEWORK.get_or_init(|| unsafe {
             libloading::Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").ok()
@@ -516,6 +460,100 @@ pub unsafe extern "C" fn get_proc_address_mpv(_ctx: *mut c_void, name: *const c_
 
     #[cfg(not(target_os = "macos"))]
     {
+        type FnGetProc = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+
+        struct GlLookups {
+            egl_get_proc: Option<FnGetProc>,
+            glx_get_proc: Option<FnGetProc>,
+            lib_gl: Option<libloading::Library>,
+            lib_opengl: Option<libloading::Library>,
+            lib_gles: Option<libloading::Library>,
+            lib_egl: Option<libloading::Library>,
+        }
+
+        // Keep libraries alive for the lifetime of the process
+        static LOOKUPS: OnceLock<GlLookups> = OnceLock::new();
+        let l = LOOKUPS.get_or_init(|| unsafe {
+            let lib_egl = libloading::Library::new("libEGL.so.1")
+                .or_else(|_| libloading::Library::new("libEGL.so"))
+                .ok();
+            let egl_get_proc = lib_egl
+                .as_ref()
+                .and_then(|lib| lib.get::<FnGetProc>(b"eglGetProcAddress\0").ok())
+                .map(|s| *s);
+
+            let lib_gl = libloading::Library::new("libGL.so.1")
+                .or_else(|_| libloading::Library::new("libGL.so"))
+                .ok();
+            let glx_get_proc = lib_gl
+                .as_ref()
+                .and_then(|lib| {
+                    lib.get::<FnGetProc>(b"glXGetProcAddressARB\0")
+                        .or_else(|_| lib.get::<FnGetProc>(b"glXGetProcAddress\0"))
+                        .ok()
+                })
+                .map(|s| *s);
+
+            let lib_opengl = libloading::Library::new("libOpenGL.so.0")
+                .or_else(|_| libloading::Library::new("libOpenGL.so"))
+                .ok();
+
+            let lib_gles = libloading::Library::new("libGLESv2.so.2")
+                .or_else(|_| libloading::Library::new("libGLESv2.so"))
+                .ok();
+
+            GlLookups {
+                egl_get_proc,
+                glx_get_proc,
+                lib_gl,
+                lib_opengl,
+                lib_gles,
+                lib_egl,
+            }
+        });
+
+        let prefer_glx = std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && std::env::var_os("WINIT_UNIX_BACKEND").is_none_or(|b| b == "x11");
+
+        if prefer_glx {
+            if let Some(glx_fn) = l.glx_get_proc {
+                let p = unsafe { glx_fn(name) };
+                if !p.is_null() {
+                    return p;
+                }
+            }
+            if let Some(egl_fn) = l.egl_get_proc {
+                let p = unsafe { egl_fn(name) };
+                if !p.is_null() {
+                    return p;
+                }
+            }
+        } else {
+            if let Some(egl_fn) = l.egl_get_proc {
+                let p = unsafe { egl_fn(name) };
+                if !p.is_null() {
+                    return p;
+                }
+            }
+            if let Some(glx_fn) = l.glx_get_proc {
+                let p = unsafe { glx_fn(name) };
+                if !p.is_null() {
+                    return p;
+                }
+            }
+        }
+
+        for maybe_lib in [&l.lib_gl, &l.lib_opengl, &l.lib_gles, &l.lib_egl] {
+            if let Some(lib) = maybe_lib {
+                if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name_bytes) } {
+                    let p = *sym;
+                    if !p.is_null() {
+                        return p;
+                    }
+                }
+            }
+        }
+
         unsafe extern "C" {
             fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
         }

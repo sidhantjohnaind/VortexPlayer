@@ -48,20 +48,20 @@ impl MotionVectorInspectorDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || self.mode == VectorVisualizationMode::Off {
-            player.set_property_string("vf", "");
+            player.set_named_video_filter("motion_vectors", "");
         } else {
             match self.mode {
                 VectorVisualizationMode::ForwardPVector => {
-                    player.set_property_string("vf", "lavfi=[codecview=mv=pf]");
+                    player.set_named_video_filter("motion_vectors", "lavfi=[codecview=mv=pf]");
                 }
                 VectorVisualizationMode::BackwardBVector => {
-                    player.set_property_string("vf", "lavfi=[codecview=mv=bf]");
+                    player.set_named_video_filter("motion_vectors", "lavfi=[codecview=mv=bf]");
                 }
                 VectorVisualizationMode::AllMotionVectors => {
-                    player.set_property_string("vf", "lavfi=[codecview=mv=pf+bf+bb]");
+                    player.set_named_video_filter("motion_vectors", "lavfi=[codecview=mv=pf+bf+bb]");
                 }
                 VectorVisualizationMode::MacroblockQuantizationHeatmap => {
-                    player.set_property_string("vf", "lavfi=[codecview=qp=true]");
+                    player.set_named_video_filter("motion_vectors", "lavfi=[codecview=qp=true]");
                 }
                 _ => {}
             }

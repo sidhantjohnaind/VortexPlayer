@@ -457,7 +457,7 @@ fn test_parametric_eq_filter_generation() {
     let filter_str = config.build_audio_filter_string();
     assert!(filter_str.contains("volume=volume=3.5dB"));
     assert!(filter_str.contains("equalizer=f=1000.0:width_type=q:w=1.41:g=4.0"));
-    assert!(filter_str.contains("lowshelf=f=120.0:gain=-2.5:poles=2"));
+    assert!(filter_str.contains("lowshelf=f=120.0:gain=-2.5:width_type=q:w=0.71"));
     assert!(!filter_str.contains("highshelf")); // Disabled node excluded
 }
 

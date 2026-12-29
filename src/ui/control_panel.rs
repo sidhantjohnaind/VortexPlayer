@@ -94,10 +94,7 @@ impl ControlPanel {
             self.drag_offset = None;
             return None;
         }
-        let mut close_requested = false;
-        let mut drag_delta = Vec2::ZERO;
-
-        crate::ui::native_window::show_native_window(
+        let win_rect = crate::ui::native_window::show_native_window(
             ctx,
             "vortex_control_panel_window",
             "Vortex Control Panel",
@@ -106,26 +103,6 @@ impl ControlPanel {
             is_open,
             |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 9.0);
-
-                // ── 0. Custom Sleek Titlebar (Draggable) ─────────────────────
-                let title_resp = ui.horizontal(|ui| {
-                    ui.label(RichText::new("Vortex Control Panel").size(13.0).strong().color(Color32::WHITE));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close_btn = ui.add(
-                            egui::Button::new(RichText::new("✕").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_secondary))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                        );
-                        if close_btn.clicked() {
-                            close_requested = true;
-                        }
-                    });
-                });
-
-                let drag_interact = ui.interact(title_resp.response.rect, ui.id().with("cp_title_bar_drag"), egui::Sense::drag());
-                if drag_interact.dragged() {
-                    drag_delta = drag_interact.drag_delta();
-                }
 
                 // ── 1. Modern Segmented Tab Bar ──────────────────────────────
                 egui::Frame::new()
@@ -203,6 +180,7 @@ impl ControlPanel {
                                         config.video_contrast = 100.0;
                                         config.video_saturation = 100.0;
                                         config.video_hue = 0.0;
+                                        config.video_gamma = 100.0;
                                         player.reset_video_colors();
                                         let _ = config.save();
                                     }
@@ -339,7 +317,11 @@ impl ControlPanel {
                                 ui.label(RichText::new("Sharpen:").size(11.5).color(crate::ui::theme::VortexTheme::current_skin().text_secondary));
                                 let slider = ui.add_sized([120.0, 20.0], egui::Slider::new(&mut config.video_sharpen, 0.0..=5.0));
                                 if slider.changed() {
-                                    player.set_property_string("vf", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                                    if config.video_sharpen > 0.01 {
+                                        player.set_named_video_filter("sharpen", &format!("unsharp=5:5:{:.2}:5:5:0.0", config.video_sharpen));
+                                    } else {
+                                        player.set_named_video_filter("sharpen", "");
+                                    }
                                     let _ = config.save();
                                 }
                             });
@@ -757,7 +739,7 @@ impl ControlPanel {
                                 ui.label(RichText::new("Subtitle Synchronization").strong().size(13.0).color(Color32::WHITE));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let mut sub_vis = stats.subtitles_visible;
-                                    if ui.checkbox(&mut sub_vis, RichText::new("Show Subtitles (Alt+H)").size(11.5)).changed() {
+                                    if ui.checkbox(&mut sub_vis, RichText::new("Show Subtitles (Ctrl+H)").size(11.5)).changed() {
                                         player.toggle_subtitles();
                                     }
                                 });
@@ -915,6 +897,11 @@ impl ControlPanel {
                                             player.set_subtitle_ass_override(&config.subtitle_ass_override);
                                             let _ = config.save();
                                         }
+                                        if ui.selectable_label(config.subtitle_ass_override == "yes", "Allow Font Overrides").clicked() {
+                                            config.subtitle_ass_override = "yes".to_string();
+                                            player.set_subtitle_ass_override(&config.subtitle_ass_override);
+                                            let _ = config.save();
+                                        }
                                         if ui.selectable_label(config.subtitle_ass_override == "force", "Force All Overrides").clicked() {
                                             config.subtitle_ass_override = "force".to_string();
                                             player.set_subtitle_ass_override(&config.subtitle_ass_override);
@@ -938,16 +925,6 @@ impl ControlPanel {
         },
         );
 
-        if drag_delta != Vec2::ZERO {
-            let cur = self.drag_offset.unwrap_or(Vec2::ZERO);
-            self.drag_offset = Some(cur + drag_delta);
-        }
-
-        if close_requested {
-            *is_open = false;
-            self.drag_offset = None;
-        }
-
-        None
+        win_rect
     }
 }

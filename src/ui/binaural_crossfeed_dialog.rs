@@ -52,20 +52,20 @@ impl BinauralCrossfeedDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active {
-            player.set_audio_filter("");
+            player.set_named_audio_filter("bs2b", "");
         } else {
             match self.preset {
                 CrossfeedPreset::BauerDefault => {
-                    player.set_audio_filter("bs2b=profile=default");
+                    player.set_named_audio_filter("bs2b", "bs2b=profile=default");
                 }
                 CrossfeedPreset::ChuMoy => {
-                    player.set_audio_filter("bs2b=profile=cmoy");
+                    player.set_named_audio_filter("bs2b", "bs2b=profile=cmoy");
                 }
                 CrossfeedPreset::JanMeier => {
-                    player.set_audio_filter("bs2b=profile=jmeier");
+                    player.set_named_audio_filter("bs2b", "bs2b=profile=jmeier");
                 }
                 CrossfeedPreset::Custom => {
-                    player.set_audio_filter(&format!("bs2b=fcut={}:feed={:.1}", self.cutoff_freq_hz, self.feed_level_db));
+                    player.set_named_audio_filter("bs2b", &format!("bs2b=fcut={}:feed={:.1}", self.cutoff_freq_hz, self.feed_level_db));
                 }
             }
         }

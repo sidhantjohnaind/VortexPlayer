@@ -11,6 +11,7 @@ pub struct ContactSheetDialog {
     pub include_header: bool,
     pub is_generating: bool,
     pub status_msg: String,
+    result_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
 }
 
 impl Default for ContactSheetDialog {
@@ -22,6 +23,7 @@ impl Default for ContactSheetDialog {
             include_header: true,
             is_generating: false,
             status_msg: String::new(),
+            result_rx: None,
         }
     }
 }
@@ -32,6 +34,31 @@ impl ContactSheetDialog {
     }
 
     pub fn render(&mut self, ctx: &egui::Context, stats: &crate::engine::MediaStats) {
+        if let Some(ref rx) = self.result_rx {
+            match rx.try_recv() {
+                Ok(Ok(msg)) => {
+                    self.is_generating = false;
+                    self.status_msg = msg;
+                    self.result_rx = None;
+                }
+                Ok(Err(err)) => {
+                    self.is_generating = false;
+                    self.status_msg = format!("Failed: {}", err);
+                    self.result_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.is_generating = false;
+                    self.status_msg = "Failed: background task stopped unexpectedly.".to_string();
+                    self.result_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    if self.is_generating {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                    }
+                }
+            }
+        }
+
         if !self.is_open {
             return;
         }
@@ -81,7 +108,8 @@ impl ContactSheetDialog {
                             let clean_name = std::path::Path::new(&stats.file_path)
                                 .file_stem()
                                 .and_then(|s| s.to_str())
-                                .unwrap_or("Storyboard");
+                                .unwrap_or("Storyboard")
+                                .to_string();
                             let out_file = out_dir.join(format!("{}_Storyboard_{}x{}.jpg", clean_name, self.columns, self.rows));
                             let out_path = out_file.to_string_lossy().to_string();
                             let in_path = stats.file_path.clone();
@@ -90,14 +118,30 @@ impl ContactSheetDialog {
                             let total = total_tiles as f64;
                             let dur = stats.duration;
                             let interval = (dur / total).max(0.5);
+                            let include_hdr = self.include_header;
+                            let vw = stats.video_width;
+                            let vh = stats.video_height;
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.result_rx = Some(rx);
+                            let ctx_clone = ctx.clone();
 
                             self.is_generating = true;
                             self.status_msg = format!("Generating {} tiles to {}", total_tiles, out_file.file_name().unwrap_or_default().to_string_lossy());
 
                             thread::spawn(move || {
-                                let vf = format!("fps=1/{:.2},scale=400:-1,tile={}x{}:padding=4:color=black", interval, cols, rows);
-                                let _ = crate::platform::silent_command("ffmpeg")
-                                    .args(&[
+                                let mut vf = format!("fps=1/{:.2},scale=400:-1,tile={}x{}:padding=4:color=black", interval, cols, rows);
+                                if include_hdr {
+                                    let safe_title = clean_name
+                                        .replace('\\', "\\\\")
+                                        .replace(':', "\\:")
+                                        .replace('\'', "\\'")
+                                        .replace('%', "\\%")
+                                        .replace(',', "\\,");
+                                    let hdr = format!("{}  |  {}x{}  |  {:.1}s", safe_title, vw, vh, dur);
+                                    vf.push_str(&format!(",pad=iw:ih+32:0:32:black,drawtext=text='{}':fontcolor=white:fontsize=16:x=12:y=8", hdr));
+                                }
+                                let res = crate::platform::silent_command("ffmpeg")
+                                    .args([
                                         "-i", &in_path,
                                         "-vf", &vf,
                                         "-frames:v", "1",
@@ -105,6 +149,13 @@ impl ContactSheetDialog {
                                         "-y", &out_path,
                                     ])
                                     .output();
+                                let msg = match res {
+                                    Ok(out) if out.status.success() => Ok(format!("Saved: {}", out_path)),
+                                    Ok(out) => Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("ffmpeg exited with error").to_string()),
+                                    Err(e) => Err(format!("Could not run ffmpeg: {}", e)),
+                                };
+                                let _ = tx.send(msg);
+                                ctx_clone.request_repaint();
                             });
                         } else {
                             self.status_msg = "Please open a video file first!".to_string();

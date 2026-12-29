@@ -125,17 +125,16 @@ pub fn detect_multipart_siblings(file_path: &Path) -> Vec<PathBuf> {
     let mut siblings = Vec::new();
     let file_stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
 
-    // Check for common multi-part markers
+    // Check for common multi-part markers and locate where the marker begins
     let markers = ["cd1", "part1", "pt1", "disc1", "disk1", "_1", "-1", ".1"];
-    let has_part1 = markers.iter().any(|&m| file_stem.contains(m));
+    let matched_pos = markers.iter().filter_map(|&m| file_stem.rfind(m)).max();
 
-    if has_part1 {
+    if let Some(pos) = matched_pos {
+        let common_prefix = &file_stem[..pos];
         let all_eps = scan_neighboring_episodes(file_path);
         for ep in all_eps {
             let ep_stem = ep.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-            // Check if it shares the common prefix
-            let prefix_len = file_stem.len().saturating_sub(4);
-            if prefix_len > 0 && ep_stem.starts_with(&file_stem[..prefix_len]) {
+            if !common_prefix.is_empty() && ep_stem.starts_with(common_prefix) {
                 siblings.push(ep);
             }
         }

@@ -79,7 +79,7 @@ pub fn fetch_skip_segments(
 
     // Tier 4: AniSkip (MAL ID)
     if let Some(mid) = mal_id {
-        let segs = query_aniskip(mid, episode);
+        let segs = query_aniskip(mid, episode, None);
         if !segs.is_empty() {
             return segs;
         }
@@ -97,11 +97,23 @@ pub fn fetch_skip_segments(
 }
 
 fn query_animeskip(show_name: &str, episode: u32) -> Vec<SkipSegment> {
-    let escaped = show_name.replace('"', "\\\"");
-    let query = format!(
-        r#"{{"query":"query {{ searchShows(search: \"{}\", limit: 1) {{ id name episodes(limit: 50) {{ number timestamps {{ at type {{ name }} }} }} }} }}"}}"#,
-        escaped
+    let mut gql_escaped = String::with_capacity(show_name.len());
+    for c in show_name.chars() {
+        match c {
+            '\\' => gql_escaped.push_str("\\\\"),
+            '"' => gql_escaped.push_str("\\\""),
+            '\n' => gql_escaped.push_str("\\n"),
+            '\r' => gql_escaped.push_str("\\r"),
+            '\t' => gql_escaped.push_str("\\t"),
+            c if c.is_control() => {}
+            _ => gql_escaped.push(c),
+        }
+    }
+    let gql = format!(
+        r#"query {{ searchShows(search: "{}", limit: 1) {{ id name episodes(limit: 50) {{ number timestamps {{ at type {{ name }} }} }} }} }}"#,
+        gql_escaped
     );
+    let query = serde_json::json!({ "query": gql }).to_string();
     let Ok((code, body)) = super::http_post_json(
         "https://api.anime-skip.com/graphql",
         &query,
@@ -236,11 +248,19 @@ fn query_introhater(api_key: &str, imdb_id: &str, season: u32, episode: u32) -> 
         .collect()
 }
 
-fn query_aniskip(mal_id: u32, episode: u32) -> Vec<SkipSegment> {
-    let url = format!(
-        "https://api.aniskip.com/v2/skip-times/{}/{}?types[]=op&types[]=ed&types[]=recap&episodeLength=1440",
-        mal_id, episode
-    );
+fn query_aniskip(mal_id: u32, episode: u32, episode_length: Option<f64>) -> Vec<SkipSegment> {
+    let ep_len = episode_length.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+    let url = if ep_len > 0.0 {
+        format!(
+            "https://api.aniskip.com/v2/skip-times/{}/{}?types[]=op&types[]=ed&types[]=recap&episodeLength={:.0}",
+            mal_id, episode, ep_len
+        )
+    } else {
+        format!(
+            "https://api.aniskip.com/v2/skip-times/{}/{}?types[]=op&types[]=ed&types[]=recap&episodeLength=0",
+            mal_id, episode
+        )
+    };
     let Ok(body) = super::http_get(&url, &[]) else {
         return Vec::new();
     };

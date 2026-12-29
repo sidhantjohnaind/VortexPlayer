@@ -263,10 +263,10 @@ impl LyricsOverlay {
                     }
 
                     ui.add_space(8.0);
-                    if ui.add(egui::Button::new("+0.5s").small()).on_hover_text("Delay lyrics by 0.5s").clicked() {
+                    if ui.add(egui::Button::new("+0.5s").small()).on_hover_text("Advance lyrics by 0.5s (show earlier)").clicked() {
                         offset_delta += 0.5;
                     }
-                    if ui.add(egui::Button::new("-0.5s").small()).on_hover_text("Advance lyrics by 0.5s").clicked() {
+                    if ui.add(egui::Button::new("-0.5s").small()).on_hover_text("Delay lyrics by 0.5s (show later)").clicked() {
                         offset_delta -= 0.5;
                     }
                         let offset_text = if self.user_offset_sec.abs() > 0.01 {

@@ -126,9 +126,9 @@ impl StatsForNerdsDialog {
         viewport_w: f32,
         viewport_h: f32,
         ppp: f32,
-    ) {
+    ) -> Option<eframe::egui::Rect> {
         if !self.is_open {
-            return;
+            return None;
         }
 
         self.update_sample(stats);
@@ -139,7 +139,7 @@ impl StatsForNerdsDialog {
 
         let skin = VortexTheme::current_skin();
 
-        crate::ui::native_window::show_native_window(
+        let win_rect = crate::ui::native_window::show_native_window(
             ctx,
             "vortex_stats_for_nerds_window",
             "",
@@ -385,7 +385,7 @@ impl StatsForNerdsDialog {
                 &speed_values,
                 None,
                 Color32::from_rgb(60, 180, 255),
-                Color32::from_rgba_premultiplied(30, 130, 220, 60),
+                Color32::from_rgba_unmultiplied(30, 130, 220, 60),
                 "Kbps",
                 None,
             );
@@ -430,7 +430,7 @@ impl StatsForNerdsDialog {
                 &buffer_values,
                 None,
                 Color32::from_rgb(70, 230, 130),
-                Color32::from_rgba_premultiplied(40, 180, 90, 55),
+                Color32::from_rgba_unmultiplied(40, 180, 90, 55),
                 "s",
                 Some(20.0), // Target line: 20s buffer health
             );
@@ -488,7 +488,7 @@ impl StatsForNerdsDialog {
                 &fps_values,
                 Some(&drop_spikes),
                 Color32::from_rgb(255, 195, 60),
-                Color32::from_rgba_premultiplied(220, 140, 30, 50),
+                Color32::from_rgba_unmultiplied(220, 140, 30, 50),
                 "FPS",
                 Some(stats.video_fps.max(24.0)),
             );
@@ -509,7 +509,7 @@ impl StatsForNerdsDialog {
                 stats.volume
             );
             egui::Frame::new()
-                .fill(Color32::from_rgba_premultiplied(12, 14, 18, 180))
+                .fill(Color32::from_rgba_unmultiplied(12, 14, 18, 180))
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(egui::Margin::symmetric(8, 4))
                 .show(ui, |ui| {
@@ -522,28 +522,25 @@ impl StatsForNerdsDialog {
         );
 
         if copy_debug_info {
-            let escaped_path = stats.file_path.replace('\\', "\\\\").replace('\"', "\\\"");
-            let debug_json = format!(
-                "{{\n  \"file\": \"{}\",\n  \"viewport\": \"{:.0}x{:.0}\",\n  \"optimal_res\": \"{}x{}@{:.2}\",\n  \"video_codec\": \"{}\",\n  \"hwdec\": \"{}\",\n  \"audio_codec\": \"{}\",\n  \"dropped_frames\": {},\n  \"vo_drop_frames\": {},\n  \"decoder_drop_frames\": {},\n  \"buffer_health_sec\": {:.2},\n  \"cache_bytes\": {},\n  \"cache_speed_bps\": {},\n  \"avsync_drift_ms\": {:.2},\n  \"vsync_jitter_ms\": {:.2}\n}}",
-                escaped_path,
-                viewport_w,
-                viewport_h,
-                stats.video_width,
-                stats.video_height,
-                stats.video_fps,
-                stats.video_codec,
-                stats.hwdec_current,
-                stats.audio_codec,
-                stats.dropped_frames,
-                stats.vo_drop_frame_count,
-                stats.decoder_frame_drop_count,
-                stats.demuxer_cache_duration,
-                stats.demuxer_cache_bytes,
-                stats.cache_speed,
-                stats.avsync_drift * 1000.0,
-                stats.vsync_jitter * 1000.0
-            );
-            ctx.copy_text(debug_json);
+            let debug_json = serde_json::json!({
+                "file": stats.file_path,
+                "viewport": format!("{:.0}x{:.0}", viewport_w, viewport_h),
+                "optimal_res": format!("{}x{}@{:.2}", stats.video_width, stats.video_height, stats.video_fps),
+                "video_codec": stats.video_codec,
+                "hwdec": stats.hwdec_current,
+                "audio_codec": stats.audio_codec,
+                "dropped_frames": stats.dropped_frames,
+                "vo_drop_frames": stats.vo_drop_frame_count,
+                "decoder_drop_frames": stats.decoder_frame_drop_count,
+                "buffer_health_sec": (stats.demuxer_cache_duration * 100.0).round() / 100.0,
+                "cache_bytes": stats.demuxer_cache_bytes,
+                "cache_speed_bps": stats.cache_speed,
+                "avsync_drift_ms": (stats.avsync_drift * 100000.0).round() / 100.0,
+                "vsync_jitter_ms": (stats.vsync_jitter * 100000.0).round() / 100.0,
+            });
+            if let Ok(s) = serde_json::to_string_pretty(&debug_json) {
+                ctx.copy_text(s);
+            }
         }
 
         if close_requested {
@@ -551,6 +548,7 @@ impl StatsForNerdsDialog {
         }
 
         self.is_open = is_open;
+        win_rect
     }
 
     /// Reusable Sparkline / Area graph renderer with grid lines, scale readouts, and drop spike indicators
@@ -568,7 +566,7 @@ impl StatsForNerdsDialog {
         let rect = response.rect;
 
         // Background box
-        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_premultiplied(8, 10, 14, 210));
+        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(8, 10, 14, 210));
         painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, Color32::from_white_alpha(24)), StrokeKind::Inside);
 
         if values.len() < 2 {
@@ -603,14 +601,14 @@ impl StatsForNerdsDialog {
             let y = rect.bottom() - rect.height() * target_frac;
             painter.line_segment(
                 [Pos2::new(rect.left() + 2.0, y), Pos2::new(rect.right() - 56.0, y)],
-                Stroke::new(1.0, Color32::from_rgba_premultiplied(200, 200, 255, 45)),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 200, 255, 45)),
             );
             painter.text(
                 Pos2::new(rect.right() - 6.0, y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{:.0} {}", target, unit),
                 FontId::monospace(9.0),
-                Color32::from_rgba_premultiplied(200, 200, 255, 110),
+                Color32::from_rgba_unmultiplied(200, 200, 255, 110),
             );
         }
 
@@ -659,7 +657,7 @@ impl StatsForNerdsDialog {
                     painter.circle_stroke(
                         Pos2::new(pt.x, rect.top() + 4.0),
                         4.5,
-                        Stroke::new(1.0, Color32::from_rgba_premultiplied(255, 50, 50, 120)),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 50, 50, 120)),
                     );
                 }
             }

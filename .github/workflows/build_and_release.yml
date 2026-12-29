@@ -90,7 +90,7 @@ jobs:
 
   build-linux-x86_64:
     name: Linux (x86_64)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -106,13 +106,25 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
 
-      - name: Build Release Binary
-        run: cargo build --release --target x86_64-unknown-linux-gnu
+      - name: Install Zig
+        uses: korandoru/setup-zig@v1
+        with:
+          zig-version: 0.13.0
+
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: Build Release Binary (glibc 2.28 baseline)
+        run: cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 
       - name: Package Linux Artifacts
         run: |
           mkdir -p dist-linux/vortex-player-linux-x86_64
-          cp target/x86_64-unknown-linux-gnu/release/vortex-player-egui dist-linux/vortex-player-linux-x86_64/
+          BIN_PATH="target/x86_64-unknown-linux-gnu.2.28/release/vortex-player-egui"
+          if [ ! -f "$BIN_PATH" ]; then
+            BIN_PATH="target/x86_64-unknown-linux-gnu/release/vortex-player-egui"
+          fi
+          cp "$BIN_PATH" dist-linux/vortex-player-linux-x86_64/vortex-player-egui
           cp README.md LICENSE dist-linux/vortex-player-linux-x86_64/
           if [ -f "assets/icon.png" ]; then
             cp assets/icon.png dist-linux/vortex-player-linux-x86_64/vortex-player.png
@@ -158,9 +170,12 @@ jobs:
 
       - name: Build AppImage
         env:
-          VERSION: ${{ github.event.release.tag_name || inputs.tag_name || '1.3.0' }}
+          RAW_VERSION: ${{ github.event.release.tag_name || inputs.tag_name || '' }}
           ARCH: x86_64
         run: |
+          if [ -n "$RAW_VERSION" ]; then
+            export VERSION="${RAW_VERSION#v}"
+          fi
           mkdir -p dist-appimage
           chmod +x appimage/build-appimage.sh
           ./appimage/build-appimage.sh target/x86_64-unknown-linux-gnu/release/vortex-player-egui
@@ -186,13 +201,13 @@ jobs:
       matrix:
         include:
           - target: aarch64-unknown-linux-gnu
-            zig_target: aarch64-unknown-linux-gnu
+            zig_target: aarch64-unknown-linux-gnu.2.28
             arch_name: arm64
           - target: riscv64gc-unknown-linux-gnu
-            zig_target: riscv64gc-unknown-linux-gnu
+            zig_target: riscv64gc-unknown-linux-gnu.2.33
             arch_name: riscv64
           - target: armv7-unknown-linux-gnueabihf
-            zig_target: armv7-unknown-linux-gnueabihf
+            zig_target: armv7-unknown-linux-gnueabihf.2.28
             arch_name: armv7
     steps:
       - name: Checkout Repository
@@ -260,6 +275,91 @@ jobs:
             dist-cross/*.tar.gz
             dist-cross/*.sha256
 
+  build-linux-musl-x86_64:
+    name: Linux musl (x86_64 — Alpine / Void-musl)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Dynamic musl Binary in Alpine 3.23
+        run: |
+          mkdir -p dist-musl/vortex-player-linux-musl-x86_64
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            alpine:3.23 sh -eu -c '
+              apk add --no-cache \
+                rust cargo build-base cmake perl linux-headers nasm \
+                pkgconf binutils alsa-lib-dev eudev-dev wayland-dev \
+                libxkbcommon-dev libx11-dev libxcb-dev mesa-dev dbus-dev
+              # Dynamic musl linking (-crt-static) is required so dlopen works for libmpv/GL/Wayland/X11.
+              RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --locked
+              readelf -l target/release/vortex-player-egui | grep -q "ld-musl-x86_64.so.1"
+              cp target/release/vortex-player-egui dist-musl/vortex-player-linux-musl-x86_64/vortex-player-egui
+              chown -R "$HOST_UID:$HOST_GID" dist-musl
+            '
+          cp README.md LICENSE dist-musl/vortex-player-linux-musl-x86_64/
+          if [ -f "assets/icon.png" ]; then
+            cp assets/icon.png dist-musl/vortex-player-linux-musl-x86_64/vortex-player.png
+          fi
+          if [ -f "assets/vortex-player.desktop" ]; then
+            cp assets/vortex-player.desktop dist-musl/vortex-player-linux-musl-x86_64/
+          fi
+          chmod +x dist-musl/vortex-player-linux-musl-x86_64/vortex-player-egui
+          cd dist-musl
+          tar -czf VortexPlayer-linux-musl-x86_64.tar.gz vortex-player-linux-musl-x86_64
+          sha256sum VortexPlayer-linux-musl-x86_64.tar.gz > VortexPlayer-linux-musl-x86_64.tar.gz.sha256
+
+      - name: Upload Linux musl Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-musl-x86_64
+          path: |
+            dist-musl/*.tar.gz
+            dist-musl/*.sha256
+
+  build-linux-flatpak:
+    name: Linux Flatpak (x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Flatpak & Builder
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//26.08 \
+            org.freedesktop.Sdk//26.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+      - name: Validate AppStream Metadata
+        run: appstreamcli validate --no-net flatpak/io.github.vortexplayer.metainfo.xml
+
+      - name: Build Flatpak Bundle
+        env:
+          ARCH: x86_64
+        run: |
+          chmod +x flatpak/build-flatpak.sh
+          ./flatpak/build-flatpak.sh
+
+      - name: Upload Flatpak Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-flatpak-x86_64
+          path: |
+            dist-flatpak/*.flatpak
+            dist-flatpak/*.sha256
+
   build-macos-arm64:
     name: macOS (Apple Silicon ARM64)
     runs-on: macos-latest
@@ -273,6 +373,8 @@ jobs:
           targets: aarch64-apple-darwin
 
       - name: Build Release Binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --release --target aarch64-apple-darwin
 
       - name: Package macOS Apple Silicon Artifacts
@@ -285,9 +387,25 @@ jobs:
           cp target/aarch64-apple-darwin/release/vortex-player-egui "$PKG/"
           chmod +x "$PKG/vortex-player-egui"
           cp README.md LICENSE "$PKG/"
+          ICON_PLIST=""
           if [ -f "assets/icon.png" ]; then
             cp assets/icon.png "$PKG/"
-            cp assets/icon.png "$APP/Contents/Resources/icon.png"
+            ICONSET_DIR="$(mktemp -d)"
+            ICONSET="${ICONSET_DIR}/VortexPlayer.iconset"
+            mkdir -p "$ICONSET"
+            sips -z 16 16     assets/icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
+            sips -z 32 32     assets/icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+            sips -z 32 32     assets/icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
+            sips -z 64 64     assets/icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
+            sips -z 128 128   assets/icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
+            sips -z 256 256   assets/icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
+            sips -z 256 256   assets/icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
+            sips -z 512 512   assets/icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
+            sips -z 512 512   assets/icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
+            sips -z 1024 1024 assets/icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+            iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/VortexPlayer.icns"
+            rm -rf "$ICONSET_DIR"
+            ICON_PLIST="  <key>CFBundleIconFile</key><string>VortexPlayer</string>"
           fi
           VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           cat > "$APP/Contents/Info.plist" <<PLIST
@@ -301,6 +419,7 @@ jobs:
             <key>CFBundleVersion</key><string>${VER}</string>
             <key>CFBundleShortVersionString</key><string>${VER}</string>
             <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+          ${ICON_PLIST}
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>CFBundleDocumentTypes</key>
@@ -321,8 +440,8 @@ jobs:
           </plist>
           PLIST
           # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
-          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
-          codesign --force --sign - "$APP" || true
+          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui"
+          codesign --force --sign - "$APP"
           cd dist-macos-arm64
           tar -czf VortexPlayer-macos-arm64.tar.gz vortex-player-macos-arm64
           shasum -a 256 VortexPlayer-macos-arm64.tar.gz > VortexPlayer-macos-arm64.tar.gz.sha256
@@ -348,6 +467,8 @@ jobs:
           targets: x86_64-apple-darwin
 
       - name: Build Release Binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --release --target x86_64-apple-darwin
 
       - name: Package macOS Intel Artifacts
@@ -360,9 +481,25 @@ jobs:
           cp target/x86_64-apple-darwin/release/vortex-player-egui "$PKG/"
           chmod +x "$PKG/vortex-player-egui"
           cp README.md LICENSE "$PKG/"
+          ICON_PLIST=""
           if [ -f "assets/icon.png" ]; then
             cp assets/icon.png "$PKG/"
-            cp assets/icon.png "$APP/Contents/Resources/icon.png"
+            ICONSET_DIR="$(mktemp -d)"
+            ICONSET="${ICONSET_DIR}/VortexPlayer.iconset"
+            mkdir -p "$ICONSET"
+            sips -z 16 16     assets/icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
+            sips -z 32 32     assets/icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+            sips -z 32 32     assets/icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
+            sips -z 64 64     assets/icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
+            sips -z 128 128   assets/icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
+            sips -z 256 256   assets/icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
+            sips -z 256 256   assets/icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
+            sips -z 512 512   assets/icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
+            sips -z 512 512   assets/icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
+            sips -z 1024 1024 assets/icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+            iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/VortexPlayer.icns"
+            rm -rf "$ICONSET_DIR"
+            ICON_PLIST="  <key>CFBundleIconFile</key><string>VortexPlayer</string>"
           fi
           VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           cat > "$APP/Contents/Info.plist" <<PLIST
@@ -376,6 +513,7 @@ jobs:
             <key>CFBundleVersion</key><string>${VER}</string>
             <key>CFBundleShortVersionString</key><string>${VER}</string>
             <key>CFBundleExecutable</key><string>vortex-player-egui</string>
+          ${ICON_PLIST}
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>CFBundleDocumentTypes</key>
@@ -395,9 +533,9 @@ jobs:
           </dict>
           </plist>
           PLIST
-          # Ad-hoc sign so the bundle launches cleanly on Apple Silicon.
-          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui" || true
-          codesign --force --sign - "$APP" || true
+          # Ad-hoc sign so the bundle launches cleanly on Apple Silicon / Intel macOS.
+          codesign --force --sign - "$APP/Contents/MacOS/vortex-player-egui"
+          codesign --force --sign - "$APP"
           cd dist-macos-x64
           tar -czf VortexPlayer-macos-x86_64.tar.gz vortex-player-macos-x86_64
           shasum -a 256 VortexPlayer-macos-x86_64.tar.gz > VortexPlayer-macos-x86_64.tar.gz.sha256
@@ -412,9 +550,9 @@ jobs:
 
   publish-release:
     name: Publish Release Packages
-    needs: [build-windows, build-linux-x86_64, build-linux-appimage, build-linux-cross, build-macos-arm64, build-macos-x86_64]
+    needs: [build-windows, build-linux-x86_64, build-linux-appimage, build-linux-cross, build-linux-musl-x86_64, build-linux-flatpak, build-macos-arm64, build-macos-x86_64]
     runs-on: ubuntu-latest
-    if: always()
+    if: success()
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4

@@ -65,13 +65,13 @@ impl LoudnessRadarDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active {
-            player.set_audio_filter("");
+            player.set_named_audio_filter("loudness", "");
         } else {
             let af = format!(
                 "loudnorm=I={:.1}:TP={:.1}:LRA={:.1}",
                 self.target_lufs, self.max_true_peak_db, self.loudness_range_lu
             );
-            player.set_audio_filter(&format!("lavfi=[{}]", af));
+            player.set_named_audio_filter("loudness", &format!("lavfi=[{}]", af));
         }
     }
 

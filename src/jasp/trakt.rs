@@ -68,7 +68,11 @@ pub fn scrobble(
     if access_token.trim().is_empty() || client_id.trim().is_empty() {
         return Err("Trakt not configured".to_string());
     }
-    let progress = progress_pct.clamp(0.0, 100.0);
+    let progress = if progress_pct.is_finite() {
+        progress_pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
 
     let payload = if let (Some(s), Some(e)) = (season, episode) {
         let show = if let Some(imdb) = imdb_id {

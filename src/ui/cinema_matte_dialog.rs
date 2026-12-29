@@ -106,12 +106,20 @@ impl CinemaMatteDialog {
 
         let w = video_rect.width();
         let h = video_rect.height();
+        let feather = self.edge_feather_px.max(0.0);
+        let feather_steps = if feather >= 1.0 { 6 } else { 0 };
 
         // Top Curtain
         if self.top_curtain_pct > 0.0 {
             let top_h = h * (self.top_curtain_pct / 100.0);
             let top_rect = Rect::from_min_size(video_rect.left_top(), Vec2::new(w, top_h));
             painter.rect_filled(top_rect, CornerRadius::ZERO, matte_col);
+            for s in 0..feather_steps {
+                let step_h = feather / feather_steps as f32;
+                let a = (alpha as f32 * (1.0 - (s + 1) as f32 / (feather_steps + 1) as f32)) as u8;
+                let r = Rect::from_min_size(Pos2::new(video_rect.left(), top_rect.bottom() + s as f32 * step_h), Vec2::new(w, step_h));
+                painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+            }
             if self.ambient_bias_glow {
                 let glow_rect = Rect::from_min_size(Pos2::new(video_rect.left(), top_rect.bottom()), Vec2::new(w, 2.0));
                 painter.rect_filled(glow_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(60, 100, 180, 70));
@@ -123,6 +131,12 @@ impl CinemaMatteDialog {
             let bot_h = h * (self.bottom_curtain_pct / 100.0);
             let bot_rect = Rect::from_min_size(Pos2::new(video_rect.left(), video_rect.bottom() - bot_h), Vec2::new(w, bot_h));
             painter.rect_filled(bot_rect, CornerRadius::ZERO, matte_col);
+            for s in 0..feather_steps {
+                let step_h = feather / feather_steps as f32;
+                let a = (alpha as f32 * (1.0 - (s + 1) as f32 / (feather_steps + 1) as f32)) as u8;
+                let r = Rect::from_min_size(Pos2::new(video_rect.left(), bot_rect.top() - (s + 1) as f32 * step_h), Vec2::new(w, step_h));
+                painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+            }
             if self.ambient_bias_glow {
                 let glow_rect = Rect::from_min_size(Pos2::new(video_rect.left(), bot_rect.top() - 2.0), Vec2::new(w, 2.0));
                 painter.rect_filled(glow_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(60, 100, 180, 70));
@@ -134,6 +148,16 @@ impl CinemaMatteDialog {
             let left_w = w * (self.left_curtain_pct / 100.0);
             let left_rect = Rect::from_min_size(video_rect.left_top(), Vec2::new(left_w, h));
             painter.rect_filled(left_rect, CornerRadius::ZERO, matte_col);
+            for s in 0..feather_steps {
+                let step_w = feather / feather_steps as f32;
+                let a = (alpha as f32 * (1.0 - (s + 1) as f32 / (feather_steps + 1) as f32)) as u8;
+                let r = Rect::from_min_size(Pos2::new(left_rect.right() + s as f32 * step_w, video_rect.top()), Vec2::new(step_w, h));
+                painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+            }
+            if self.ambient_bias_glow {
+                let glow_rect = Rect::from_min_size(Pos2::new(left_rect.right(), video_rect.top()), Vec2::new(2.0, h));
+                painter.rect_filled(glow_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(60, 100, 180, 70));
+            }
         }
 
         // Right Curtain (Pillarbox)
@@ -141,6 +165,16 @@ impl CinemaMatteDialog {
             let right_w = w * (self.right_curtain_pct / 100.0);
             let right_rect = Rect::from_min_size(Pos2::new(video_rect.right() - right_w, video_rect.top()), Vec2::new(right_w, h));
             painter.rect_filled(right_rect, CornerRadius::ZERO, matte_col);
+            for s in 0..feather_steps {
+                let step_w = feather / feather_steps as f32;
+                let a = (alpha as f32 * (1.0 - (s + 1) as f32 / (feather_steps + 1) as f32)) as u8;
+                let r = Rect::from_min_size(Pos2::new(right_rect.left() - (s + 1) as f32 * step_w, video_rect.top()), Vec2::new(step_w, h));
+                painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+            }
+            if self.ambient_bias_glow {
+                let glow_rect = Rect::from_min_size(Pos2::new(right_rect.left() - 2.0, video_rect.top()), Vec2::new(2.0, h));
+                painter.rect_filled(glow_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(60, 100, 180, 70));
+            }
         }
     }
 

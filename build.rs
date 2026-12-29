@@ -30,7 +30,7 @@ fn main() {
             };
 
             let rc_content = format!(
-                "{}{}1 VERSIONINFO\r\nFILEVERSION 1,3,2,0\r\nPRODUCTVERSION 1,3,2,0\r\nBEGIN\r\n  BLOCK \"StringFileInfo\"\r\n  BEGIN\r\n    BLOCK \"040904B0\"\r\n    BEGIN\r\n      VALUE \"CompanyName\", \"Vortex Media\\0\"\r\n      VALUE \"FileDescription\", \"VortexPlayer - Modern Media Player\\0\"\r\n      VALUE \"FileVersion\", \"1.3.2.0\\0\"\r\n      VALUE \"InternalName\", \"VortexPlayer\\0\"\r\n      VALUE \"OriginalFilename\", \"vortex-player-egui.exe\\0\"\r\n      VALUE \"ProductName\", \"VortexPlayer\\0\"\r\n      VALUE \"ProductVersion\", \"1.3.2\\0\"\r\n    END\r\n  END\r\n  BLOCK \"VarFileInfo\"\r\n  BEGIN\r\n    VALUE \"Translation\", 0x0409, 0x04B0\r\n  END\r\nEND\r\n",
+                "{}{}1 VERSIONINFO\r\nFILEVERSION 1,3,3,0\r\nPRODUCTVERSION 1,3,3,0\r\nBEGIN\r\n  BLOCK \"StringFileInfo\"\r\n  BEGIN\r\n    BLOCK \"040904B0\"\r\n    BEGIN\r\n      VALUE \"CompanyName\", \"Vortex Media\\0\"\r\n      VALUE \"FileDescription\", \"VortexPlayer - Modern Media Player\\0\"\r\n      VALUE \"FileVersion\", \"1.3.3.0\\0\"\r\n      VALUE \"InternalName\", \"VortexPlayer\\0\"\r\n      VALUE \"OriginalFilename\", \"vortex-player-egui.exe\\0\"\r\n      VALUE \"ProductName\", \"VortexPlayer\\0\"\r\n      VALUE \"ProductVersion\", \"1.3.3\\0\"\r\n    END\r\n  END\r\n  BLOCK \"VarFileInfo\"\r\n  BEGIN\r\n    VALUE \"Translation\", 0x0409, 0x04B0\r\n  END\r\nEND\r\n",
                 icon_lines, manifest_line
             );
 
@@ -64,8 +64,8 @@ fn main() {
             if !compiled {
                 let mut res = winres::WindowsResource::new();
                 res.set_icon(&icon_str);
-                res.set("ProductName", "VertexPlayer");
-                res.set("FileDescription", "VertexPlayer");
+                res.set("ProductName", "VortexPlayer");
+                res.set("FileDescription", "VortexPlayer");
                 let _ = res.compile();
             }
         }

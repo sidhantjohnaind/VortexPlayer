@@ -216,7 +216,7 @@ fn xdg_data_home() -> Option<std::path::PathBuf> {
 /// so Wayland & X11 docks/taskbars display the VortexPlayer icon for the running binary.
 pub fn ensure_desktop_icon() {
     // macOS takes the application icon from the `.app` bundle's Info.plist.
-    // There is no XDG icon/desktop-entry system to populate, so this is a no-op.
+    // Flatpak exports the bundled desktop entry and icon directly.
     #[cfg(target_os = "macos")]
     {
         return;
@@ -224,6 +224,9 @@ pub fn ensure_desktop_icon() {
 
     #[cfg(not(target_os = "macos"))]
     {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return;
+    }
     const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
     let Some(data_home) = xdg_data_home() else { return };
 
@@ -266,21 +269,46 @@ pub fn ensure_desktop_icon() {
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::current_exe().ok())
             .unwrap_or_else(|| std::path::PathBuf::from("vortex-player-egui"));
+        let all_mimes = [VIDEO_MIMES, AUDIO_MIMES, PLAYLIST_MIMES]
+            .concat()
+            .join(";");
         let desktop_content = format!(
             "[Desktop Entry]\n\
              Name=VortexPlayer\n\
              Comment=High-Performance Modern Rust Media Player\n\
-             Exec=\"{}\" %U\n\
+             Exec={} %U\n\
              Icon=vortex-player\n\
              Terminal=false\n\
              Type=Application\n\
              Categories=AudioVideo;Player;Video;Audio;\n\
+             MimeType={};\n\
              StartupWMClass=vortex-player\n",
-            exec_path.display()
+            escape_desktop_exec_arg(&exec_path.to_string_lossy()),
+            all_mimes
         );
         let _ = std::fs::write(&desktop_path, desktop_content);
     }
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn escape_desktop_exec_arg(s: &str) -> String {
+    // Desktop Entry Spec Exec quoting: escape \, ", `, $, and % (%%) inside double quotes.
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '`' => out.push_str("\\`"),
+            '$' => out.push_str("\\$"),
+            '%' => out.push_str("%%"),
+            '\n' | '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -305,6 +333,13 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
 
     #[cfg(not(target_os = "macos"))]
     {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Err(
+            "File associations inside Flatpak are declared in the exported desktop file \
+             and managed by your desktop settings."
+                .to_string(),
+        );
+    }
     let desktop_path = desktop_file_path()?;
     if let Some(parent) = desktop_path.parent() {
         std::fs::create_dir_all(parent)
@@ -337,14 +372,14 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
         "[Desktop Entry]\n\
          Name=VortexPlayer\n\
          Comment=High-Performance Modern Rust Media Player\n\
-         Exec=\"{}\" %U\n\
+         Exec={} %U\n\
          Icon=vortex-player\n\
          Terminal=false\n\
          Type=Application\n\
          Categories=AudioVideo;Player;Video;Audio;\n\
          MimeType={};\n\
          StartupWMClass=vortex-player\n",
-        exec_path.display(),
+        escape_desktop_exec_arg(&exec_path.to_string_lossy()),
         all_mimes
     );
 
@@ -353,7 +388,9 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
 
     let mut registered = 0usize;
     for mime in &mimes {
-        if let Ok(status) = std::process::Command::new("xdg-mime")
+        let mut cmd = std::process::Command::new("xdg-mime");
+        crate::platform::strip_appimage_env(&mut cmd);
+        if let Ok(status) = cmd
             .args(["default", "vortex-player.desktop", mime])
             .status()
         {
@@ -364,9 +401,9 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
     }
 
     if let Some(apps_dir) = desktop_path.parent() {
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(apps_dir)
-            .status();
+        let mut cmd = std::process::Command::new("update-desktop-database");
+        crate::platform::strip_appimage_env(&mut cmd);
+        let _ = cmd.arg(apps_dir).status();
     }
 
     if registered == 0 {
@@ -386,15 +423,54 @@ pub fn unregister_file_associations() -> Result<(), String> {
 
     #[cfg(not(target_os = "macos"))]
     {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok(());
+    }
     let desktop_path = desktop_file_path()?;
     if desktop_path.exists() {
         std::fs::remove_file(&desktop_path)
             .map_err(|e| format!("Failed to remove {}: {}", desktop_path.display(), e))?;
     }
+    // Remove stale default associations referencing vortex-player.desktop from mimeapps.list.
+    if let Some(config_home) = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+    {
+        let mimeapps = config_home.join("mimeapps.list");
+        if let Ok(content) = std::fs::read_to_string(&mimeapps) {
+            let mut changed = false;
+            let filtered: Vec<String> = content
+                .lines()
+                .filter_map(|line| {
+                    if let Some((k, v)) = line.split_once('=') {
+                        let kept: Vec<&str> = v
+                            .split(';')
+                            .filter(|entry| {
+                                let t = entry.trim();
+                                !t.is_empty() && t != "vortex-player.desktop"
+                            })
+                            .collect();
+                        if kept.len() != v.split(';').filter(|e| !e.trim().is_empty()).count() {
+                            changed = true;
+                            if kept.is_empty() {
+                                return None;
+                            }
+                            return Some(format!("{}={};", k, kept.join(";")));
+                        }
+                    }
+                    Some(line.to_string())
+                })
+                .collect();
+            if changed {
+                std::fs::write(&mimeapps, format!("{}\n", filtered.join("\n")))
+                    .map_err(|e| format!("Failed to update {}: {}", mimeapps.display(), e))?;
+            }
+        }
+    }
     if let Some(apps_dir) = desktop_path.parent() {
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(apps_dir)
-            .status();
+        let mut cmd = std::process::Command::new("update-desktop-database");
+        crate::platform::strip_appimage_env(&mut cmd);
+        let _ = cmd.arg(apps_dir).status();
     }
     Ok(())
     }

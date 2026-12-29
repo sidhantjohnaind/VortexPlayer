@@ -238,9 +238,15 @@ impl ControlBar {
                     name.to_string()
                 };
 
-                let spec_audio_codec = stats.audio_codec.split(|c: char| c.is_whitespace() || c == '(' || c == '/').next().unwrap_or("FLAC").to_uppercase();
-                let spec_bitrate = if stats.audio_bitrate > 0 { format!("{:.0}kbps", stats.audio_bitrate as f64 / 1000.0) } else { "418kbps".to_string() };
-                let spec_sample_rate = if stats.audio_sample_rate > 0 { format!("{:.1}kHz", stats.audio_sample_rate as f64 / 1000.0) } else { "44.1kHz".to_string() };
+                let spec_audio_codec = stats
+                    .audio_codec
+                    .split(|c: char| c.is_whitespace() || c == '(' || c == '/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_uppercase())
+                    .unwrap_or_else(|| "AUDIO".to_string());
+                let spec_bitrate = if stats.audio_bitrate > 0 { format!("{:.0}kbps", stats.audio_bitrate as f64 / 1000.0) } else { "-- kbps".to_string() };
+                let spec_sample_rate = if stats.audio_sample_rate > 0 { format!("{:.1}kHz", stats.audio_sample_rate as f64 / 1000.0) } else { "-- kHz".to_string() };
                 let spec_line = format!("{}    {}    {}", spec_audio_codec, spec_bitrate, spec_sample_rate);
 
                 let mut title_label = raw_title.clone();
@@ -393,7 +399,7 @@ impl ControlBar {
                 hovered_tooltip = Some((rep_pill_rect, tip.to_string()));
             }
             if rep_resp.clicked() {
-                playlist.cycle_repeat_mode();
+                actions.cycle_repeat = true;
             }
 
             // 4. Compact dark Shuffle button, matching the classic Vortex skin.
@@ -412,7 +418,7 @@ impl ControlBar {
                 hovered_tooltip = Some((shuf_pill_rect, if shuf_active { "Shuffle: ON (Click to toggle)" } else { "Shuffle: OFF (Click to toggle)" }.to_string()));
             }
             if shuf_resp.clicked() {
-                playlist.toggle_shuffle();
+                actions.toggle_shuffle = true;
             }
 
             // 5. Compact dark Lyrics button
@@ -693,7 +699,7 @@ impl ControlBar {
                 let card_painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("vortex_seek_preview_tooltip")));
 
                 // Soft Ambient Drop Shadow
-                card_painter.rect_filled(card_rect.translate(Vec2::new(0.0, 5.0)).expand(3.0), CornerRadius::same(12), Color32::from_rgba_premultiplied(0, 0, 0, 160));
+                card_painter.rect_filled(card_rect.translate(Vec2::new(0.0, 5.0)).expand(3.0), CornerRadius::same(12), Color32::from_rgba_unmultiplied(0, 0, 0, 160));
 
                 let card_bg = Color32::from_rgba_unmultiplied(16, 18, 26, 250);
                 let card_border = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 36));
@@ -818,10 +824,10 @@ impl ControlBar {
         let is_medium = avail_w >= 620.0;
 
         // Calculate right-side reserved width to prevent left and right controls from colliding
-        let right_reserved_w = 28.0 
-            + (if is_wide { 78.0 } else { 0.0 }) 
-            + (if !is_song && is_medium { 42.0 } else { 0.0 }) 
-            + (if is_wide { 92.0 } else if is_medium { 68.0 } else { 28.0 }) 
+        let right_reserved_w = 28.0
+            + (if is_wide { 156.0 } else { 0.0 })
+            + (if !is_song && is_wide { 42.0 } else { 0.0 })
+            + (if is_wide { 96.0 } else if is_medium { 68.0 } else { 28.0 })
             + 12.0;
         let right_boundary_x = (total_rect.right() - right_reserved_w).max(left_x + 120.0);
 
@@ -1001,9 +1007,7 @@ impl ControlBar {
             }
 
             let mut lcd_badges: Vec<LcdBadge> = Vec::new();
-            let is_hw = (!stats.hwdec_current.is_empty() && stats.hwdec_current != "no")
-                || (!stats.video_codec.is_empty() && stats.hwdec_setting != "no" && !stats.hwdec_setting.is_empty())
-                || (!is_song && stats.hwdec_setting != "no" && !stats.hwdec_setting.is_empty());
+            let is_hw = !stats.hwdec_current.is_empty() && stats.hwdec_current != "no";
 
             if !stats.is_idle && !stats.file_path.is_empty() {
                 // 1. S/W vs H/W Badge (Only on video playback)

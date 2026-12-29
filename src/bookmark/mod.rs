@@ -27,6 +27,8 @@ pub struct BookmarkManager {
     pub skip_intervals: Vec<SkipInterval>,
     pub last_skipped_time: f64,
     pub pending_loaded_bookmarks: Option<std::sync::Arc<std::sync::Mutex<Option<Option<Vec<BookmarkItem>>>>>>,
+    pub has_loaded_current: bool,
+    pub is_dirty: bool,
 }
 
 impl Default for BookmarkManager {
@@ -39,6 +41,8 @@ impl Default for BookmarkManager {
             skip_intervals: Vec::new(),
             last_skipped_time: -100.0,
             pending_loaded_bookmarks: None,
+            has_loaded_current: false,
+            is_dirty: false,
         }
     }
 }
@@ -49,13 +53,16 @@ impl BookmarkManager {
     }
 
     pub fn set_video(&mut self, video_path: Option<&Path>) {
-        // Save current video bookmarks before switching
-        if let Some(ref current_path) = self.current_video_path {
-            let cp = current_path.clone();
-            let bm = self.bookmarks.clone();
-            std::thread::spawn(move || {
-                let _ = PbfFile::save_for_video(&cp, &bm);
-            });
+        // Save current video bookmarks only if loaded or explicitly edited,
+        // so switching rapidly before async load completes never deletes an existing .pbf file.
+        if self.is_dirty || self.has_loaded_current && !self.bookmarks.is_empty() {
+            if let Some(ref current_path) = self.current_video_path {
+                let cp = current_path.clone();
+                let bm = self.bookmarks.clone();
+                std::thread::spawn(move || {
+                    let _ = PbfFile::save_for_video(&cp, &bm);
+                });
+            }
         }
 
         self.current_video_path = video_path.map(|p| p.to_path_buf());
@@ -64,6 +71,8 @@ impl BookmarkManager {
         self.skip_intervals.clear();
         self.last_skipped_time = -100.0;
         self.pending_loaded_bookmarks = None;
+        self.has_loaded_current = false;
+        self.is_dirty = false;
 
         if let Some(path) = video_path {
             let path_buf = path.to_path_buf();
@@ -91,9 +100,23 @@ impl BookmarkManager {
 
         if let Some(loaded_opt) = loaded_res {
             if let Some(loaded) = loaded_opt {
-                self.bookmarks = loaded;
+                if self.is_dirty && !self.bookmarks.is_empty() {
+                    // Merge async-loaded entries without discarding edits made while loading.
+                    for item in loaded {
+                        if !self.bookmarks.iter().any(|b| (b.time_pos - item.time_pos).abs() < 0.01 && b.title == item.title) {
+                            self.bookmarks.push(item);
+                        }
+                    }
+                    self.bookmarks.sort_by(|a, b| a.time_pos.partial_cmp(&b.time_pos).unwrap_or(std::cmp::Ordering::Equal));
+                    for (i, b) in self.bookmarks.iter_mut().enumerate() {
+                        b.index = i;
+                    }
+                } else if !self.is_dirty {
+                    self.bookmarks = loaded;
+                }
                 self.load_skip_intervals_from_bookmarks();
             }
+            self.has_loaded_current = true;
             self.pending_loaded_bookmarks = None;
         }
     }
@@ -155,6 +178,7 @@ impl BookmarkManager {
         for (i, b) in self.bookmarks.iter_mut().enumerate() {
             b.index = i;
         }
+        self.is_dirty = true;
         if let Some(ref path) = self.current_video_path {
             let _ = PbfFile::save_for_video(path, &self.bookmarks);
         }
@@ -178,6 +202,7 @@ impl BookmarkManager {
         for (i, b) in self.bookmarks.iter_mut().enumerate() {
             b.index = i;
         }
+        self.is_dirty = true;
 
         if let Some(ref path) = self.current_video_path {
             let _ = PbfFile::save_for_video(path, &self.bookmarks);
@@ -250,6 +275,7 @@ impl BookmarkManager {
             for (i, b) in self.bookmarks.iter_mut().enumerate() {
                 b.index = i;
             }
+            self.is_dirty = true;
             if let Some(ref path) = self.current_video_path {
                 let _ = PbfFile::save_for_video(path, &self.bookmarks);
             }
@@ -259,6 +285,7 @@ impl BookmarkManager {
     pub fn clear_bookmarks(&mut self) {
         self.bookmarks.clear();
         self.skip_intervals.clear();
+        self.is_dirty = true;
         if let Some(ref path) = self.current_video_path {
             let _ = PbfFile::save_for_video(path, &self.bookmarks);
         }

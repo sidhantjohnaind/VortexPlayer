@@ -41,14 +41,14 @@ impl VideoWallMatrixDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || (self.rows == 1 && self.cols == 1) {
-            player.set_property_string("vf", "");
+            player.set_named_video_filter("video_wall", "");
         } else {
             // lavfi crop filter: crop=iw/cols:ih/rows:(active_col*iw/cols):(active_row*ih/rows)
             let vf = format!(
                 "lavfi=[crop=iw/{}:ih/{}:(iw/{})*{}:(ih/{})*{}]",
                 self.cols, self.rows, self.cols, self.active_col, self.rows, self.active_row
             );
-            player.set_property_string("vf", &vf);
+            player.set_named_video_filter("video_wall", &vf);
         }
     }
 

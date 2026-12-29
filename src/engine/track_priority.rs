@@ -55,6 +55,48 @@ impl Default for TrackPriorityConfig {
     }
 }
 
+fn has_word_token(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|tok| !tok.is_empty() && tok == needle)
+}
+
+fn lang_group_rank(lang_list: &[String], lang_lower: &str, title_lower: &str) -> Option<usize> {
+    fn canonical(s: &str) -> &str {
+        match s {
+            "hi" | "hin" | "hindi" => "hi",
+            "en" | "eng" | "english" => "en",
+            "ja" | "jpn" | "japanese" => "ja",
+            "es" | "spa" | "spanish" => "es",
+            "fr" | "fre" | "fra" | "french" => "fr",
+            "de" | "ger" | "deu" | "german" => "de",
+            "zh" | "chi" | "zho" | "chinese" => "zh",
+            "ko" | "kor" | "korean" => "ko",
+            other => other,
+        }
+    }
+    let mut seen_groups: Vec<String> = Vec::new();
+    for pref in lang_list {
+        let p = pref.to_lowercase();
+        let grp = canonical(&p).to_string();
+        let rank = if let Some(pos) = seen_groups.iter().position(|g| g == &grp) {
+            pos
+        } else {
+            seen_groups.push(grp.clone());
+            seen_groups.len() - 1
+        };
+        if (!lang_lower.is_empty() && (lang_lower == p || canonical(lang_lower) == grp))
+            || has_word_token(title_lower, &p)
+        {
+            return Some(rank);
+        }
+    }
+    None
+}
+
 impl TrackPriorityConfig {
     /// Builds a TrackPriorityConfig from the user's active AppConfig
     pub fn from_config(config: &crate::config::AppConfig) -> Self {
@@ -97,7 +139,7 @@ impl TrackPriorityConfig {
         }
 
         let mut best_id = None;
-        let mut highest_score = -1000;
+        let mut highest_score = i32::MIN;
 
         for track in sub_tracks {
             let mut score = 0;
@@ -109,26 +151,23 @@ impl TrackPriorityConfig {
                 score -= 500;
             }
 
-            // Skip SDH if configured
-            if self.ignore_sdh_subtitles && (title_lower.contains("sdh") || title_lower.contains("cc")) {
+            // Skip SDH if configured (use word boundaries so "cc" does not match "accent")
+            if self.ignore_sdh_subtitles && (has_word_token(&title_lower, "sdh") || has_word_token(&title_lower, "cc")) {
                 score -= 100;
             }
 
             // Bonus for forced
-            if self.prefer_forced_subtitles && (title_lower.contains("forced") || track.is_default) {
+            if self.prefer_forced_subtitles && (has_word_token(&title_lower, "forced") || track.is_default) {
                 score += 80;
             }
 
-            // Match language rank
-            let mut matched_lang = false;
-            for (idx, pref_lang) in self.preferred_subtitle_languages.iter().enumerate() {
-                let p = pref_lang.to_lowercase();
-                if lang_lower == p || title_lower.contains(&p) {
-                    score += 1000 - idx as i32 * 50;
-                    matched_lang = true;
-                    break;
-                }
-            }
+            // Match language rank (grouped by canonical ISO language so aliases share equal priority)
+            let matched_lang = if let Some(rank) = lang_group_rank(&self.preferred_subtitle_languages, &lang_lower, &title_lower) {
+                score += 1000 - rank as i32 * 50;
+                true
+            } else {
+                false
+            };
 
             if !matched_lang && track.is_default {
                 score += 50;
@@ -157,7 +196,7 @@ impl TrackPriorityConfig {
         }
 
         let mut best_id = None;
-        let mut highest_score = -1000;
+        let mut highest_score = i32::MIN;
 
         for track in audio_tracks {
             let mut score = 0;
@@ -170,16 +209,13 @@ impl TrackPriorityConfig {
                 score -= 500;
             }
 
-            // Match language rank
-            let mut matched_lang = false;
-            for (idx, pref_lang) in self.preferred_audio_languages.iter().enumerate() {
-                let p = pref_lang.to_lowercase();
-                if lang_lower == p || title_lower.contains(&p) {
-                    score += 1000 - idx as i32 * 60;
-                    matched_lang = true;
-                    break;
-                }
-            }
+            // Match language rank (grouped by canonical ISO language)
+            let matched_lang = if let Some(rank) = lang_group_rank(&self.preferred_audio_languages, &lang_lower, &title_lower) {
+                score += 1000 - rank as i32 * 60;
+                true
+            } else {
+                false
+            };
 
             if !matched_lang && track.is_default {
                 score += 50;

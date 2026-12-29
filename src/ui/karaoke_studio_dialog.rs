@@ -171,8 +171,8 @@ impl KaraokeStudioDialog {
         let mut filters = Vec::new();
 
         if self.pitch_semitones.abs() > 0.05 {
-            let scale = (2.0f64).powf(self.pitch_semitones / 12.0);
-            filters.push(format!("rubberband=pitch={:.4}:formant=preserved", scale));
+            let scale = (2.0f64).powf(self.pitch_semitones.clamp(-12.0, 12.0) / 12.0);
+            filters.push(format!("rubberband=pitch-scale={:.4}:formant=preserved", scale));
         }
 
         if self.vocal_remover {
@@ -183,6 +183,6 @@ impl KaraokeStudioDialog {
             filters.push("highpass=f=120,equalizer=f=3000:width_type=o:w=1.5:g=4.0,dynaudnorm=p=0.9:s=3".to_string());
         }
 
-        player.set_audio_filter(&filters.join(","));
+        player.set_named_audio_filter("karaoke", &filters.join(","));
     }
 }

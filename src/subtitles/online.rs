@@ -64,18 +64,33 @@ impl SubtitleDownloader {
     /// Strips ASS styling override tags and HTML formatting from raw subtitle text
     pub fn strip_subtitle_tags(text: &str) -> String {
         let mut result = String::with_capacity(text.len());
-        let mut in_curly = false;
-        let mut in_angle = false;
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0;
 
-        for ch in text.chars() {
-            match ch {
-                '{' => in_curly = true,
-                '}' => in_curly = false,
-                '<' => in_angle = true,
-                '>' => in_angle = false,
-                _ if !in_curly && !in_angle => result.push(ch),
-                _ => {}
+        while i < chars.len() {
+            match chars[i] {
+                '{' => {
+                    if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '}') {
+                        i += rel + 2;
+                        continue;
+                    }
+                    result.push(chars[i]);
+                }
+                '<' => {
+                    if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '>') {
+                        let inner: String = chars[i + 1..i + 1 + rel].iter().collect();
+                        let looks_like_tag = inner.starts_with('/')
+                            || inner.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+                        if looks_like_tag && !inner.contains('<') {
+                            i += rel + 2;
+                            continue;
+                        }
+                    }
+                    result.push(chars[i]);
+                }
+                c => result.push(c),
             }
+            i += 1;
         }
         result
     }
@@ -99,113 +114,64 @@ impl SubtitleDownloader {
 
         #[allow(unused_mut)]
         let mut results = Vec::new();
-        if q_clean.is_empty() {
+        let has_hash = query.movie_hash.is_some();
+        if q_clean.is_empty() && !has_hash {
             return results;
         }
 
-        #[cfg(windows)]
-        {
-            let encoded_q = q_clean.replace('\'', "''");
-            let cmd_str = format!(
-                "$ProgressPreference='SilentlyContinue'; \
-                 $uri = 'https://api.opensubtitles.com/api/v1/subtitles?query=' + [Uri]::EscapeDataString('{}') + '&languages={}&order_by=ratings'; \
-                 try {{ \
-                     $r = Invoke-RestMethod -Uri $uri -Headers @{{'User-Agent'='VortexPlayer v1.2'}}; \
-                     $r.data | Select-Object -First 8 | ForEach-Object {{ \
-                         @{{ \
-                             id = [string]$_.id; \
-                             release_name = $_.attributes.release; \
-                             language = $_.attributes.language; \
-                             rating = [float]$_.attributes.ratings; \
-                             download_url = [string]$_.attributes.files[0].file_id; \
-                             format = 'srt' \
-                         }} \
-                     }} | ConvertTo-Json -Depth 3 \
-                 }} catch {{}}",
-                encoded_q, lang
-            );
-
-            let mut cmd = std::process::Command::new("powershell");
-            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &cmd_str]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-            if let Ok(output) = cmd.output()
-            {
-                if output.status.success() {
-                    let text = String::from_utf8_lossy(&output.stdout);
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                        let items = if let Some(arr) = parsed.as_array() {
-                            arr.clone()
-                        } else if parsed.is_object() {
-                            vec![parsed]
-                        } else {
-                            vec![]
-                        };
-                        for item in items {
-                            let rel = item["release_name"].as_str().unwrap_or("").trim();
-                            if !rel.is_empty() {
-                                results.push(SubtitleSearchResult {
-                                    id: item["id"].as_str().unwrap_or("").to_string(),
-                                    language: item["language"].as_str().unwrap_or(&lang).to_string(),
-                                    release_name: rel.to_string(),
-                                    download_url: item["download_url"].as_str().unwrap_or("").to_string(),
-                                    rating: item["rating"].as_f64().unwrap_or(4.8) as f32,
-                                    format: "srt".to_string(),
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+        let api_key = std::env::var("OPENSUBTITLES_API_KEY").unwrap_or_default();
+        if api_key.trim().is_empty() {
+            return results;
         }
 
-        #[cfg(not(windows))]
+        let mut params = Vec::new();
+        if !q_clean.is_empty() {
+            params.push(format!("query={}", crate::ui::subtitle_lookup_dialog::url_encode(q_clean)));
+        }
+        if let Some(h) = query.movie_hash {
+            params.push(format!("moviehash={:016x}", h));
+        }
+        params.push(format!("languages={}", crate::ui::subtitle_lookup_dialog::url_encode(&lang)));
+        params.push("order_by=ratings".to_string());
+        let uri = format!("https://api.opensubtitles.com/api/v1/subtitles?{}", params.join("&"));
+
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(8)))
+            .build()
+            .into();
+        if let Ok(resp) = agent
+            .get(&uri)
+            .header("User-Agent", "VortexPlayer v1.3")
+            .header("Api-Key", api_key.trim())
+            .call()
         {
-            let uri = format!(
-                "https://api.opensubtitles.com/api/v1/subtitles?query={}&languages={}&order_by=ratings",
-                crate::ui::subtitle_lookup_dialog::url_encode(q_clean),
-                lang
-            );
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .timeout_global(Some(std::time::Duration::from_secs(8)))
-                .build()
-                .into();
-            if let Ok(resp) = agent
-                .get(&uri)
-                .header("User-Agent", "VortexPlayer v1.2")
-                .call()
-            {
-                if let Ok(text) = resp.into_body().read_to_string() {
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                        if let Some(items) = parsed.get("data").and_then(|d| d.as_array()) {
-                            for item in items.iter().take(8) {
-                                let attrs = &item["attributes"];
-                                let rel = attrs["release"].as_str().unwrap_or("").trim();
-                                if rel.is_empty() {
-                                    continue;
-                                }
-                                let file_id = attrs["files"]
-                                    .as_array()
-                                    .and_then(|f| f.first())
-                                    .and_then(|f| f["file_id"].as_u64())
-                                    .map(|n| n.to_string())
-                                    .unwrap_or_default();
-                                results.push(SubtitleSearchResult {
-                                    id: item["id"]
-                                        .as_str()
-                                        .map(|s| s.to_string())
-                                        .or_else(|| item["id"].as_u64().map(|n| n.to_string()))
-                                        .unwrap_or_default(),
-                                    language: attrs["language"].as_str().unwrap_or(&lang).to_string(),
-                                    release_name: rel.to_string(),
-                                    download_url: file_id,
-                                    rating: attrs["ratings"].as_f64().unwrap_or(4.8) as f32,
-                                    format: "srt".to_string(),
-                                });
+            if let Ok(text) = resp.into_body().read_to_string() {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(items) = parsed.get("data").and_then(|d| d.as_array()) {
+                        for item in items.iter().take(8) {
+                            let attrs = &item["attributes"];
+                            let rel = attrs["release"].as_str().unwrap_or("").trim();
+                            if rel.is_empty() {
+                                continue;
                             }
+                            let file_id = attrs["files"]
+                                .as_array()
+                                .and_then(|f| f.first())
+                                .and_then(|f| f["file_id"].as_u64())
+                                .map(|n| n.to_string())
+                                .unwrap_or_default();
+                            results.push(SubtitleSearchResult {
+                                id: item["id"]
+                                    .as_str()
+                                    .map(|s| s.to_string())
+                                    .or_else(|| item["id"].as_u64().map(|n| n.to_string()))
+                                    .unwrap_or_default(),
+                                language: attrs["language"].as_str().unwrap_or(&lang).to_string(),
+                                release_name: rel.to_string(),
+                                download_url: file_id,
+                                rating: attrs["ratings"].as_f64().unwrap_or(4.8) as f32,
+                                format: "srt".to_string(),
+                            });
                         }
                     }
                 }
@@ -213,5 +179,38 @@ impl SubtitleDownloader {
         }
 
         results
+    }
+
+    /// Resolve an OpenSubtitles numeric `file_id` into a temporary download URL via POST /api/v1/download.
+    pub fn resolve_download_url(file_id: &str) -> Result<String, String> {
+        let fid: u64 = file_id
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid OpenSubtitles file_id: {}", file_id))?;
+        let api_key = std::env::var("OPENSUBTITLES_API_KEY").unwrap_or_default();
+        if api_key.trim().is_empty() {
+            return Err("OPENSUBTITLES_API_KEY environment variable is not set.".to_string());
+        }
+        let body = serde_json::json!({ "file_id": fid }).to_string();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .into();
+        let resp = agent
+            .post("https://api.opensubtitles.com/api/v1/download")
+            .header("User-Agent", "VortexPlayer v1.3")
+            .header("Api-Key", api_key.trim())
+            .header("Content-Type", "application/json")
+            .send(body.as_bytes())
+            .map_err(|e| format!("OpenSubtitles download request failed: {}", e))?;
+        let parsed: serde_json::Value = resp
+            .into_body()
+            .read_json()
+            .map_err(|e| format!("Invalid OpenSubtitles download response: {}", e))?;
+        parsed
+            .get("link")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Download link missing from OpenSubtitles response.".to_string())
     }
 }

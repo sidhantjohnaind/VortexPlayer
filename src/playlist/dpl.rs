@@ -43,13 +43,19 @@ impl DplFile {
                             .to_string()
                     };
 
-                    let duration_ms = if tokens.len() >= 6 {
+                    let start_pos_ms = if tokens.len() >= 4 {
+                        tokens[3].parse::<i64>().unwrap_or(0)
+                    } else {
+                        0
+                    };
+
+                    let duration_ms = if tokens.len() >= 5 {
                         tokens[4].parse::<i64>().unwrap_or(0)
                     } else {
                         0
                     };
 
-                    let played_time_ms = if tokens.len() >= 7 {
+                    let played_time_ms = if tokens.len() >= 6 {
                         tokens[5].parse::<i64>().unwrap_or(0)
                     } else {
                         0
@@ -59,7 +65,7 @@ impl DplFile {
                         path: file_path,
                         title,
                         duration_ms,
-                        start_pos_ms: 0,
+                        start_pos_ms,
                         played_time_ms,
                     });
                 }
@@ -80,10 +86,11 @@ impl DplFile {
 
         for (i, item) in items.iter().enumerate() {
             out.push_str(&format!(
-                "{}*file*{}*{}*0*{}*{}\r\n",
+                "{}*file*{}*{}*{}*{}*{}\r\n",
                 i + 1,
                 item.path.to_string_lossy(),
                 item.title,
+                item.start_pos_ms,
                 item.duration_ms,
                 item.played_time_ms
             ));

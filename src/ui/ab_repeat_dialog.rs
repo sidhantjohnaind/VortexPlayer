@@ -85,8 +85,6 @@ impl AbRepeatDialog {
     pub fn render(&mut self, ctx: &egui::Context, player: &crate::engine::Player, stats: &crate::engine::MediaStats) {
         if !self.is_open { return; }
 
-        self.check_and_seek(player, stats.time_pos);
-
         let mut open = self.is_open;
         crate::ui::native_window::show_native_window(
             ctx,

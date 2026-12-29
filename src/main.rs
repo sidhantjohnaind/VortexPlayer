@@ -20,9 +20,11 @@ use std::env;
 use std::path::PathBuf;
 
 // Instruct NVIDIA and AMD drivers to use the high-performance dedicated GPU for hardware video decoding & OpenGL rendering
+#[cfg(windows)]
 #[unsafe(no_mangle)]
 pub static mut NvOptimusEnablement: u32 = 0x00000001;
 
+#[cfg(windows)]
 #[unsafe(no_mangle)]
 pub static mut AmdPowerXpressRequestHighPerformance: i32 = 1;
 
@@ -55,7 +57,8 @@ fn main() {
     }));
     log_step("2. panic hook set");
 
-    // Suppress NVIDIA GeForce Experience / ShadowPlay gaming overlay hooks while allowing driver multithreading
+    // Suppress Windows NVIDIA GeForce Experience / ShadowPlay gaming overlay hooks
+    #[cfg(windows)]
     unsafe {
         std::env::set_var("NV_DISABLE_GAMING_OVERLAY", "1");
         std::env::set_var("SHADOWPLAY_DISABLE", "1");
@@ -82,8 +85,14 @@ fn main() {
     let mut force_enqueue = false;
     let mut positional_args: Vec<String> = Vec::new();
 
+    let mut after_double_dash = false;
     for arg in args.iter().skip(1) {
+        if after_double_dash {
+            positional_args.push(arg.clone());
+            continue;
+        }
         match arg.as_str() {
+            "--" => after_double_dash = true,
             "-v" | "--version" => {
                 println!("VortexPlayer - egui v{} (Rust Edition)", env!("CARGO_PKG_VERSION"));
                 return;
@@ -135,17 +144,16 @@ fn main() {
 
     let is_primary_instance = !force_new_instance && !crate::engine::IpcServer::is_primary_instance_active();
 
-    // Copy libmpv-2.dll next to exe on Windows if needed
+    // Copy libmpv-2.dll from exe-relative mpv-dev/ next to exe on Windows if needed
+    // (avoid copying from arbitrary CWD to prevent DLL hijacking).
     #[cfg(windows)]
     if let Ok(exe_path) = env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             let target_dll = exe_dir.join("libmpv-2.dll");
             if !target_dll.exists() {
-                for candidate in &[PathBuf::from("libmpv-2.dll"), PathBuf::from("mpv-dev/libmpv-2.dll")] {
-                    if candidate.exists() {
-                        let _ = std::fs::copy(candidate, &target_dll);
-                        break;
-                    }
+                let candidate = exe_dir.join("mpv-dev").join("libmpv-2.dll");
+                if candidate.is_file() {
+                    let _ = std::fs::copy(&candidate, &target_dll);
                 }
             }
         }
@@ -198,7 +206,13 @@ fn main() {
         }
     };
     #[cfg(not(windows))]
-    let (init_pos, init_size) = ([100.0, 80.0], [config.window_width, config.window_height]);
+    let (init_pos, init_size) = (
+        [100.0, 80.0],
+        [
+            if config.window_width.is_finite() { config.window_width.clamp(640.0, 3840.0) } else { 1280.0 },
+            if config.window_height.is_finite() { config.window_height.clamp(400.0, 2160.0) } else { 720.0 },
+        ],
+    );
 
     #[cfg(windows)]
     let app_id = "VortexPlayer.AudioVideoPlayer.1";
@@ -208,13 +222,20 @@ fn main() {
         "vortex-player"
     };
 
+    // On Windows, keep the frameless window hidden until VortexApp::ui has painted
+    // its complete frame (titlebar + canvas + control bar), avoiding a bare flash.
+    #[cfg(windows)]
+    let start_visible = false;
+    #[cfg(not(windows))]
+    let start_visible = true;
+
     let mut viewport = ViewportBuilder::default()
         .with_title("VortexPlayer - egui")
         .with_app_id(app_id)
         .with_inner_size(init_size)
         .with_min_inner_size([380.0, 180.0])
         .with_position(init_pos)
-        .with_visible(true)
+        .with_visible(start_visible)
         .with_decorations(false)
         .with_resizable(true)
         .with_drag_and_drop(true);
@@ -279,7 +300,16 @@ fn main() {
     if let Err(e) = res {
         #[cfg(target_os = "linux")]
         {
-            if format!("{:?}", e).contains("BadDisplay") {
+            let err_dbg = format!("{:?}", e);
+            let is_display_or_gl_err = err_dbg.contains("BadDisplay")
+                || err_dbg.contains("EGL_NOT_INITIALIZED")
+                || err_dbg.contains("EGL_BAD_CONFIG")
+                || err_dbg.contains("NoAvailableConfigs")
+                || err_dbg.contains("CreateWindow")
+                || err_dbg.contains("ContextCreation")
+                || err_dbg.contains("GLX")
+                || err_dbg.contains("Egl");
+            if is_display_or_gl_err {
                 if std::env::var_os("VORTEX_X11_FALLBACK").is_none()
                     && std::env::var_os("DISPLAY").is_some()
                 {
@@ -296,8 +326,14 @@ fn main() {
                 }
 
                 if std::env::var_os("VORTEX_EGL_FALLBACK").is_none() {
-                    let mesa_icd = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
-                    if std::path::Path::new(mesa_icd).is_file() {
+                    let mesa_candidates = [
+                        "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                        "/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json",
+                    ];
+                    if let Some(mesa_icd) = mesa_candidates
+                        .into_iter()
+                        .find(|p| std::path::Path::new(p).is_file())
+                    {
                         if let Ok(exe) = std::env::current_exe() {
                             use std::os::unix::process::CommandExt;
                             let mut cmd = std::process::Command::new(exe);
@@ -326,16 +362,27 @@ fn main() {
     }
 }
 
-pub fn log_step(_msg: &str) {
+fn append_capped_log(path: &std::path::Path, line: &str) {
     use std::io::Write;
-    let path = std::env::temp_dir().join("vortex_startup.log");
+    const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() >= MAX_LOG_BYTES {
+            let rotated = path.with_extension("log.1");
+            let _ = std::fs::rename(path, rotated);
+        }
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "[{:?}] [PID {}] {}", std::time::SystemTime::now(), std::process::id(), _msg);
+        let _ = writeln!(f, "{}", line);
     }
 }
 
+pub fn log_step(_msg: &str) {
+    let path = std::env::temp_dir().join("vortex_startup.log");
+    let line = format!("[{:?}] [PID {}] {}", std::time::SystemTime::now(), std::process::id(), _msg);
+    append_capped_log(&path, &line);
+}
+
 pub fn log_playback_debug(msg: &str) {
-    use std::io::Write;
     let local_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
     let line = format!("[{}] [PID {}] {}", local_ts, std::process::id(), msg);
 
@@ -346,14 +393,10 @@ pub fn log_playback_debug(msg: &str) {
     if let Some(parent) = debug_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&debug_path) {
-        let _ = writeln!(f, "{}", line);
-    }
+    append_capped_log(&debug_path, &line);
 
     let startup_path = std::env::temp_dir().join("vortex_startup.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(startup_path) {
-        let _ = writeln!(f, "{}", line);
-    }
+    append_capped_log(&startup_path, &line);
 }
 
 #[cfg(windows)]

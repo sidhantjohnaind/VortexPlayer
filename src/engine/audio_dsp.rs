@@ -169,8 +169,8 @@ impl AudioDspConfig {
         }
 
         // ── Pitch Shifter (Independent of tempo) ─────────────────────────────
-        if self.pitch_semitones.abs() > 0.05 {
-            let scale = (2.0f64).powf(self.pitch_semitones / 12.0);
+        if self.pitch_semitones.is_finite() && self.pitch_semitones.abs() > 0.05 {
+            let scale = (2.0f64).powf(self.pitch_semitones.clamp(-24.0, 24.0) / 12.0);
             filters.push(format!("rubberband=pitch-scale={:.4}", scale));
         }
 
@@ -179,10 +179,7 @@ impl AudioDspConfig {
             filters.push(format!("aresample={}:resampler=soxr", self.resample_rate));
         }
 
-        // ── ReplayGain Normalization ─────────────────────────────────────────
-        if self.replaygain_mode != "no" && !self.replaygain_mode.is_empty() {
-            filters.push(format!("replaygain={}", self.replaygain_mode));
-        }
+        // Note: ReplayGain is controlled via mpv's `replaygain` property rather than an audio filter.
 
         // ── Dynamic audio normalisation ──────────────────────────────────────
         if self.normalize {
@@ -190,7 +187,7 @@ impl AudioDspConfig {
         }
 
         // ── Stereo widening ──────────────────────────────────────────────────
-        if self.stereo_widen > 0.01 {
+        if self.stereo_widen.is_finite() && self.stereo_widen > 0.01 {
             let val = self.stereo_widen.clamp(0.0, 2.0);
             filters.push(format!("extrastereo=m={val:.2}", val = val));
         }

@@ -65,7 +65,7 @@ fn safe_truncate_middle(s: &str, max_chars: usize) -> String {
 }
 
 fn format_duration_vortex(secs: f64) -> String {
-    if secs <= 0.0 {
+    if !secs.is_finite() || secs <= 0.0 {
         return "--:--".to_string();
     }
     let total_s = secs.round() as u64;
@@ -150,7 +150,17 @@ impl PlaylistPanel {
             *browser_dir = dirs::video_dir()
                 .or_else(dirs::download_dir)
                 .or_else(dirs::home_dir)
-                .unwrap_or_else(|| PathBuf::from("C:\\"));
+                .unwrap_or_else(|| {
+                    if cfg!(windows) {
+                        PathBuf::from("C:\\")
+                    } else {
+                        PathBuf::from("/")
+                    }
+                });
+        }
+
+        if is_detached && *active_drawer_tab != DrawerTab::Playlist {
+            *active_drawer_tab = DrawerTab::Playlist;
         }
 
         ui.vertical(|ui| {
@@ -608,7 +618,7 @@ impl PlaylistPanel {
                                     if is_current { Color32::WHITE } else { crate::ui::theme::VortexTheme::current_skin().text_muted },
                                 );
 
-                                if resp.double_clicked() || (resp.clicked() && !resp.dragged()) {
+                                if resp.double_clicked() || (resp.clicked() && !resp.dragged() && !ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))) {
                                     if matches!(playlist.active_tab, PlaylistTab::DefaultPlaylist | PlaylistTab::Smart) {
                                         playlist.current_index = Some(orig_idx);
                                     }
@@ -634,8 +644,9 @@ impl PlaylistPanel {
                                     if ui.button("Reveal in File Explorer").clicked() {
                                         #[cfg(windows)]
                                         {
+                                            use std::os::windows::process::CommandExt;
                                             let _ = std::process::Command::new("explorer")
-                                                .arg(format!("/select,\"{}\"", item_path.display()))
+                                                .raw_arg(format!("/select,\"{}\"", item_path.display()))
                                                 .spawn();
                                         }
                                         #[cfg(target_os = "macos")]
@@ -648,9 +659,9 @@ impl PlaylistPanel {
                                         #[cfg(all(unix, not(target_os = "macos")))]
                                         {
                                             if let Some(parent) = item_path.parent() {
-                                                let _ = std::process::Command::new("xdg-open")
-                                                    .arg(parent)
-                                                    .spawn();
+                                                let mut cmd = std::process::Command::new("xdg-open");
+                                                crate::platform::strip_appimage_env(&mut cmd);
+                                                let _ = cmd.arg(parent).spawn();
                                             }
                                         }
                                         ui.close();
@@ -660,22 +671,35 @@ impl PlaylistPanel {
                                         ui.close();
                                     }
                                     ui.separator();
-                                    if ui.button("Move Up").clicked() {
-                                        to_move_up = Some(orig_idx);
-                                        ui.close();
-                                    }
-                                    if ui.button("Move Down").clicked() {
-                                        to_move_down = Some(orig_idx);
-                                        ui.close();
-                                    }
-                                    if ui.button("Remove from List").clicked() {
-                                        to_remove_idx = Some(orig_idx);
+                                    let is_main_list = matches!(playlist.active_tab, PlaylistTab::DefaultPlaylist | PlaylistTab::Smart);
+                                    if is_main_list {
+                                        if ui.button("Move Up").clicked() {
+                                            to_move_up = Some(orig_idx);
+                                            ui.close();
+                                        }
+                                        if ui.button("Move Down").clicked() {
+                                            to_move_down = Some(orig_idx);
+                                            ui.close();
+                                        }
+                                        if ui.button("Remove from List").clicked() {
+                                            to_remove_idx = Some(orig_idx);
+                                            ui.close();
+                                        }
+                                    } else if ui.button("Remove from Tab").clicked() {
+                                        match playlist.active_tab {
+                                            PlaylistTab::Favorites => {
+                                                toggle_fav_path = Some(item_path.clone());
+                                            }
+                                            PlaylistTab::History => {
+                                                playlist.history.retain(|p| p != &item_path);
+                                            }
+                                            _ => {}
+                                        }
                                         ui.close();
                                     }
                                     ui.separator();
                                     if ui.button("Clear Playlist").clicked() {
-                                        playlist.items.clear();
-                                        playlist.current_index = None;
+                                        actions.clear_playlist = true;
                                         ui.close();
                                     }
                                 });
@@ -691,7 +715,7 @@ impl PlaylistPanel {
                     }
                     if let Some(idx) = to_remove_idx {
                         if idx < playlist.items.len() {
-                            playlist.items.remove(idx);
+                            playlist.remove_at(idx);
                             actions.order_changed = true;
                         }
                     }
@@ -745,6 +769,7 @@ impl PlaylistPanel {
                                     }
                                     if ui.button(egui::RichText::new("⇅ SORT").size(10.5)).on_hover_text("Sort tracks naturally").clicked() {
                                         playlist.sort_natural();
+                                        actions.order_changed = true;
                                     }
                                 });
                                 // Row 2: Playback mode pills & management
@@ -789,6 +814,7 @@ impl PlaylistPanel {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui.button(egui::RichText::new("Clear").size(10.5)).on_hover_text("Remove missing files").clicked() {
                                             playlist.remove_missing_files();
+                                            actions.order_changed = true;
                                         }
                                     });
                                 });
@@ -803,12 +829,23 @@ impl PlaylistPanel {
                     // Quick Drive Selector Bar
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
-                        let quick_locations = [
-                            ("C:", PathBuf::from("C:\\")),
-                            ("D:", PathBuf::from("D:\\")),
-                            ("Videos", dirs::video_dir().unwrap_or_else(|| PathBuf::from("C:\\"))),
-                            ("Downloads", dirs::download_dir().unwrap_or_else(|| PathBuf::from("C:\\"))),
-                        ];
+                        let fallback_root = if cfg!(windows) {
+                            PathBuf::from("C:\\")
+                        } else {
+                            PathBuf::from("/")
+                        };
+                        let mut quick_locations: Vec<(&str, PathBuf)> = Vec::new();
+                        if cfg!(windows) {
+                            quick_locations.push(("C:", PathBuf::from("C:\\")));
+                            quick_locations.push(("D:", PathBuf::from("D:\\")));
+                        } else {
+                            if let Some(home) = dirs::home_dir() {
+                                quick_locations.push(("Home", home));
+                            }
+                            quick_locations.push(("/", PathBuf::from("/")));
+                        }
+                        quick_locations.push(("Videos", dirs::video_dir().unwrap_or_else(|| fallback_root.clone())));
+                        quick_locations.push(("Downloads", dirs::download_dir().unwrap_or(fallback_root)));
 
                         for (name, path) in quick_locations {
                             if path.exists() {

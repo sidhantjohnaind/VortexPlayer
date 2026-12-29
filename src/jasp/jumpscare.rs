@@ -51,8 +51,12 @@ fn parse_notscare_html(html: &str) -> Vec<JumpScare> {
     let mut i = 0;
     while i + 5 <= bytes.len() {
         // Match HH:MM:SS or MM:SS patterns inside HTML text
-        if bytes[i].is_ascii_digit() {
-            let slice = &html[i..html.len().min(i + 10)];
+        if bytes[i].is_ascii_digit() && html.is_char_boundary(i) {
+            let mut end = html.len().min(i + 10);
+            while end > i && !html.is_char_boundary(end) {
+                end -= 1;
+            }
+            let slice = &html[i..end];
             if let Some((sec, consumed)) = parse_timestamp_prefix(slice) {
                 // Ensure not part of a larger number or date
                 let prev_ok = i == 0 || !bytes[i - 1].is_ascii_digit();

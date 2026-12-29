@@ -91,8 +91,13 @@ impl PlaybackHistoryDialog {
 
     pub fn save(&self) {
         let path = Self::history_path();
-        if let Ok(file) = std::fs::File::create(&path) {
-            let _ = serde_json::to_writer_pretty(file, &self.entries);
+        if let Ok(json) = serde_json::to_string_pretty(&self.entries) {
+            let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+            if std::fs::write(&tmp, json).is_ok() {
+                if std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
         }
     }
 
@@ -100,8 +105,13 @@ impl PlaybackHistoryDialog {
         if path.is_empty() {
             return;
         }
+        let canon = crate::engine::player::canonical_media_key(path);
         let now_str = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-        if let Some(existing) = self.entries.iter_mut().find(|e| e.file_path == path) {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|e| crate::engine::player::canonical_media_key(&e.file_path) == canon)
+        {
             existing.watch_count += 1;
             if position > 0.0 {
                 existing.last_position = position;
@@ -143,7 +153,12 @@ impl PlaybackHistoryDialog {
         if path.is_empty() {
             return;
         }
-        if let Some(existing) = self.entries.iter_mut().find(|e| e.file_path == path) {
+        let canon = crate::engine::player::canonical_media_key(path);
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|e| crate::engine::player::canonical_media_key(&e.file_path) == canon)
+        {
             existing.last_position = position;
             if duration > 0.0 {
                 existing.duration = duration;

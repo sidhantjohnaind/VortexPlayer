@@ -396,16 +396,25 @@ impl VortexTheme {
             prop.insert(1, "inter_regular".to_owned());
         }
 
+        let mut loaded_paths: Vec<&str> = Vec::new();
         let latin_candidates = [
             "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
             "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
         ];
         for path in latin_candidates {
             if let Ok(data) = std::fs::read(path) {
+                loaded_paths.push(path);
                 fonts.font_data.insert(
                     "primary_ui_font".to_owned(),
                     std::sync::Arc::new(egui::FontData::from_owned(data)),
@@ -421,11 +430,22 @@ impl VortexTheme {
         let symbol_candidates = [
             "C:\\Windows\\Fonts\\segmdl2.ttf",
             "C:\\Windows\\Fonts\\seguisym.ttf",
+            "/System/Library/Fonts/Apple Symbols.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSansSymbols-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
         ];
         for path in symbol_candidates {
+            if loaded_paths.contains(&path) {
+                continue;
+            }
             if let Ok(data) = std::fs::read(path) {
+                loaded_paths.push(path);
                 let font_name = format!(
                     "ui_symbol_{}",
                     std::path::Path::new(path)
@@ -501,9 +521,14 @@ impl VortexTheme {
                 "C:\\Windows\\Fonts\\Nirmala.ttc",
                 "C:\\Windows\\Fonts\\Nirmala.ttf",
                 "C:\\Windows\\Fonts\\mangal.ttf",
+                "/System/Library/Fonts/Kohinoor.ttc",
+                "/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc",
                 "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/google-noto/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/google-noto-vf/NotoSansDevanagari[wght].ttf",
                 "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
                 "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+                "/usr/share/fonts/gnu-free/FreeSans.ttf",
             ];
             added_any |= push_fallback(&mut fonts, "unicode_indic_fallback", &indic_candidates);
         }
@@ -514,7 +539,12 @@ impl VortexTheme {
                 "C:\\Windows\\Fonts\\msyh.ttf",
                 "C:\\Windows\\Fonts\\malgun.ttf",
                 "C:\\Windows\\Fonts\\msgothic.ttc",
+                "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
                 "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
                 "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
                 "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
                 "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",

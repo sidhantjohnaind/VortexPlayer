@@ -340,7 +340,7 @@ impl Icons {
             let r1 = Rect::from_center_size(c + Vec2::new(1.5, -1.5), Vec2::new(7.5, 7.5));
             painter.rect_stroke(r1, CornerRadius::ZERO, Stroke::new(1.1, color), StrokeKind::Inside);
             let r2 = Rect::from_center_size(c + Vec2::new(-1.5, 1.5), Vec2::new(7.5, 7.5));
-            painter.rect_filled(r2, CornerRadius::ZERO, Color32::from_rgb(18, 18, 20));
+            painter.rect_filled(r2, CornerRadius::ZERO, crate::ui::theme::VortexTheme::current_skin().bg_titlebar);
             painter.rect_stroke(r2, CornerRadius::ZERO, Stroke::new(1.1, color), StrokeKind::Inside);
         } else {
             let r = Rect::from_center_size(c, Vec2::new(9.0, 9.0));

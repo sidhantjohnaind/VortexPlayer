@@ -122,9 +122,9 @@ impl CaptureDialog {
                             if self.is_recording {
                                 let _ = std::fs::create_dir_all(&config.output_dir);
                                 let out_path = config.output_dir.join(format!("Record_{}.mp4", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
-                                player.command(&["stream-record", &out_path.to_string_lossy()]);
+                                player.set_property_string("stream-record", &out_path.to_string_lossy());
                             } else {
-                                player.command(&["stream-record", ""]);
+                                player.set_property_string("stream-record", "");
                             }
                         }
                     }

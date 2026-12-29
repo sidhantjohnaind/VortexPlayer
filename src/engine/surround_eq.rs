@@ -212,7 +212,7 @@ impl SurroundEqConfig {
                 }
                 self.profile_name = "Action Movie Immersion".to_string();
             }
-            "Night Mode (Quiet Bass / Clear Speech)" => {
+            "Night Mode" | "Night Mode (Quiet Bass / Clear Speech)" | "Night Mode (Quiet Bass)" => {
                 self.reset_all();
                 // Restrict heavy rumble on LFE to prevent waking household
                 let lfe = &mut self.channels[ChannelId::LFE as usize];

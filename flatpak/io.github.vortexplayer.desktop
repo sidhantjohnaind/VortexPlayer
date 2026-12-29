@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VortexPlayer
+GenericName=Media Player
+Comment=High-Performance Modern Rust Media Player
+Exec=vortex-player-egui %U
+Icon=io.github.vortexplayer
+Terminal=false
+Categories=AudioVideo;Player;Video;Audio;
+MimeType=video/mp4;video/mkv;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-flv;video/x-ms-wmv;video/mp2t;video/mpeg;video/3gpp;audio/mpeg;audio/mp3;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/aac;audio/ogg;audio/opus;audio/mp4;audio/x-ms-wma;audio/x-mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;application/xspf+xml;
+StartupWMClass=vortex-player

@@ -46,7 +46,7 @@ impl ParametricEqDialog {
                     if ui.checkbox(&mut en, "Enable Parametric EQ").changed() {
                         config.enabled = en;
                         let af_str = config.build_audio_filter_string();
-                        player.set_audio_filter(&af_str);
+                        player.set_named_audio_filter("peq", &af_str);
                     }
 
                     ui.label(RichText::new(&config.profile_name).color(VortexTheme::current_skin().accent_primary).strong());
@@ -154,7 +154,7 @@ impl ParametricEqDialog {
 
                 if changed {
                     let af_str = config.build_audio_filter_string();
-                    player.set_audio_filter(&af_str);
+                    player.set_named_audio_filter("peq", &af_str);
                 }
         },
         );
@@ -192,7 +192,7 @@ impl ParametricEqDialog {
                 if let Some(parsed) = ParametricEqConfig::parse_autoeq(&self.import_text) {
                     *config = parsed;
                     let af_str = config.build_audio_filter_string();
-                    player.set_audio_filter(&af_str);
+                    player.set_named_audio_filter("peq", &af_str);
                 }
             }
         }

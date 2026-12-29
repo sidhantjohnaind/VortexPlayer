@@ -44,7 +44,7 @@ impl Default for SeekPreviewEngine {
         let latest_req_clone = Arc::clone(&latest_req);
         let res_tx_clone = res_tx.clone();
 
-        thread::Builder::new()
+        let spawn_res = thread::Builder::new()
             .name("vortex_seek_thumb".to_string())
             .spawn(move || {
                 let (lock, cvar) = &*latest_req_clone;
@@ -108,21 +108,56 @@ impl Default for SeekPreviewEngine {
                         ])
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null())
-                        .output();
-
-                    let color_img = match output {
-                        Ok(out) if out.status.success() && !out.stdout.is_empty() => {
-                            if let Ok(dyn_img) = image::load_from_memory(&out.stdout) {
-                                let rgba = dyn_img.to_rgba8();
-                                let size = [rgba.width() as usize, rgba.height() as usize];
-                                let pixels = rgba.into_raw();
-                                Some(ColorImage::from_rgba_unmultiplied(size, &pixels))
-                            } else {
-                                None
+                        .spawn()
+                        .ok()
+                        .and_then(|mut child| {
+                            let start = Instant::now();
+                            let timeout = std::time::Duration::from_secs(4);
+                            let mut stdout_buf = Vec::new();
+                            let mut stdout = child.stdout.take();
+                            let reader = stdout.take().map(|mut s| {
+                                thread::spawn(move || {
+                                    use std::io::Read;
+                                    let _ = s.read_to_end(&mut stdout_buf);
+                                    stdout_buf
+                                })
+                            });
+                            loop {
+                                match child.try_wait() {
+                                    Ok(Some(status)) => {
+                                        let bytes = reader
+                                            .and_then(|h| h.join().ok())
+                                            .unwrap_or_default();
+                                        return if status.success() && !bytes.is_empty() {
+                                            Some(bytes)
+                                        } else {
+                                            None
+                                        };
+                                    }
+                                    Ok(None) => {
+                                        if start.elapsed() >= timeout {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                            return None;
+                                        }
+                                        thread::sleep(std::time::Duration::from_millis(20));
+                                    }
+                                    Err(_) => {
+                                        let _ = child.kill();
+                                        let _ = child.wait();
+                                        return None;
+                                    }
+                                }
                             }
-                        }
-                        _ => None,
-                    };
+                        });
+
+                    let color_img = output.and_then(|bytes| {
+                        let dyn_img = image::load_from_memory(&bytes).ok()?;
+                        let rgba = dyn_img.to_rgba8();
+                        let size = [rgba.width() as usize, rgba.height() as usize];
+                        let pixels = rgba.into_raw();
+                        Some(ColorImage::from_rgba_unmultiplied(size, &pixels))
+                    });
 
                     let _ = res_tx_clone.send(ThumbnailResponse {
                         file_path: req.file_path,
@@ -133,8 +168,11 @@ impl Default for SeekPreviewEngine {
                     // Throttle slightly (40ms) to prevent hammering I/O during fast mouse movement
                     thread::sleep(std::time::Duration::from_millis(40));
                 }
-            })
-            .expect("Failed to spawn seek thumbnail worker thread");
+            });
+
+        if let Err(e) = spawn_res {
+            eprintln!("Seek thumbnail worker disabled (thread spawn failed): {}", e);
+        }
 
         Self {
             textures: HashMap::new(),
@@ -157,7 +195,13 @@ impl SeekPreviewEngine {
     pub fn retain_file(&mut self, current: &Path) {
         self.textures.retain(|k, _| k.0 == current);
         self.recent_keys.retain(|k| k.0 == current);
+        self.inflight.retain(|k, _| k.0 == current);
         self.failed_keys.retain(|k, _| k.0 == current);
+        if let Ok(mut req) = self.latest_req.0.lock() {
+            if req.as_ref().is_some_and(|r| r.file_path != current) {
+                *req = None;
+            }
+        }
     }
 
     /// Process received decoded thumbnails from background workers and register GPU textures
@@ -176,6 +220,7 @@ impl SeekPreviewEngine {
                             color_img,
                             TextureOptions::LINEAR,
                         );
+                        self.recent_keys.retain(|k| k != &key);
                         self.recent_keys.push_back(key.clone());
                         self.textures.insert(key, tex);
 

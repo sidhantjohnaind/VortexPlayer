@@ -25,6 +25,8 @@ pub struct OsdEngine {
     pub created_at: Instant,
     pub expires_at: Instant,
     pub duration: Duration,
+    pub default_duration_ms: u64,
+    pub font_size: f32,
     pub show_media_info: bool,
     pub center_indicator: Option<CentralHudIndicator>,
 }
@@ -38,6 +40,8 @@ impl Default for OsdEngine {
             created_at: now,
             expires_at: now,
             duration: Duration::from_millis(1200),
+            default_duration_ms: 1500,
+            font_size: 15.0,
             show_media_info: false,
             center_indicator: None,
         }
@@ -51,7 +55,12 @@ impl OsdEngine {
 
     pub fn show(&mut self, text: String, duration_ms: u64) {
         let now = Instant::now();
-        let dur = Duration::from_millis(duration_ms);
+        let effective_ms = if duration_ms == 0 || duration_ms == 1200 || duration_ms == 1500 {
+            self.default_duration_ms.clamp(500, 10_000)
+        } else {
+            duration_ms
+        };
+        let dur = Duration::from_millis(effective_ms);
         self.message = Some(text);
         self.is_new_message = true;
         self.created_at = now;
@@ -226,7 +235,7 @@ impl OsdEngine {
                 let alpha_factor = alpha_in.min(alpha_out);
                 let alpha = (alpha_factor * 255.0) as u8;
 
-                let font = FontId::proportional(13.0);
+                let font = FontId::proportional((self.font_size * 0.75).clamp(11.0, 27.0));
                 let text_color = Color32::from_rgba_unmultiplied(245, 248, 255, alpha);
                 let galley = painter.layout_no_wrap(msg.clone(), font.clone(), text_color);
                 let text_size = galley.size();

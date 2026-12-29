@@ -31,6 +31,7 @@ pub struct IptvGuideDialog {
     pub search_query: String,
     pub selected_group: String,
     pub m3u_url_input: String,
+    pub status_message: String,
 }
 
 impl Default for IptvGuideDialog {
@@ -105,6 +106,7 @@ impl Default for IptvGuideDialog {
             search_query: String::new(),
             selected_group: "All".to_string(),
             m3u_url_input: String::new(),
+            status_message: String::new(),
         }
     }
 }
@@ -261,6 +263,9 @@ impl IptvGuideDialog {
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(format!("Total IPTV Channels: {}", self.channels.len()));
+                        if !self.status_message.is_empty() {
+                            ui.label(RichText::new(&self.status_message).small().color(Color32::from_rgb(255, 160, 120)));
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Close").clicked() {
                                 self.is_open = false;
@@ -275,12 +280,19 @@ impl IptvGuideDialog {
     }
 
     fn load_m3u_file(&mut self, path: &PathBuf) {
-        if let Ok(content) = std::fs::read_to_string(path) {
+        let content = match std::fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) => {
+                self.status_message = format!("Failed to read M3U playlist: {}", e);
+                return;
+            }
+        };
+        {
             let mut new_channels = Vec::new();
             let mut current_name = String::new();
             let mut current_group = "General".to_string();
 
-            for line in content.lines() {
+            for line in content.strip_prefix('\u{feff}').unwrap_or(&content).lines() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("#EXTINF:") {
                     if let Some(comma) = trimmed.rfind(',') {
@@ -299,17 +311,17 @@ impl IptvGuideDialog {
                         url: trimmed.to_string(),
                         logo: None,
                         epg_now: EpgProgram {
-                            title: "Live Broadcast".to_string(),
-                            description: "Live IPTV stream transmission.".to_string(),
-                            start_time: "00:00".to_string(),
-                            end_time: "23:59".to_string(),
-                            progress: 0.5,
+                            title: "Live Stream".to_string(),
+                            description: "No XMLTV EPG schedule loaded for this channel.".to_string(),
+                            start_time: "--:--".to_string(),
+                            end_time: "--:--".to_string(),
+                            progress: 0.0,
                         },
                         epg_next: EpgProgram {
-                            title: "Scheduled Program".to_string(),
-                            description: "Upcoming broadcast feed.".to_string(),
-                            start_time: "00:00".to_string(),
-                            end_time: "00:00".to_string(),
+                            title: "No schedule".to_string(),
+                            description: "Load an EPG source for upcoming programs.".to_string(),
+                            start_time: "--:--".to_string(),
+                            end_time: "--:--".to_string(),
                             progress: 0.0,
                         },
                     });
@@ -319,8 +331,11 @@ impl IptvGuideDialog {
             }
 
             if !new_channels.is_empty() {
+                self.status_message = format!("Loaded {} channels.", new_channels.len());
                 self.channels = new_channels;
                 self.selected_channel_idx = Some(0);
+            } else {
+                self.status_message = "No playable channels found in M3U file.".to_string();
             }
         }
     }

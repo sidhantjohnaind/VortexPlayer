@@ -149,6 +149,13 @@ pub fn remove_tray() {
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         }
     }
+    let hicon = TRAY_HICON.swap(0, Ordering::Relaxed);
+    if hicon != 0 {
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+            let _ = DestroyIcon(hicon as _);
+        }
+    }
 }
 
 pub fn hide_window_to_tray(hwnd: isize) {
@@ -157,6 +164,10 @@ pub fn hide_window_to_tray(hwnd: isize) {
     }
     if !TRAY_ACTIVE.load(Ordering::Relaxed) {
         set_tray_enabled(hwnd, true);
+    }
+    if !TRAY_ACTIVE.load(Ordering::Relaxed) {
+        crate::log_step("tray: refusing to hide window because tray icon registration failed");
+        return;
     }
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
@@ -191,7 +202,7 @@ pub(crate) unsafe fn handle_tray_message(
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     let event = (lparam & 0xFFFF) as u32;
-    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+    if event == WM_LBUTTONUP {
         if HIDDEN_IN_TRAY.load(Ordering::Relaxed) || IsIconic(hwnd) != 0 {
             restore_window_from_tray(hwnd as isize);
             push_cmd(TrayCommand::ShowWindow);
@@ -239,6 +250,7 @@ pub(crate) unsafe fn handle_tray_message(
             hwnd,
             std::ptr::null(),
         ) as usize;
+        PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
 
         match cmd {

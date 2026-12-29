@@ -131,9 +131,15 @@ pub fn parse_key_name(name: &str) -> Option<Key> {
         "period" | "." => Some(Key::Period),
         "comma" | "," => Some(Key::Comma),
         "semicolon" | ";" => Some(Key::Semicolon),
+        "quote" | "'" => Some(Key::Quote),
         "minus" | "-" => Some(Key::Minus),
-        "plus" | "=" | "equals" => Some(Key::Equals),
+        "plus" | "+" => Some(Key::Plus),
+        "equals" | "=" => Some(Key::Equals),
         "backtick" | "`" => Some(Key::Backtick),
+        "colon" | ":" => Some(Key::Colon),
+        "questionmark" => Some(Key::Questionmark),
+        "exclamationmark" => Some(Key::Exclamationmark),
+        "pipe" => Some(Key::Pipe),
         "f1" => Some(Key::F1),
         "f2" => Some(Key::F2),
         "f3" => Some(Key::F3),
@@ -146,6 +152,18 @@ pub fn parse_key_name(name: &str) -> Option<Key> {
         "f10" => Some(Key::F10),
         "f11" => Some(Key::F11),
         "f12" => Some(Key::F12),
+        "f13" => Some(Key::F13),
+        "f14" => Some(Key::F14),
+        "f15" => Some(Key::F15),
+        "f16" => Some(Key::F16),
+        "f17" => Some(Key::F17),
+        "f18" => Some(Key::F18),
+        "f19" => Some(Key::F19),
+        "f20" => Some(Key::F20),
+        "f21" => Some(Key::F21),
+        "f22" => Some(Key::F22),
+        "f23" => Some(Key::F23),
+        "f24" => Some(Key::F24),
         "0" | "num0" => Some(Key::Num0),
         "1" | "num1" => Some(Key::Num1),
         "2" | "num2" => Some(Key::Num2),
@@ -194,6 +212,16 @@ pub fn key_display_name(key: Key) -> String {
         Key::Slash => "Slash".to_string(),
         Key::Period => "Period".to_string(),
         Key::Comma => "Comma".to_string(),
+        Key::Plus => "Plus".to_string(),
+        Key::Equals => "Equals".to_string(),
+        Key::Minus => "Minus".to_string(),
+        Key::Quote => "Quote".to_string(),
+        Key::Semicolon => "Semicolon".to_string(),
+        Key::Backtick => "Backtick".to_string(),
+        Key::Colon => "Colon".to_string(),
+        Key::Questionmark => "Questionmark".to_string(),
+        Key::Exclamationmark => "Exclamationmark".to_string(),
+        Key::Pipe => "Pipe".to_string(),
         other => format!("{:?}", other),
     }
 }
@@ -343,9 +371,19 @@ pub fn render_shortcut_editor_contents(
 
                 let is_custom = config.custom_keybindings.contains_key(def.id);
                 let is_capturing = state.capturing_action_id.as_deref() == Some(def.id);
+                let current_parsed = ParsedKeyCombo::parse(&current);
                 let conflict_count = SHORTCUT_DEFS
                     .iter()
-                    .filter(|other| other.id != def.id && effective_shortcut(config, other.id).eq_ignore_ascii_case(&current))
+                    .filter(|other| {
+                        if other.id == def.id {
+                            return false;
+                        }
+                        let other_str = effective_shortcut(config, other.id);
+                        match (&current_parsed, ParsedKeyCombo::parse(&other_str)) {
+                            (Some(a), Some(b)) => a == &b,
+                            _ => other_str.eq_ignore_ascii_case(&current),
+                        }
+                    })
                     .count();
 
                 ui.horizontal(|ui| {

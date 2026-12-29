@@ -62,13 +62,13 @@ impl AudioCompressorDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || self.preset == CompressorPreset::Off {
-            player.set_audio_filter("");
+            player.set_named_audio_filter("compressor", "");
         } else {
             let af = format!(
                 "acompressor=threshold={:.1}dB:ratio={:.1}:attack={:.1}:release={:.1}:makeup={:.1}dB:knee={:.1}dB",
                 self.threshold_db, self.ratio, self.attack_ms, self.release_ms, self.makeup_gain_db, self.knee_db
             );
-            player.set_audio_filter(&format!("lavfi=[{}]", af));
+            player.set_named_audio_filter("compressor", &format!("lavfi=[{}]", af));
         }
     }
 

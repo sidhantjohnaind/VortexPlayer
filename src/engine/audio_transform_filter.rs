@@ -230,7 +230,8 @@ impl AudioTransformFilter {
 
             self.channels[ch].output_peak_linear.store(out_peak.to_bits(), Ordering::Relaxed);
             self.channels[ch].output_rms_linear.store(out_rms.to_bits(), Ordering::Relaxed);
-            self.channels[ch].output_peak_hold_linear.store(new_in_hold.to_bits(), Ordering::Relaxed);
+            let out_hold = (new_in_hold * vol_gain).clamp(0.0, 1.5);
+            self.channels[ch].output_peak_hold_linear.store(out_hold.to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -277,13 +278,21 @@ impl AudioTransformFilter {
 
                 let raw_peak_db = parsed_json.as_ref().and_then(|j| {
                     j.get(&peak_key).and_then(|v| v.as_str()).and_then(|s| {
-                        if s.contains("-inf") { Some(-60.0f32) } else { s.parse::<f32>().ok() }
+                        if s.contains("-inf") {
+                            Some(-60.0f32)
+                        } else {
+                            s.parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(-60.0, 6.0))
+                        }
                     })
                 });
 
                 let raw_rms_db = parsed_json.as_ref().and_then(|j| {
                     j.get(&rms_key).and_then(|v| v.as_str()).and_then(|s| {
-                        if s.contains("-inf") { Some(-60.0f32) } else { s.parse::<f32>().ok() }
+                        if s.contains("-inf") {
+                            Some(-60.0f32)
+                        } else {
+                            s.parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(-60.0, 6.0))
+                        }
                     })
                 });
 

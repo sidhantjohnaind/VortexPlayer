@@ -23,6 +23,8 @@ pub enum GlobalHotkeyEvent {
 pub struct GlobalHotkeyManager {
     rx: Receiver<GlobalHotkeyEvent>,
     running: Arc<AtomicBool>,
+    #[cfg(windows)]
+    handle: Option<thread::JoinHandle<()>>,
 }
 
 #[cfg(windows)]
@@ -32,7 +34,7 @@ impl GlobalHotkeyManager {
         let running = Arc::new(AtomicBool::new(true));
         let thread_running = Arc::clone(&running);
 
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -52,21 +54,28 @@ impl GlobalHotkeyManager {
 
                 let null_hwnd = std::ptr::null_mut();
 
+                let mut registered_ids = Vec::new();
+                let mut reg = |id: i32, mods: u32, vk: u32| {
+                    if RegisterHotKey(null_hwnd, id, mods, vk) != 0 {
+                        registered_ids.push(id);
+                    }
+                };
+
                 // Register standard hardware media transport keys (Leave hardware volume keys free for Windows System Volume)
-                RegisterHotKey(null_hwnd, HK_MEDIA_PLAY_PAUSE, 0, VK_MEDIA_PLAY_PAUSE as u32);
-                RegisterHotKey(null_hwnd, HK_MEDIA_NEXT, 0, VK_MEDIA_NEXT_TRACK as u32);
-                RegisterHotKey(null_hwnd, HK_MEDIA_PREV, 0, VK_MEDIA_PREV_TRACK as u32);
-                RegisterHotKey(null_hwnd, HK_MEDIA_STOP, 0, VK_MEDIA_STOP as u32);
+                reg(HK_MEDIA_PLAY_PAUSE, 0, VK_MEDIA_PLAY_PAUSE as u32);
+                reg(HK_MEDIA_NEXT, 0, VK_MEDIA_NEXT_TRACK as u32);
+                reg(HK_MEDIA_PREV, 0, VK_MEDIA_PREV_TRACK as u32);
+                reg(HK_MEDIA_STOP, 0, VK_MEDIA_STOP as u32);
 
                 // Register global combos (Ctrl + Alt + Keys)
                 let mod_ca = MOD_CONTROL | MOD_ALT;
-                RegisterHotKey(null_hwnd, HK_GLOBAL_PLAY, mod_ca, VK_SPACE as u32);
-                RegisterHotKey(null_hwnd, HK_GLOBAL_NEXT, mod_ca, VK_RIGHT as u32);
-                RegisterHotKey(null_hwnd, HK_GLOBAL_PREV, mod_ca, VK_LEFT as u32);
-                RegisterHotKey(null_hwnd, HK_GLOBAL_VOL_UP, mod_ca, VK_UP as u32);
-                RegisterHotKey(null_hwnd, HK_GLOBAL_VOL_DOWN, mod_ca, VK_DOWN as u32);
-                RegisterHotKey(null_hwnd, HK_GLOBAL_MUTE, mod_ca, 0x4D); // 'M'
-                RegisterHotKey(null_hwnd, HK_GLOBAL_SHOW, mod_ca, 0x56); // 'V'
+                reg(HK_GLOBAL_PLAY, mod_ca, VK_SPACE as u32);
+                reg(HK_GLOBAL_NEXT, mod_ca, VK_RIGHT as u32);
+                reg(HK_GLOBAL_PREV, mod_ca, VK_LEFT as u32);
+                reg(HK_GLOBAL_VOL_UP, mod_ca, VK_UP as u32);
+                reg(HK_GLOBAL_VOL_DOWN, mod_ca, VK_DOWN as u32);
+                reg(HK_GLOBAL_MUTE, mod_ca, 0x4D); // 'M'
+                reg(HK_GLOBAL_SHOW, mod_ca, 0x56); // 'V'
 
                 let mut msg: MSG = std::mem::zeroed();
                 while thread_running.load(Ordering::Relaxed) {
@@ -95,18 +104,14 @@ impl GlobalHotkeyManager {
                     }
                 }
 
-                // Cleanup on exit
-                for id in [
-                    HK_MEDIA_PLAY_PAUSE, HK_MEDIA_NEXT, HK_MEDIA_PREV, HK_MEDIA_STOP,
-                    HK_GLOBAL_PLAY, HK_GLOBAL_NEXT, HK_GLOBAL_PREV,
-                    HK_GLOBAL_VOL_UP, HK_GLOBAL_VOL_DOWN, HK_GLOBAL_MUTE, HK_GLOBAL_SHOW,
-                ] {
+                // Cleanup on exit (only unregister hotkeys we actually registered)
+                for id in registered_ids {
                     UnregisterHotKey(null_hwnd, id);
                 }
             }
         });
 
-        Self { rx, running }
+        Self { rx, running, handle: Some(handle) }
     }
 
     pub fn poll_events(&self) -> Vec<GlobalHotkeyEvent> {
@@ -133,5 +138,9 @@ impl GlobalHotkeyManager {
 impl Drop for GlobalHotkeyManager {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
     }
 }

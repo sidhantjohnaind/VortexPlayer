@@ -27,8 +27,7 @@ if ($Version -eq "latest") {
         $Tag = $ReleaseInfo.tag_name
         Write-Host "  -> Found latest version: $Tag" -ForegroundColor Green
     } catch {
-        $Tag = "v1.3.2"
-        Write-Host "  -> Defaulting to version: $Tag" -ForegroundColor Yellow
+        throw "Could not resolve latest VortexPlayer release tag from GitHub. Pass -Version explicitly (e.g. -Version v1.3.3)."
     }
 }
 
@@ -106,8 +105,16 @@ if (-not (Test-Path $MpvDllPath)) {
             Invoke-WebRequest -Uri $MpvAsset.browser_download_url -OutFile $Mpv7z -UseBasicParsing
             if (Get-Command 7z -ErrorAction SilentlyContinue) {
                 & 7z e $Mpv7z "-o$MpvTmpDir" "*mpv-2.dll" -r -y | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "7z extraction failed with exit code $LASTEXITCODE."
+                }
             } elseif (Get-Command tar.exe -ErrorAction SilentlyContinue) {
                 & tar.exe -xf $Mpv7z -C $MpvTmpDir 2>$null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "tar.exe could not extract 7z archive (exit code $LASTEXITCODE). Install 7-Zip or place libmpv-2.dll next to vortex-player-egui.exe."
+                }
+            } else {
+                Write-Warning "Neither 7z nor tar.exe found to extract libmpv-2.dll."
             }
             $FoundDll = Get-ChildItem -Path $MpvTmpDir -Filter "*mpv-2.dll" -Recurse | Select-Object -First 1
             if ($FoundDll) {
@@ -167,10 +174,11 @@ if (-not $NoPath) {
     Write-Host "[5/5] Skipping PATH update (-NoPath specified)." -ForegroundColor DarkGray
 }
 
-# Create uninstaller
+# Create uninstaller (single-quoted PowerShell literal to prevent expansion/injection)
+$EscapedInstallDir = $InstallDir.Replace("'", "''")
 $UninstallerLines = @(
     'Write-Host "Uninstalling VortexPlayer..." -ForegroundColor Yellow',
-    "`$InstallDir = `"$InstallDir`"",
+    "`$InstallDir = '$EscapedInstallDir'",
     "`$DesktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'VortexPlayer.lnk'",
     "`$StartShortcut = Join-Path `"`$env:APPDATA\Microsoft\Windows\Start Menu\Programs`" 'VortexPlayer.lnk'",
     'if (Test-Path $DesktopShortcut) { Remove-Item $DesktopShortcut -Force }',

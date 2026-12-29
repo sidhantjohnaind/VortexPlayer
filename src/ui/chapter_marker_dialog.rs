@@ -53,26 +53,32 @@ impl ChapterMarkerDialog {
         }
 
         // Dynamically load real container chapters when media changes or dialog opens
-        if (!stats.file_path.is_empty() && self.last_file_path != stats.file_path) || (self.chapters.is_empty() && !stats.chapters.is_empty()) {
+        if self.last_file_path != stats.file_path {
             self.last_file_path = stats.file_path.clone();
-            if !stats.chapters.is_empty() {
-                self.chapters = stats.chapters.iter().enumerate().map(|(i, c)| {
-                    let end_time = if let Some(next_c) = stats.chapters.get(i + 1) {
-                        next_c.time_pos
-                    } else if stats.duration > c.time_pos {
-                        stats.duration
-                    } else {
-                        c.time_pos + 180.0
-                    };
-                    ChapterEntry {
-                        index: (c.index + 1) as usize,
-                        title: if c.title.trim().is_empty() { format!("Chapter {}", i + 1) } else { c.title.clone() },
-                        start_time: c.time_pos,
-                        end_time,
-                    }
-                }).collect();
-                self.status_message = format!("{} container chapters loaded from metadata.", self.chapters.len());
+            self.chapters.clear();
+            self.selected_idx = None;
+            if stats.chapters.is_empty() {
+                self.status_message = "No chapter scene markers in current media.".to_string();
             }
+        }
+        if self.chapters.is_empty() && !stats.chapters.is_empty() {
+            self.chapters = stats.chapters.iter().enumerate().map(|(i, c)| {
+                let end_time = if let Some(next_c) = stats.chapters.get(i + 1) {
+                    next_c.time_pos
+                } else if stats.duration > c.time_pos {
+                    stats.duration
+                } else {
+                    c.time_pos + 180.0
+                };
+                ChapterEntry {
+                    index: (c.index + 1) as usize,
+                    title: if c.title.trim().is_empty() { format!("Chapter {}", i + 1) } else { c.title.clone() },
+                    start_time: c.time_pos,
+                    end_time,
+                }
+            }).collect();
+            self.selected_idx = Some(0);
+            self.status_message = format!("{} container chapters loaded from metadata.", self.chapters.len());
         }
 
         let mut open = self.is_open;

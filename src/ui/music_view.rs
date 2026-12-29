@@ -250,9 +250,19 @@ impl MusicBackgroundView {
         if let Some(pos) = data.windows(4).position(|w| w == b"covr") {
             let after_covr = &data[pos + 4..];
             if let Some(data_pos) = after_covr.windows(4).position(|w| w == b"data") {
-                let payload = &after_covr[data_pos + 12..];
-                if let Ok(img) = image::load_from_memory(payload) {
-                    return Some(img);
+                if let Some(payload_start) = data_pos.checked_add(12) {
+                    if payload_start < after_covr.len() {
+                        if let Ok(img) = image::load_from_memory(&after_covr[payload_start..]) {
+                            return Some(img);
+                        }
+                    }
+                }
+                if let Some(std_start) = data_pos.checked_add(8) {
+                    if std_start < after_covr.len() {
+                        if let Ok(img) = image::load_from_memory(&after_covr[std_start..]) {
+                            return Some(img);
+                        }
+                    }
                 }
             }
         }
@@ -359,10 +369,9 @@ impl MusicBackgroundView {
         self.last_file_path = stats.file_path.clone();
         self.cached_cover_path = None;
 
-        // Instant placeholder gradient so UI is immediately responsive
-        let (sharp, blur, sharp_img) = Self::generate_fallback_textures(ctx, &stats.file_path);
-        let _ = sharp_img.save(&self.extracted_temp_cover);
-        self.cached_cover_path = Some(self.extracted_temp_cover.clone());
+        // Instant placeholder gradient so UI is immediately responsive (no blocking disk write on UI thread)
+        let (sharp, blur, _sharp_img) = Self::generate_fallback_textures(ctx, &stats.file_path);
+        self.cached_cover_path = None;
         self.cover_texture = Some(sharp);
         self.blurred_texture = Some(blur);
 
@@ -386,7 +395,14 @@ impl MusicBackgroundView {
 
             // 2. Extract embedded album art (FLAC, Vorbis Base64, MP3 APIC, M4A covr, raw streams)
             if let Some(img) = Self::extract_album_art_image(&file_path) {
-                let _ = img.save(&temp_cover);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let tmp_path = temp_cover.with_extension(format!("png.tmp.{}", ts));
+                if img.save(&tmp_path).is_ok() {
+                    let _ = std::fs::rename(&tmp_path, &temp_cover);
+                }
                 let (sharp_ci, blur_ci) = Self::process_image_to_color_images(img);
                 let _ = tx.send((sharp_ci, blur_ci, temp_cover));
                 ctx_clone.request_repaint();

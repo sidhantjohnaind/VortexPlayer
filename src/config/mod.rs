@@ -852,10 +852,21 @@ impl AppConfig {
                 if let Some(e) = migrated.get_mut(&ck) {
                     if e.audio_track_id.is_none() { e.audio_track_id = v.audio_track_id; }
                     if e.subtitle_track_id.is_none() { e.subtitle_track_id = v.subtitle_track_id; }
+                    if e.subtitles_disabled.is_none() { e.subtitles_disabled = v.subtitles_disabled; }
                     if e.audio_delay.is_none() { e.audio_delay = v.audio_delay; }
                     if e.subtitle_delay.is_none() { e.subtitle_delay = v.subtitle_delay; }
                     if e.aspect_ratio.is_none() { e.aspect_ratio = v.aspect_ratio; }
                     if e.resume_pos.is_none() { e.resume_pos = v.resume_pos; }
+                    for f in v.external_audio_files {
+                        if !e.external_audio_files.contains(&f) {
+                            e.external_audio_files.push(f);
+                        }
+                    }
+                    for f in v.external_subtitle_files {
+                        if !e.external_subtitle_files.contains(&f) {
+                            e.external_subtitle_files.push(f);
+                        }
+                    }
                 } else {
                     migrated.insert(ck, v);
                 }
@@ -865,6 +876,9 @@ impl AppConfig {
         {
             let mut migrated: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
             for (k, v) in std::mem::take(&mut cfg.resume_timestamps) {
+                if !v.is_finite() {
+                    continue;
+                }
                 let ck = crate::engine::player::canonical_media_key(&k);
                 migrated.entry(ck).and_modify(|e| { *e = e.max(v); }).or_insert(v);
             }
@@ -882,21 +896,28 @@ impl AppConfig {
         if cfg.video_gamma == 0.0 {
             cfg.video_gamma = 100.0;
         }
-        // Ensure subtitle clearance so subtitles never clip into bottom seekbar / letterbox
-        if cfg.subtitle_margin_y < 50 {
-            cfg.subtitle_margin_y = 65;
-        }
-        if cfg.subtitle_vertical_pos > 100.0 || cfg.subtitle_vertical_pos <= 0.0 {
+        // Only repair genuinely out-of-range/invalid values; do not override intentional user choices.
+        if !cfg.subtitle_vertical_pos.is_finite() || cfg.subtitle_vertical_pos > 100.0 || cfg.subtitle_vertical_pos < 0.0 {
             cfg.subtitle_vertical_pos = 100.0;
         }
-        if cfg.fps_interaction < 120 {
+        if cfg.fps_interaction == 0 {
             cfg.fps_interaction = 144;
         }
-        if cfg.fps_playback < 60 {
+        if cfg.fps_playback == 0 {
             cfg.fps_playback = 144;
         }
-        if cfg.fps_background < 30 {
+        if cfg.fps_background == 0 {
             cfg.fps_background = 60;
+        }
+        if !cfg.volume.is_finite() {
+            cfg.volume = 100.0;
+        } else {
+            cfg.volume = cfg.volume.clamp(0.0, 200.0);
+        }
+        if !cfg.playback_speed.is_finite() {
+            cfg.playback_speed = 1.0;
+        } else {
+            cfg.playback_speed = cfg.playback_speed.clamp(0.1, 10.0);
         }
         Some(cfg)
     }
@@ -918,30 +939,41 @@ impl AppConfig {
     /// Does nothing when a newer revision has been saved in the meantime -
     /// that newer save is the one that should end up on disk.
     pub fn save_snapshot(&self, rev: u64) -> Result<(), String> {
-        if SAVE_REV.load(std::sync::atomic::Ordering::SeqCst) != rev {
-            return Ok(());
-        }
-        self.save()
+        self.save_inner(Some(rev))
     }
 
     pub fn save(&self) -> Result<(), String> {
+        self.save_inner(None)
+    }
+
+    fn save_inner(&self, expected_rev: Option<u64>) -> Result<(), String> {
         let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
 
-        // Every save bumps the revision, so an older snapshot that is still
-        // waiting in a background thread knows that it is out of date.
-        SAVE_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-
-        // The config is written from the UI thread *and* from background
-        // threads. Two concurrent `fs::write` calls on the same file can
-        // interleave and leave a truncated document behind, which would fail
-        // to parse on the next start and silently reset every setting.
+        // Serialize revision check and atomic file replace under SAVE_LOCK so stale
+        // background snapshots can never overtake and overwrite a newer save.
         static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-        // Write to a temporary file and rename it into place: a crash or a
-        // concurrent reader can then never observe a half-written config.
-        let tmp = path.with_extension("json.tmp");
+        let rev = if let Some(expected) = expected_rev {
+            if SAVE_REV.load(std::sync::atomic::Ordering::SeqCst) != expected {
+                return Ok(());
+            }
+            SAVE_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        } else {
+            SAVE_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        };
+
+        let tmp_name = format!(
+            "{}.tmp.{}.{}",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("config.json"),
+            std::process::id(),
+            rev
+        );
+        let tmp = path.with_file_name(tmp_name);
         if let Err(e) = fs::write(&tmp, json) {
             let _ = fs::remove_file(&tmp);
             return Err(e.to_string());

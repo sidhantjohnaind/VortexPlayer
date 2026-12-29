@@ -49,7 +49,9 @@ impl DiscordRpcClient {
         Self {
             tx,
             last_sent: DiscordPlaybackSnapshot::default(),
-            last_push: std::time::Instant::now() - Duration::from_secs(10),
+            last_push: std::time::Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap_or_else(std::time::Instant::now),
         }
     }
 
@@ -58,7 +60,9 @@ impl DiscordRpcClient {
         let state_changed = snapshot.enabled != self.last_sent.enabled
             || snapshot.privacy_mode != self.last_sent.privacy_mode
             || snapshot.is_playing != self.last_sent.is_playing
-            || snapshot.is_idle != self.last_sent.is_idle;
+            || snapshot.is_idle != self.last_sent.is_idle
+            || snapshot.media_kind != self.last_sent.media_kind
+            || (snapshot.duration - self.last_sent.duration).abs() > 1.0;
         let seek_jumped = (snapshot.time_pos - self.last_sent.time_pos).abs() > 3.5;
 
         if state_changed || title_changed || (snapshot.enabled && !snapshot.is_idle && seek_jumped && self.last_push.elapsed() >= Duration::from_secs(2)) {
@@ -110,6 +114,7 @@ impl DiscordRpcClient {
                 }
 
                 if let Some(ref mut f) = pipe {
+                    drain_discord_pipe_nonblocking(f);
                     let json = if latest.is_idle || latest.title.is_empty() {
                         build_idle_activity_json()
                     } else {
@@ -119,6 +124,7 @@ impl DiscordRpcClient {
                         pipe = None;
                     } else {
                         let _ = f.flush();
+                        drain_discord_pipe_nonblocking(f);
                     }
                 }
             }
@@ -126,6 +132,48 @@ impl DiscordRpcClient {
         #[cfg(not(windows))]
         {
             while let Ok(_snap) = rx.recv() {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn drain_discord_pipe_nonblocking(file: &mut std::fs::File) {
+    use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn PeekNamedPipe(
+            hNamedPipe: *mut std::ffi::c_void,
+            lpBuffer: *mut std::ffi::c_void,
+            nBufferSize: u32,
+            lpBytesRead: *mut u32,
+            lpTotalBytesAvail: *mut u32,
+            lpBytesLeftThisMessage: *mut u32,
+        ) -> i32;
+    }
+
+    let handle = file.as_raw_handle();
+    let mut discard = [0u8; 4096];
+    for _ in 0..8 {
+        let mut avail: u32 = 0;
+        let ok = unsafe {
+            PeekNamedPipe(
+                handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut avail,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || avail == 0 {
+            break;
+        }
+        let to_read = (avail as usize).min(discard.len());
+        match file.read(&mut discard[..to_read]) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
         }
     }
 }

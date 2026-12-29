@@ -22,6 +22,7 @@ pub enum AssocCategory {
 }
 
 const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
+const KEY_READ: u32 = 0x20019;
 const KEY_WRITE: u32 = 0x20006;
 const REG_SZ: u32 = 1;
 
@@ -50,6 +51,14 @@ unsafe extern "system" {
     fn RegDeleteTreeW(hKey: isize, lpSubKey: *const u16) -> i32;
     fn RegDeleteValueW(hKey: isize, lpValueName: *const u16) -> i32;
     fn RegOpenKeyExW(hKey: isize, lpSubKey: *const u16, ulOptions: u32, samDesired: u32, phkResult: *mut isize) -> i32;
+    fn RegQueryValueExW(
+        hKey: isize,
+        lpValueName: *const u16,
+        lpReserved: *const u32,
+        lpType: *mut u32,
+        lpData: *mut u8,
+        lpcbData: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -119,6 +128,73 @@ unsafe fn delete_hkcu_value(subkey: &str, value_name: &str) {
     }
 }
 
+unsafe fn hkcu_default_is_empty(subkey: &str) -> bool {
+    let subkey_w = to_wide(subkey);
+    let mut hkey: isize = 0;
+    let res = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if res != 0 {
+        return true;
+    }
+    let mut val_type: u32 = 0;
+    let mut buf = [0u16; 128];
+    let mut buf_bytes = (buf.len() * 2) as u32;
+    let qres = unsafe {
+        RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut val_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut buf_bytes,
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if qres != 0 || val_type != REG_SZ {
+        return true;
+    }
+    let units = (buf_bytes as usize / 2).min(buf.len());
+    let len = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+    let current = String::from_utf16_lossy(&buf[..len]);
+    current.is_empty() || current.starts_with("VortexPlayer.")
+}
+
+unsafe fn delete_hkcu_default_if_eq(subkey: &str, expected_prog_id: &str) {
+    let subkey_w = to_wide(subkey);
+    let mut hkey: isize = 0;
+    let res = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ | KEY_WRITE, &mut hkey) };
+    if res != 0 {
+        return;
+    }
+    let mut val_type: u32 = 0;
+    let mut buf = [0u16; 128];
+    let mut buf_bytes = (buf.len() * 2) as u32;
+    let qres = unsafe {
+        RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut val_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut buf_bytes,
+        )
+    };
+    if qres == 0 && val_type == REG_SZ {
+        let units = (buf_bytes as usize / 2).min(buf.len());
+        let len = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+        let current = String::from_utf16_lossy(&buf[..len]);
+        if current == expected_prog_id {
+            unsafe {
+                let _ = RegDeleteValueW(hkey, std::ptr::null());
+            }
+        }
+    }
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+}
+
 fn register_progid(prog_id: &str, description: &str, exe_str: &str, icon_index: u32) -> Result<(), String> {
     let base = format!("Software\\Classes\\{}", prog_id);
     unsafe {
@@ -169,9 +245,12 @@ pub fn register_file_associations(category: AssocCategory) -> Result<usize, Stri
                 set_hkcu_sz(&open_with, Some(prog_id), "")?;
                 let supported = format!("Software\\Classes\\Applications\\{}\\SupportedTypes", exe_name);
                 set_hkcu_sz(&supported, Some(ext), "")?;
-                // Set default HKCU ProgID for extensions that don't yet have a locked UserChoice
+                // Set default HKCU ProgID only when unset or already owned by VortexPlayer
+                // so we do not hijack another application's existing HKCU association.
                 let ext_key = format!("Software\\Classes\\{}", ext);
-                set_hkcu_sz(&ext_key, None, prog_id)?;
+                if hkcu_default_is_empty(&ext_key) {
+                    set_hkcu_sz(&ext_key, None, prog_id)?;
+                }
             }
             *count += 1;
         }
@@ -217,13 +296,19 @@ pub fn unregister_file_associations() -> Result<(), String> {
         delete_hkcu_tree(&format!("Software\\Classes\\Applications\\{}", exe_name));
 
         for ext in VIDEO_EXTENSIONS {
-            delete_hkcu_value(&format!("Software\\Classes\\{}\\OpenWithProgids", ext), "VortexPlayer.Video");
+            let ext_key = format!("Software\\Classes\\{}", ext);
+            delete_hkcu_value(&format!("{}\\OpenWithProgids", ext_key), "VortexPlayer.Video");
+            delete_hkcu_default_if_eq(&ext_key, "VortexPlayer.Video");
         }
         for ext in AUDIO_EXTENSIONS {
-            delete_hkcu_value(&format!("Software\\Classes\\{}\\OpenWithProgids", ext), "VortexPlayer.Audio");
+            let ext_key = format!("Software\\Classes\\{}", ext);
+            delete_hkcu_value(&format!("{}\\OpenWithProgids", ext_key), "VortexPlayer.Audio");
+            delete_hkcu_default_if_eq(&ext_key, "VortexPlayer.Audio");
         }
         for ext in PLAYLIST_EXTENSIONS {
-            delete_hkcu_value(&format!("Software\\Classes\\{}\\OpenWithProgids", ext), "VortexPlayer.Playlist");
+            let ext_key = format!("Software\\Classes\\{}", ext);
+            delete_hkcu_value(&format!("{}\\OpenWithProgids", ext_key), "VortexPlayer.Playlist");
+            delete_hkcu_default_if_eq(&ext_key, "VortexPlayer.Playlist");
         }
 
         SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null());
@@ -232,7 +317,10 @@ pub fn unregister_file_associations() -> Result<(), String> {
 }
 
 pub fn open_windows_default_apps() {
-    let _ = crate::platform::silent_command("explorer.exe")
+    if let Err(e) = crate::platform::silent_command("explorer.exe")
         .arg("ms-settings:defaultapps")
-        .spawn();
+        .spawn()
+    {
+        crate::log_step(&format!("file_assoc: failed to open Default Apps settings: {}", e));
+    }
 }

@@ -66,6 +66,11 @@ unsafe extern "system" {
         uIdSubclass: usize,
         dwRefData: usize,
     ) -> windows_sys::Win32::Foundation::BOOL;
+    fn RemoveWindowSubclass(
+        hWnd: windows_sys::Win32::Foundation::HWND,
+        pfnSubclass: SUBCLASSPROC,
+        uIdSubclass: usize,
+    ) -> windows_sys::Win32::Foundation::BOOL;
     fn DefSubclassProc(
         hWnd: windows_sys::Win32::Foundation::HWND,
         uMsg: u32,
@@ -74,7 +79,6 @@ unsafe extern "system" {
     ) -> windows_sys::Win32::Foundation::LRESULT;
 }
 
-#[cfg(windows)]
 #[cfg(windows)]
 const SUBCLASS_ID: usize = 0x5442; // "TB"
 
@@ -331,10 +335,38 @@ unsafe extern "system" fn cbt_hook_proc(
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     if n_code == HCBT_CREATEWND as i32 {
         let hwnd = wparam as windows_sys::Win32::Foundation::HWND;
-        apply_border_suppression(hwnd);
-        clean_window_styles(hwnd);
-        attach_subclass(hwnd as isize);
-        uninstall_startup_cbt_hook();
+        let mut is_top_level_app = false;
+        if !hwnd.is_null() {
+            let cs = if lparam != 0 {
+                let cbt = lparam as *const CBT_CREATEWNDW;
+                if !cbt.is_null() { (*cbt).lpcs } else { std::ptr::null_mut() }
+            } else {
+                std::ptr::null_mut()
+            };
+            let is_child = if !cs.is_null() {
+                ((*cs).style as u32 & WS_CHILD) != 0 || !(*cs).hwndParent.is_null()
+            } else {
+                (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD) != 0
+            };
+            if !is_child {
+                let mut cls = [0u16; 64];
+                let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+                let name = if len > 0 {
+                    String::from_utf16_lossy(&cls[..len as usize])
+                } else {
+                    String::new()
+                };
+                if !matches!(name.as_str(), "IME" | "MSCTFIME UI" | "tooltips_class32" | "ComboLBox") {
+                    is_top_level_app = true;
+                }
+            }
+        }
+        if is_top_level_app {
+            apply_border_suppression(hwnd);
+            clean_window_styles(hwnd);
+            attach_subclass(hwnd as isize);
+            uninstall_startup_cbt_hook();
+        }
     }
     CallNextHookEx(0 as _, n_code, wparam, lparam)
 }
@@ -383,6 +415,11 @@ unsafe extern "system" fn thumbbar_subclass_proc(
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, thumbbar_subclass_proc, SUBCLASS_ID);
+        return DefSubclassProc(hwnd, msg, wparam, lparam);
+    }
+
     // 1. Taskbar thumbnail button commands
     if msg == WM_COMMAND {
         let hi = ((wparam >> 16) & 0xffff) as u16;
@@ -429,14 +466,27 @@ unsafe extern "system" fn thumbbar_subclass_proc(
                 let y = (((lparam >> 16) & 0xffff) as i16) as i32;
                 let is_max = IsZoomed(hwnd) != 0;
 
-                // 1. Hardware window border resize edges (only in windowed mode)
+                // 1. Hardware window border resize edges (DPI-scaled, only in windowed mode)
+                let dpi_scale = {
+                    #[link(name = "user32")]
+                    unsafe extern "system" {
+                        fn GetDpiForWindow(hwnd: windows_sys::Win32::Foundation::HWND) -> u32;
+                    }
+                    let dpi = GetDpiForWindow(hwnd);
+                    if dpi >= 72 { dpi as f32 / 96.0 } else { 1.0 }
+                };
+                let scale_px = |px: i32| -> i32 { ((px as f32) * dpi_scale).round().max(1.0) as i32 };
+                let title_h = scale_px(34);
+                let left_menu_w = scale_px(130);
+                let right_ctrl_w = scale_px(145);
+
                 if !is_max {
-                    let b = 9; // 9px resize edge for reliable mouse grabbing on left, right, bottom
-                    let bt = 3; // 3px top edge so titlebar tapping and buttons are NEVER intercepted!
-                    let corner_zone = 12;
+                    let b = scale_px(9);
+                    let bt = scale_px(3);
+                    let corner_zone = scale_px(12);
 
                     // Protect top-right window buttons (Close, Maximize, Minimize, Pin) from hit-test interception
-                    let in_right_controls = x > wr.right - 145 && y < wr.top + 34;
+                    let in_right_controls = x > wr.right - right_ctrl_w && y < wr.top + title_h;
 
                     let on_left = x >= wr.left - 2 && x < wr.left + b;
                     let on_right = !in_right_controls && (x <= wr.right + 2 && x > wr.right - b);
@@ -459,26 +509,23 @@ unsafe extern "system" fn thumbbar_subclass_proc(
                 }
 
                 // 2. Native title bar caption area (native dragging, snapping, and double-click maximize/restore)
-                // Middle area between left menu (~130px) and right buttons (~145px)
-                if y >= wr.top && y < wr.top + 34 && x >= wr.left + 130 && x <= wr.right - 145 {
+                if y >= wr.top && y < wr.top + title_h && x >= wr.left + left_menu_w && x <= wr.right - right_ctrl_w {
                     return HTCAPTION as _;
                 }
             }
         }
     }
 
-    // Direct modal window drag / size handling
+    // Direct modal window drag / size handling via DefSubclassProc to preserve subclass chain
     if msg == WM_SYSCOMMAND {
         let cmd = (wparam & 0xFFF0) as u32;
         if cmd == 0xF010 /* SC_MOVE */ || cmd == 0xF000 /* SC_SIZE */ {
-            use windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW;
-            return DefWindowProcW(hwnd, msg, wparam, lparam);
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
     }
 
     if msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONDBLCLK {
-        use windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW;
-        return DefWindowProcW(hwnd, msg, wparam, lparam);
+        return DefSubclassProc(hwnd, msg, wparam, lparam);
     }
 
 
@@ -512,15 +559,17 @@ unsafe extern "system" fn thumbbar_subclass_proc(
     // and when maximized, align the client rectangle exactly to the monitor work area.
     // In fullscreen mode, client rectangle is always the 100% full monitor bounds.
     // Always return 0 so DWM composition stays responsive and never deadlocks on startup.
-    if msg == WM_NCCALCSIZE && wparam != 0 {
+    if msg == WM_NCCALCSIZE && wparam != 0 && lparam != 0 {
         if !is_native_fullscreen() && IsZoomed(hwnd) != 0 {
             use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut mi: MONITORINFO = std::mem::zeroed();
             mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+            if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
                 let params = lparam as *mut windows_sys::Win32::UI::WindowsAndMessaging::NCCALCSIZE_PARAMS;
-                (*params).rgrc[0] = mi.rcWork;
+                if !params.is_null() {
+                    (*params).rgrc[0] = mi.rcWork;
+                }
                 return 0;
             }
         }
@@ -822,6 +871,7 @@ pub struct WindowsTaskbarAdapter {
     pub current_state: TaskbarProgressState,
     pub current_progress: f64,
     p_taskbar: isize,
+    com_initialized: bool,
     thumbbar_initialized: bool,
     subclass_attached: bool,
     last_is_paused: bool,
@@ -831,8 +881,39 @@ pub struct WindowsTaskbarAdapter {
     icons: Option<[isize; 8]>,
 }
 
+// Note: ITaskbarList3 is an STA COM interface; callers must invoke WindowsTaskbarAdapter
+// methods only on the UI thread that initialized COM.
 unsafe impl Send for WindowsTaskbarAdapter {}
-unsafe impl Sync for WindowsTaskbarAdapter {}
+
+impl Drop for WindowsTaskbarAdapter {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            if self.p_taskbar != 0 {
+                let vtbl = *(self.p_taskbar as *const *const usize);
+                let release: unsafe extern "system" fn(this: *mut std::ffi::c_void) -> u32 =
+                    std::mem::transmute(*vtbl.add(2));
+                let _ = release(self.p_taskbar as *mut std::ffi::c_void);
+                self.p_taskbar = 0;
+            }
+            if let Some(icons) = self.icons.take() {
+                for h in icons {
+                    if h != 0 {
+                        let _ = windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(h as _);
+                    }
+                }
+            }
+            if self.com_initialized {
+                #[link(name = "ole32")]
+                unsafe extern "system" {
+                    fn CoUninitialize();
+                }
+                CoUninitialize();
+                self.com_initialized = false;
+            }
+        }
+    }
+}
 
 impl Default for WindowsTaskbarAdapter {
     fn default() -> Self {
@@ -840,6 +921,7 @@ impl Default for WindowsTaskbarAdapter {
             current_state: TaskbarProgressState::NoProgress,
             current_progress: 0.0,
             p_taskbar: 0,
+            com_initialized: false,
             thumbbar_initialized: false,
             subclass_attached: false,
             last_is_paused: true,
@@ -903,7 +985,11 @@ impl WindowsTaskbarAdapter {
         }
 
         unsafe {
-            let _ = CoInitialize(std::ptr::null_mut());
+            let co_hr = CoInitialize(std::ptr::null_mut());
+            // S_OK (0) and S_FALSE (1) must be balanced with CoUninitialize; RPC_E_CHANGED_MODE (0x80010106) must not.
+            if co_hr == 0 || co_hr == 1 {
+                self.com_initialized = true;
+            }
             let mut ptr: LPVOID = std::ptr::null_mut();
             let hr = CoCreateInstance(
                 &CLSID_TASKBAR_LIST,
@@ -1034,8 +1120,12 @@ impl WindowsTaskbarAdapter {
             if cnt < 3 || hr == 0 {
                 crate::log_step(&format!("10i. icon handles: {:?}, AddTab: hr=0x{:08X}, ThumbBarAddButtons: hwnd={}, hr=0x{:08X}", icons, hr_tab as u32, hwnd, hr as u32));
             }
-            // 0 = S_OK, 0x800401e5 = CO_E_ALREADYINITIALIZED, 0x80070057 = E_INVALIDARG (buttons already present)
-            if hr == 0 || hr == 0x800401e5_u32 as i32 || hr == 0x80070057_u32 as i32 || cnt >= 5 {
+            // 0 = S_OK, 0x80010106 = RPC_E_CHANGED_MODE, 0x80070057 = E_INVALIDARG (buttons already present)
+            if hr == 0 || hr == 0x80010106_u32 as i32 || hr == 0x80070057_u32 as i32 {
+                self.thumbbar_initialized = true;
+            } else if cnt >= 20 {
+                // Stop retrying after repeated shell rejections, while logging the final HRESULT.
+                crate::log_step(&format!("10i. ThumbBarAddButtons gave up after {} attempts: hr=0x{:08X}", cnt + 1, hr as u32));
                 self.thumbbar_initialized = true;
             }
         }
@@ -1120,7 +1210,7 @@ impl WindowsTaskbarAdapter {
                 tbp_flags: u32,
             ) -> i32 = std::mem::transmute(*vtbl.add(10));
 
-            if total_sec <= 0.0 || is_idle {
+            if !total_sec.is_finite() || total_sec <= 0.0 || is_idle {
                 if self.last_state != 0 {
                     self.last_state = 0;
                     self.last_pct = 0;
@@ -1129,7 +1219,8 @@ impl WindowsTaskbarAdapter {
                 return;
             }
 
-            let completed = (current_sec.clamp(0.0, total_sec) * 100.0) as u64;
+            let safe_cur = if current_sec.is_finite() { current_sec.clamp(0.0, total_sec) } else { 0.0 };
+            let completed = (safe_cur * 100.0) as u64;
             let total = (total_sec * 100.0) as u64;
             let pct = if total > 0 { (completed * 100) / total } else { 0 };
 
@@ -1227,29 +1318,6 @@ impl WindowsTaskbarAdapter {
     }
 }
 
-impl Drop for WindowsTaskbarAdapter {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        unsafe {
-            use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
-            if let Some(icons) = self.icons {
-                for icon in icons {
-                    if icon != 0 {
-                        DestroyIcon(icon as _);
-                    }
-                }
-            }
-            if self.p_taskbar != 0 {
-                let vtbl = *(self.p_taskbar as *const *const usize);
-                let release: unsafe extern "system" fn(this: *mut std::ffi::c_void) -> u32 =
-                    std::mem::transmute(*vtbl.add(2));
-                let _ = release(self.p_taskbar as *mut std::ffi::c_void);
-                self.p_taskbar = 0;
-            }
-        }
-    }
-}
-
 #[cfg(windows)]
 pub fn is_taskbar_autohide() -> bool {
     use windows_sys::Win32::UI::Shell::{SHAppBarMessage, APPBARDATA, ABM_GETSTATE, ABS_AUTOHIDE};
@@ -1299,6 +1367,7 @@ pub fn mark_fullscreen_window(hwnd: isize, fullscreen: bool) {
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitialize(pv_reserved: LPVOID) -> HRESULT;
+        fn CoUninitialize();
         fn CoCreateInstance(
             rclsid: *const GUID,
             p_unk_outer: LPVOID,
@@ -1309,7 +1378,9 @@ pub fn mark_fullscreen_window(hwnd: isize, fullscreen: bool) {
     }
 
     unsafe {
-        CoInitialize(std::ptr::null_mut());
+        let hr_co = CoInitialize(std::ptr::null_mut());
+        // S_OK (0) and S_FALSE (1) both increment the thread COM init count and require CoUninitialize.
+        let should_uninit = hr_co == 0 || hr_co == 1;
         let mut p_taskbar: LPVOID = std::ptr::null_mut();
         let hr = CoCreateInstance(
             &CLSID_TASKBAR_LIST,
@@ -1332,6 +1403,9 @@ pub fn mark_fullscreen_window(hwnd: isize, fullscreen: bool) {
             let release: unsafe extern "system" fn(this: LPVOID) -> u32 =
                 std::mem::transmute(*vtbl.add(2));
             let _ = release(p_taskbar);
+        }
+        if should_uninit {
+            CoUninitialize();
         }
     }
 }

@@ -104,7 +104,12 @@ impl LibraryView {
 
                                     // Title & Episode metadata (bottom 50px)
                                     let text_y = card_rect.top() + 144.0;
-                                    let title_clipped = if item.title.len() > 18 { format!("{}…", &item.title[..16]) } else { item.title.clone() };
+                                    let title_clipped = if item.title.chars().count() > 18 {
+                                        let prefix: String = item.title.chars().take(16).collect();
+                                        format!("{}…", prefix)
+                                    } else {
+                                        item.title.clone()
+                                    };
                                     painter.text(Pos2::new(card_rect.left() + 6.0, text_y), Align2::LEFT_TOP, title_clipped, FontId::proportional(10.5), Color32::WHITE);
 
                                     if let (Some(s), Some(e)) = (item.season, item.episode) {

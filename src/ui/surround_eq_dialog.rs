@@ -493,7 +493,7 @@ impl SurroundEqDialog {
 
         if changed {
             let af_str = config.build_audio_filter_string();
-            player.set_audio_filter(&af_str);
+            player.set_named_audio_filter("surround_eq", &af_str);
         }
 
         None

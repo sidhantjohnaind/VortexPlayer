@@ -5,12 +5,12 @@ pub mod stremio;
 pub mod trakt;
 
 use std::collections::HashSet;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct JaspRuntimeState {
     pub current_file: String,
+    pub active_file: Arc<Mutex<String>>,
     pub parsed: Arc<Mutex<filename::ParsedMedia>>,
     pub skip_segments: Arc<Mutex<Vec<skip::SkipSegment>>>,
     pub jumpscares: Arc<Mutex<Vec<jumpscare::JumpScare>>>,
@@ -37,6 +37,7 @@ impl JaspRuntimeState {
     pub fn new() -> Self {
         Self {
             current_file: String::new(),
+            active_file: Arc::new(Mutex::new(String::new())),
             parsed: Arc::new(Mutex::new(filename::ParsedMedia::default())),
             skip_segments: Arc::new(Mutex::new(Vec::new())),
             jumpscares: Arc::new(Mutex::new(Vec::new())),
@@ -59,6 +60,9 @@ impl JaspRuntimeState {
             return;
         }
         self.current_file = file_path.to_string();
+        if let Ok(mut g) = self.active_file.lock() {
+            *g = file_path.to_string();
+        }
         self.auto_skipped_segments.clear();
         self.auto_skipped_scares.clear();
         self.marked_intro_start = None;
@@ -94,16 +98,21 @@ impl JaspRuntimeState {
         let parsed_arc = Arc::clone(&self.parsed);
         let skip_arc = Arc::clone(&self.skip_segments);
         let scare_arc = Arc::clone(&self.jumpscares);
+        let expected_file = file_path.to_string();
+        let active_file_arc = Arc::clone(&self.active_file);
 
         std::thread::spawn(move || {
             let imdb_id = filename::resolve_imdb_id(&parsed.title, parsed.year, parsed.is_series);
-            let mal_id = if parsed.is_anime || parsed.is_series {
+            let mal_id = if parsed.is_anime {
                 filename::resolve_mal_id(&parsed.title)
             } else {
                 None
             };
             parsed.imdb_id = imdb_id.clone();
             parsed.mal_id = mal_id;
+            if active_file_arc.lock().map(|g| *g != expected_file).unwrap_or(false) {
+                return;
+            }
             if let Ok(mut g) = parsed_arc.lock() {
                 *g = parsed.clone();
             }
@@ -121,6 +130,9 @@ impl JaspRuntimeState {
                     &introdb_key,
                     introdb_auto,
                 );
+                if active_file_arc.lock().map(|g| *g != expected_file).unwrap_or(false) {
+                    return;
+                }
                 if let Ok(mut g) = skip_arc.lock() {
                     *g = segs;
                 }
@@ -128,6 +140,9 @@ impl JaspRuntimeState {
 
             if jumpscare_en {
                 let scares = jumpscare::fetch_jump_scares(&parsed.title, parsed.year, parsed.is_series);
+                if active_file_arc.lock().map(|g| *g != expected_file).unwrap_or(false) {
+                    return;
+                }
                 if let Ok(mut g) = scare_arc.lock() {
                     *g = scares;
                 }
@@ -151,7 +166,12 @@ impl JaspRuntimeState {
             return;
         }
 
-        let desired = if percent_pos >= 80.0 && !self.trakt_scrobbled_80 {
+        let desired = if self.trakt_scrobbled_80 {
+            if is_paused {
+                return;
+            }
+            return;
+        } else if percent_pos >= 80.0 {
             self.trakt_scrobbled_80 = true;
             "stop"
         } else if is_paused {
@@ -201,6 +221,14 @@ impl JaspRuntimeState {
         }
 
         std::thread::spawn(move || {
+            struct LoadingGuard(Arc<AtomicBool>);
+            impl Drop for LoadingGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = LoadingGuard(loading_arc);
+
             let imdb = parsed
                 .imdb_id
                 .or_else(|| filename::resolve_imdb_id(&parsed.title, parsed.year, parsed.is_series));
@@ -233,50 +261,75 @@ impl JaspRuntimeState {
             if let Ok(mut g) = results_arc.lock() {
                 *g = subs;
             }
-            loading_arc.store(false, Ordering::SeqCst);
         });
     }
 }
 
-/// Executes an HTTP GET via `curl` (silent, 10s timeout) and returns the response body.
-pub fn http_get(url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
-    let mut cmd = crate::platform::silent_command("curl");
-    cmd.args(["-sSL", "--max-time", "12", "-w", "\n%{http_code}"]);
-    for (k, v) in headers {
-        cmd.arg("-H").arg(format!("{}: {}", k, v));
+fn validate_http_url_and_headers(url: &str, headers: &[(&str, &str)]) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("Unsupported URL scheme (only http/https allowed)".to_string());
     }
-    cmd.arg(url)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL contains invalid control characters".to_string());
+    }
+    for (k, v) in headers {
+        if k.chars().any(|c| c == '\r' || c == '\n' || c == '\0' || c == ':')
+            || v.chars().any(|c| c == '\r' || c == '\n' || c == '\0')
+        {
+            return Err("Header contains invalid characters".to_string());
+        }
+    }
+    Ok(())
+}
 
-    let out = cmd.output().map_err(|e| format!("curl failed: {}", e))?;
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let (body, code_str) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
-    let code: u16 = code_str.trim().parse().unwrap_or(0);
+/// Executes an HTTP GET via `ureq` (12s timeout, http/https only, no cmdline secrets).
+pub fn http_get(url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+    validate_http_url_and_headers(url, headers)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(12)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut req = agent.get(url.trim());
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.call().map_err(|e| format!("HTTP request failed: {}", e))?;
+    let code = resp.status().as_u16();
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("HTTP body read failed: {}", e))?;
     if (200..300).contains(&code) {
-        Ok(body.to_string())
+        Ok(body)
     } else {
         Err(format!("HTTP {}", code))
     }
 }
 
-/// Executes an HTTP POST with JSON body via `curl` and returns `(status_code, body)`.
+/// Executes an HTTP POST with JSON body via `ureq` and returns `(status_code, body)`.
 pub fn http_post_json(url: &str, json_body: &str, headers: &[(&str, &str)]) -> Result<(u16, String), String> {
-    let mut cmd = crate::platform::silent_command("curl");
-    cmd.args(["-sSL", "--max-time", "15", "-X", "POST", "-w", "\n%{http_code}"]);
-    cmd.arg("-H").arg("Content-Type: application/json");
+    validate_http_url_and_headers(url, headers)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut req = agent.post(url.trim()).header("Content-Type", "application/json");
     for (k, v) in headers {
-        cmd.arg("-H").arg(format!("{}: {}", k, v));
+        req = req.header(*k, *v);
     }
-    cmd.arg("-d").arg(json_body).arg(url)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-
-    let out = cmd.output().map_err(|e| format!("curl failed: {}", e))?;
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let (body, code_str) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
-    let code: u16 = code_str.trim().parse().unwrap_or(0);
-    Ok((code, body.to_string()))
+    let resp = req
+        .send(json_body)
+        .map_err(|e| format!("HTTP POST failed: {}", e))?;
+    let code = resp.status().as_u16();
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("HTTP body read failed: {}", e))?;
+    Ok((code, body))
 }
 
 pub fn url_encode(s: &str) -> String {

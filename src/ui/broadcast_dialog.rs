@@ -27,12 +27,42 @@ impl Default for BroadcastDialog {
     }
 }
 
+impl Drop for BroadcastDialog {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl BroadcastDialog {
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn render(&mut self, ctx: &egui::Context, stats: &crate::engine::MediaStats) {
+        // Reap finished/crashed ffmpeg process even while the dialog is closed.
+        if let Some(ref mut child) = self.process {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    self.process = None;
+                    self.is_broadcasting = false;
+                    self.status = if status.success() {
+                        "Broadcast ended.".to_string()
+                    } else {
+                        format!("Broadcast exited with status: {}", status)
+                    };
+                }
+                Err(e) => {
+                    self.process = None;
+                    self.is_broadcasting = false;
+                    self.status = format!("Broadcast process error: {}", e);
+                }
+                Ok(None) => {}
+            }
+        }
+
         if !self.is_open {
             return;
         }
@@ -73,18 +103,24 @@ impl BroadcastDialog {
                         if ui.add(egui::Button::new(RichText::new("⏹ Stop Live Stream").color(Color32::WHITE)).fill(Color32::from_rgb(180, 40, 40))).clicked() {
                             if let Some(mut child) = self.process.take() {
                                 let _ = child.kill();
+                                let _ = child.wait();
                             }
                             self.is_broadcasting = false;
                             self.status = "Broadcast stopped.".to_string();
                         }
                     } else {
                         if ui.add(egui::Button::new(RichText::new("🔴 Start Live Broadcast").color(Color32::WHITE)).fill(Color32::from_rgb(180, 40, 40))).clicked() {
-                            if !self.stream_key.is_empty() && !stats.file_path.is_empty() {
-                                let target_url = format!("{}{}", self.rtmp_url, self.stream_key);
+                            let url_trim = self.rtmp_url.trim();
+                            let key_trim = self.stream_key.trim();
+                            let lower = url_trim.to_ascii_lowercase();
+                            if !(lower.starts_with("rtmp://") || lower.starts_with("rtmps://")) {
+                                self.status = "RTMP URL must start with rtmp:// or rtmps://.".to_string();
+                            } else if !key_trim.is_empty() && !stats.file_path.is_empty() {
+                                let target_url = format!("{}{}", url_trim, key_trim);
                                 let child = crate::platform::silent_command("ffmpeg")
-                                    .args(&[
+                                    .args([
                                         "-re",
-                                        "-ss", &format!("{:.1}", stats.time_pos),
+                                        "-ss", &format!("{:.1}", stats.time_pos.max(0.0)),
                                         "-i", &stats.file_path,
                                         "-c:v", "libx264",
                                         "-preset", "veryfast",
@@ -92,7 +128,7 @@ impl BroadcastDialog {
                                         "-c:a", "aac",
                                         "-b:a", "160k",
                                         "-f", "flv",
-                                        &target_url
+                                        &target_url,
                                     ])
                                     .spawn();
 

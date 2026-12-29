@@ -43,6 +43,76 @@ impl DiscNavigationDialog {
         Self::default()
     }
 
+    fn scan_disc_titles(dir: &std::path::Path) -> Vec<DiscTitleInfo> {
+        let mut found = Vec::new();
+        // Check DVD VIDEO_TS structure
+        let video_ts = if dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("VIDEO_TS")) {
+            dir.to_path_buf()
+        } else {
+            dir.join("VIDEO_TS")
+        };
+        if video_ts.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&video_ts) {
+                let mut nums: Vec<u32> = entries
+                    .flatten()
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().to_ascii_uppercase();
+                        if name.starts_with("VTS_") && name.ends_with("_0.IFO") && name.len() >= 12 {
+                            name[4..6].parse::<u32>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                nums.sort();
+                nums.dedup();
+                for n in nums {
+                    found.push(DiscTitleInfo {
+                        title_number: n,
+                        duration_seconds: 0.0,
+                        chapters_count: 0,
+                        audio_languages: Vec::new(),
+                        subtitle_languages: Vec::new(),
+                    });
+                }
+            }
+        }
+        // Check Blu-ray BDMV/PLAYLIST structure
+        if found.is_empty() {
+            let playlist_dir = if dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("BDMV")) {
+                dir.join("PLAYLIST")
+            } else {
+                dir.join("BDMV").join("PLAYLIST")
+            };
+            if playlist_dir.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&playlist_dir) {
+                    let mut nums: Vec<u32> = entries
+                        .flatten()
+                        .filter_map(|e| {
+                            let path = e.path();
+                            if path.extension().is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case("mpls")) {
+                                path.file_stem()?.to_string_lossy().parse::<u32>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    nums.sort();
+                    for n in nums.into_iter().take(50) {
+                        found.push(DiscTitleInfo {
+                            title_number: n,
+                            duration_seconds: 0.0,
+                            chapters_count: 0,
+                            audio_languages: Vec::new(),
+                            subtitle_languages: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        found
+    }
+
     pub fn format_duration(seconds: f64) -> String {
         let h = (seconds / 3600.0).floor() as u32;
         let m = ((seconds % 3600.0) / 60.0).floor() as u32;
@@ -82,6 +152,10 @@ impl DiscNavigationDialog {
                             if ui.button("📂 Open VIDEO_TS / BDMV / ISO...").clicked() {
                                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                     self.disc_path = dir.to_string_lossy().to_string();
+                                    self.titles = Self::scan_disc_titles(&dir);
+                                    if let Some(first) = self.titles.first() {
+                                        self.selected_title = first.title_number;
+                                    }
                                 }
                             }
                         });
@@ -141,7 +215,8 @@ impl DiscNavigationDialog {
                                         ui.horizontal(|ui| {
                                             if ui.button(format!("▶ Title {}", title.title_number)).clicked() {
                                                 self.selected_title = title.title_number;
-                                                let disc_url = format!("dvd://{} --dvd-device=\"{}\"", title.title_number, self.disc_path);
+                                                player.set_property_string("dvd-device", &self.disc_path);
+                                                let disc_url = format!("dvd://{}", title.title_number);
                                                 player.load_file(&disc_url);
                                                 player.play();
                                             }
@@ -161,8 +236,8 @@ impl DiscNavigationDialog {
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("▶ Play Main Feature (Title 1)").clicked() {
-                            let disc_url = format!("dvd://1 --dvd-device=\"{}\"", self.disc_path);
-                            player.load_file(&disc_url);
+                            player.set_property_string("dvd-device", &self.disc_path);
+                            player.load_file("dvd://1");
                             player.play();
                             self.is_open = false;
                         }
@@ -184,7 +259,12 @@ impl DiscNavigationDialog {
     pub fn eject_drive(_drive_str: &str) {
         #[cfg(windows)]
         {
-            let letter = _drive_str.chars().next().unwrap_or('D');
+            let letter = _drive_str
+                .chars()
+                .next()
+                .filter(|c| c.is_ascii_alphabetic())
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or('D');
             let script = format!(
                 "(New-Object -com 'Shell.Application').Namespace(17).ParseName('{}:').InvokeVerb('Eject')",
                 letter

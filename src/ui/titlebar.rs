@@ -227,7 +227,6 @@ impl TitleBar {
         );
         if close_resp.clicked() {
             close_clicked = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         btn_right -= btn_w + 2.0;
 

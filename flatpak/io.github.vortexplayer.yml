@@ -1,0 +1,207 @@
+id: io.github.vortexplayer
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: vortex-player-egui
+
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=all
+  - --share=network
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0:ro
+  - --filesystem=host:ro
+  - --filesystem=/tmp:rw
+  - --filesystem=xdg-videos:rw
+  - --filesystem=xdg-music:rw
+  - --filesystem=xdg-pictures:rw
+  - --env=LC_NUMERIC=C
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.gnome.SessionManager
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+
+modules:
+  # Build libmpv against the Freedesktop Platform's FFmpeg (and codecs-extra extension).
+  # Dependency versions/commits mirror Flathub's io.mpv.Mpv manifest for runtime 26.08.
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dwerror=false
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dbuild-date=false
+      - -Dcdda=disabled
+      - -Dcplugins=disabled
+      - -Ddvbin=disabled
+      - -Ddvdnav=disabled
+      - -Diconv=enabled
+      - -Djavascript=disabled
+      - -Djpeg=enabled
+      - -Dlcms2=enabled
+      - -Dlibarchive=enabled
+      - -Dlibavdevice=enabled
+      - -Dlibbluray=disabled
+      - -Dlua=disabled
+      - -Drubberband=enabled
+      - -Duchardet=enabled
+      - -Dvapoursynth=disabled
+      - -Dvector=enabled
+      - -Dzimg=enabled
+      - -Dzlib=enabled
+      - -Dalsa=enabled
+      - -Djack=disabled
+      - -Dopenal=disabled
+      - -Dpipewire=enabled
+      - -Dpulse=enabled
+      - -Ddmabuf-wayland=enabled
+      - -Ddrm=enabled
+      - -Degl=enabled
+      - -Degl-drm=enabled
+      - -Degl-wayland=enabled
+      - -Degl-x11=enabled
+      - -Dgbm=enabled
+      - -Dgl=enabled
+      - -Dgl-x11=enabled
+      - -Dplain-gl=enabled
+      - -Dvdpau=enabled
+      - -Dvdpau-gl-x11=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+      - -Dvaapi-wayland=enabled
+      - -Dvaapi-x11=enabled
+      - -Dvulkan=enabled
+      - -Dwayland=enabled
+      - -Dx11=enabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+    modules:
+      - name: uchardet
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_STATIC=0
+          - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cleanup:
+          - /bin
+          - /include
+          - /lib/pkgconfig
+          - /share/man
+        sources:
+          - type: archive
+            url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+            sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+
+      - name: libass
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+        config-opts:
+          - --disable-static
+          - --enable-asm
+          - --enable-harfbuzz
+          - --enable-fontconfig
+        sources:
+          - type: git
+            url: https://github.com/libass/libass.git
+            tag: 0.17.5
+            commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
+
+      - name: zimg
+        config-opts:
+          - --disable-static
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+          - /share/doc
+        sources:
+          - type: archive
+            archive-type: tar
+            url: https://api.github.com/repos/sekrit-twc/zimg/tarball/release-3.0.6
+            sha256: 15140e491c4ce9db5f02a038d8a1eb53e9151b55eeed06a2899425a6ebfef367
+
+      - name: rubberband
+        buildsystem: meson
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+        sources:
+          - type: git
+            url: https://github.com/breakfastquay/rubberband.git
+            tag: v4.0.0
+            commit: 1d95888bec3ae0a17c0c4af791810d5a63f6bc35
+
+      - name: libplacebo
+        buildsystem: meson
+        config-opts:
+          - -Dvulkan=enabled
+          - -Dshaderc=enabled
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+        sources:
+          - type: git
+            url: https://code.videolan.org/videolan/libplacebo.git
+            tag: v7.387.0
+            commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+      - name: libdisplay-info
+        buildsystem: meson
+        sources:
+          - type: archive
+            url: https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+            sha256: 43b180baa143e2035654759d84e2b2f5ee77d5fe817c423838c7fe59c0d68459
+        modules:
+          - name: hwdata
+            buildsystem: autotools
+            sources:
+              - type: archive
+                archive-type: tar
+                url: https://api.github.com/repos/vcrhonek/hwdata/tarball/v0.414
+                sha256: 9e0f07fdc6c10582664eed4f924ad534b3ac7bdf172a70307b8a50b006e0bc74
+
+  - name: vortex-player
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/vortex-player/cargo
+    build-commands:
+      - cargo --offline build --release --manifest-path Cargo.toml --config .flatpak-cargo-config.toml
+      - install -Dm755 target/release/vortex-player-egui /app/bin/vortex-player-egui
+      - install -Dm644 assets/icon.png /app/share/icons/hicolor/256x256/apps/io.github.vortexplayer.png
+      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.vortexplayer.svg
+      - install -Dm644 flatpak/io.github.vortexplayer.desktop /app/share/applications/io.github.vortexplayer.desktop
+      - install -Dm644 flatpak/io.github.vortexplayer.metainfo.xml /app/share/metainfo/io.github.vortexplayer.metainfo.xml
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - .git
+          - .jj
+          - AppDir
+          - .flatpak-builder
+          - flatpak-build
+          - flatpak-repo
+          - dist-flatpak
+          - dist-linux
+          - dist-appimage
+          - dist-cross
+          - dist-win
+          - dist-macos-arm64
+          - dist-macos-x64

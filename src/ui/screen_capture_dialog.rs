@@ -135,7 +135,8 @@ impl ScreenCaptureDialog {
                             .fill(Color32::from_rgb(40, 140, 80))
                             .min_size(Vec2::new(ui.available_width(), 32.0)),
                     ).clicked() {
-                        let stream_uri = self.build_capture_url();
+                        let (stream_uri, lavf_opts) = self.build_capture_spec();
+                        player.set_property_string("demuxer-lavf-o", &lavf_opts);
                         player.load_file(&stream_uri);
                         player.play();
                         self.is_open = false;
@@ -155,25 +156,68 @@ impl ScreenCaptureDialog {
         self.is_open = open;
     }
 
-    pub fn build_capture_url(&self) -> String {
+    pub fn build_capture_spec(&self) -> (String, String) {
         let draw_mouse_val = if self.capture_mouse { 1 } else { 0 };
-        match self.source_type {
-            CaptureSourceType::PrimaryMonitor => {
-                format!("avdevice://gdigrab:desktop?framerate={}&draw_mouse={}", self.framerate, draw_mouse_val)
-            }
-            CaptureSourceType::SecondaryMonitor => {
-                format!("avdevice://gdigrab:desktop?framerate={}&draw_mouse={}&offset_x=1920", self.framerate, draw_mouse_val)
-            }
-            CaptureSourceType::CustomRegion => {
-                format!(
-                    "avdevice://gdigrab:desktop?framerate={}&draw_mouse={}&offset_x={}&offset_y={}&video_size={}x{}",
-                    self.framerate, draw_mouse_val, self.region_x, self.region_y, self.region_w, self.region_h
-                )
-            }
-            CaptureSourceType::ActiveWindow => {
-                let win = if self.window_title.is_empty() { "VortexPlayer" } else { &self.window_title };
-                format!("avdevice://gdigrab:title={}&framerate={}&draw_mouse={}", win, self.framerate, draw_mouse_val)
-            }
+        #[cfg(windows)]
+        {
+            let mut opts = vec![
+                format!("framerate={}", self.framerate),
+                format!("draw_mouse={}", draw_mouse_val),
+            ];
+            let uri = match self.source_type {
+                CaptureSourceType::PrimaryMonitor => "avdevice://gdigrab:desktop".to_string(),
+                CaptureSourceType::SecondaryMonitor => {
+                    opts.push("offset_x=1920".to_string());
+                    "avdevice://gdigrab:desktop".to_string()
+                }
+                CaptureSourceType::CustomRegion => {
+                    opts.push(format!("offset_x={}", self.region_x));
+                    opts.push(format!("offset_y={}", self.region_y));
+                    opts.push(format!("video_size={}x{}", self.region_w, self.region_h));
+                    "avdevice://gdigrab:desktop".to_string()
+                }
+                CaptureSourceType::ActiveWindow => {
+                    let win = if self.window_title.trim().is_empty() {
+                        "VortexPlayer".to_string()
+                    } else {
+                        self.window_title.trim().replace(['\r', '\n', ':'], " ")
+                    };
+                    format!("avdevice://gdigrab:title={}", win)
+                }
+            };
+            (uri, opts.join(","))
         }
+        #[cfg(target_os = "macos")]
+        {
+            let opts = format!("framerate={},capture_cursor={}", self.framerate, draw_mouse_val);
+            let uri = match self.source_type {
+                CaptureSourceType::SecondaryMonitor => "avdevice://avfoundation:1:none".to_string(),
+                _ => "avdevice://avfoundation:0:none".to_string(),
+            };
+            (uri, opts)
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0.0".to_string());
+            let mut opts = vec![
+                format!("framerate={}", self.framerate),
+                format!("draw_mouse={}", draw_mouse_val),
+            ];
+            let uri = match self.source_type {
+                CaptureSourceType::CustomRegion => {
+                    opts.push(format!("video_size={}x{}", self.region_w, self.region_h));
+                    format!("avdevice://x11grab:{}+{},{}", display, self.region_x, self.region_y)
+                }
+                CaptureSourceType::SecondaryMonitor => {
+                    format!("avdevice://x11grab:{}+1920,0", display)
+                }
+                _ => format!("avdevice://x11grab:{}", display),
+            };
+            (uri, opts.join(","))
+        }
+    }
+
+    pub fn build_capture_url(&self) -> String {
+        self.build_capture_spec().0
     }
 }

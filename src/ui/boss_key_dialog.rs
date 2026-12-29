@@ -32,6 +32,7 @@ pub struct BossKeyDialog {
     pub restore_unmute: bool,
     pub key_shortcut_desc: String,
     pub status_message: String,
+    pending_restore_playback: bool,
 }
 
 impl Default for BossKeyDialog {
@@ -43,14 +44,22 @@ impl Default for BossKeyDialog {
             auto_pause_on_hide: true,
             auto_mute_on_hide: true,
             restore_unmute: true,
-            key_shortcut_desc: "Ctrl+Alt+B or ESC".to_string(),
+            key_shortcut_desc: "Ctrl+Alt+K or ESC".to_string(),
             status_message: "Boss key armed. Press shortcut to instantly conceal player.".to_string(),
+            pending_restore_playback: false,
         }
     }
 }
 
 impl BossKeyDialog {
     pub fn new() -> Self { Self::default() }
+
+    /// Consumes a pending unmute/unpause request triggered when exiting MuteAndBlank.
+    pub fn take_restore_playback(&mut self) -> bool {
+        let pending = self.pending_restore_playback;
+        self.pending_restore_playback = false;
+        pending
+    }
 
     pub fn trigger_boss_key(
         &mut self,
@@ -88,6 +97,30 @@ impl BossKeyDialog {
     }
 
     pub fn render(&mut self, ctx: &egui::Context) {
+        if self.is_triggered && self.action == BossKeyAction::MuteAndBlank {
+            let screen = ctx.content_rect();
+            let mut restore = false;
+            egui::Area::new(egui::Id::new("boss_key_blank_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    let (_r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(screen, 0.0, Color32::BLACK);
+                    if resp.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        restore = true;
+                    }
+                });
+            if restore {
+                self.is_triggered = false;
+                if self.restore_unmute {
+                    self.pending_restore_playback = true;
+                    self.status_message = "Restored from black screen (audio/playback restored).".to_string();
+                } else {
+                    self.status_message = "Restored from black screen.".to_string();
+                }
+            }
+            return;
+        }
         if !self.is_open { return; }
         let mut open = self.is_open;
         crate::ui::native_window::show_native_window(

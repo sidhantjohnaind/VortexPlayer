@@ -125,6 +125,7 @@ impl ColorLutDialog {
                 ui.horizontal(|ui| {
                     if ui.button("↺ Reset").clicked() {
                         *self = Self { is_open: true, ..Self::default() };
+                        player.set_property_string("gamut-mapping-mode", "auto");
                         self.apply_to_player(player);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

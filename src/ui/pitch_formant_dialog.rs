@@ -64,13 +64,13 @@ impl PitchFormantDialog {
 
     pub fn apply_to_player(&self, player: &crate::engine::Player) {
         if !self.is_active || (self.semitones == 0.0 && self.cents == 0.0) {
-            player.set_audio_filter("");
+            player.set_named_audio_filter("pitch", "");
         } else {
             let total_semitones = self.semitones + (self.cents / 100.0);
             let pitch_scale = 2.0_f32.powf(total_semitones / 12.0);
             let formant_mode = if self.preserve_formants { "preserved" } else { "shifted" };
-            let af = format!("rubberband=pitch={:.4}:formant={}", pitch_scale, formant_mode);
-            player.set_audio_filter(&format!("lavfi=[{}]", af));
+            let af = format!("rubberband=pitch-scale={:.4}:formant={}", pitch_scale, formant_mode);
+            player.set_named_audio_filter("pitch", &format!("lavfi=[{}]", af));
         }
     }
 
@@ -126,9 +126,19 @@ impl PitchFormantDialog {
                                             PitchKeyPreset::Minus1Semitone => { self.semitones = -1.0; self.cents = 0.0; }
                                             PitchKeyPreset::Minus2Semitones => { self.semitones = -2.0; self.cents = 0.0; }
                                             PitchKeyPreset::Minus3Semitones => { self.semitones = -3.0; self.cents = 0.0; }
-                                            PitchKeyPreset::Nightcore => { self.semitones = 4.0; self.cents = 0.0; }
-                                            PitchKeyPreset::Daycore => { self.semitones = -4.0; self.cents = 0.0; }
-                                            _ => {}
+                                            PitchKeyPreset::Nightcore => {
+                                                self.semitones = 4.0;
+                                                self.cents = 0.0;
+                                                player.set_speed(1.25);
+                                            }
+                                            PitchKeyPreset::Daycore => {
+                                                self.semitones = -4.0;
+                                                self.cents = 0.0;
+                                                player.set_speed(0.85);
+                                            }
+                                            _ => {
+                                                player.set_speed(1.0);
+                                            }
                                         }
                                         changed = true;
                                     }
@@ -166,6 +176,7 @@ impl PitchFormantDialog {
                 ui.horizontal(|ui| {
                     if ui.button("↺ Reset Pitch").clicked() {
                         *self = Self { is_open: true, ..Self::default() };
+                        player.set_speed(1.0);
                         self.apply_to_player(player);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

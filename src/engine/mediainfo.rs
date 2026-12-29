@@ -56,21 +56,9 @@ pub fn find_mediainfo_exe() -> Option<PathBuf> {
         }
     }
 
-    // 3. Windows-specific paths (project root, build output, WinGet)
+    // 3. Windows-specific paths (WinGet)
     #[cfg(windows)]
     {
-        let proj_candidate = PathBuf::from(r"d:\Programming\VIDPLAYER-egui\MediaInfo.exe");
-        if proj_candidate.is_file() {
-            return Some(proj_candidate);
-        }
-
-        for target_dir in &["D:\\temp\\rust\\target\\debug\\MediaInfo.exe", "D:\\temp\\rust\\target\\release\\MediaInfo.exe"] {
-            let p = PathBuf::from(target_dir);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-
         if let Some(local_app_data) = dirs::data_local_dir() {
             let winget_path = local_app_data.join(r"Microsoft\WinGet\Packages\MediaArea.MediaInfo_Microsoft.Winget.Source_8wekyb3d8bbwe\MediaInfo.exe");
             if winget_path.is_file() {
@@ -97,7 +85,7 @@ pub fn find_mediainfo_exe() -> Option<PathBuf> {
 /// Invokes the MediaInfo CLI without displaying any console window on Windows.
 pub fn query_mediainfo_cli(exe_path: &Path, file_path: &str) -> Option<String> {
     let mut cmd = Command::new(exe_path);
-    cmd.arg(file_path);
+    cmd.args(["--", file_path]);
 
     #[cfg(windows)]
     {
@@ -160,31 +148,31 @@ pub fn get_mediainfo_text(file_path: &str, stats: &MediaStats) -> String {
         let stats_clone = stats.clone();
 
         thread::spawn(move || {
+            struct PendingGuard(String);
+            impl Drop for PendingGuard {
+                fn drop(&mut self) {
+                    let mut pending = get_pending().lock().unwrap_or_else(|e| e.into_inner());
+                    pending.remove(&self.0);
+                }
+            }
+            let _guard = PendingGuard(file_path_owned.clone());
+
             let cli_result = if let Some(exe) = find_mediainfo_exe() {
                 query_mediainfo_cli(&exe, &file_path_owned)
             } else {
                 None
             };
 
-            let final_output = cli_result
-                .or_else(|| query_ffprobe_info(&file_path_owned))
-                .unwrap_or_else(|| generate_synthesized_file_info(&stats_clone));
-
-            // Store in cache
-            {
+            if let Some(final_output) = cli_result.or_else(|| query_ffprobe_info(&file_path_owned)) {
                 let mut cache = get_cache().lock().unwrap_or_else(|e| e.into_inner());
-                // Cap cache to 12 items to avoid unbounded memory growth
                 if cache.len() > 12 {
                     cache.clear();
                 }
                 cache.insert(file_path_owned.clone(), final_output);
             }
-
-            // Remove from pending set
-            {
-                let mut pending = get_pending().lock().unwrap_or_else(|e| e.into_inner());
-                pending.remove(&file_path_owned);
-            }
+            // Do not permanently cache incomplete synthesized fallback; leave uncached
+            // so future inspections can retry once stats or tools are ready.
+            let _ = stats_clone;
         });
     }
 
@@ -585,6 +573,7 @@ pub fn query_ffprobe_info(file_path: &str) -> Option<String> {
         "-show_format",
         "-show_streams",
         "-show_chapters",
+        "--",
         file_path,
     ]);
 

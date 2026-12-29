@@ -331,34 +331,25 @@ impl SubtitleConvertDialog {
     }
 
     fn translate_chunk_via_curl(text: &str, target_lang: &str) -> Result<String, String> {
-        let output = crate::platform::silent_command("curl")
-            .args([
-                "-sS",
-                "--max-time",
-                "15",
-                "-A",
-                "Mozilla/5.0",
-                "--get",
-                "--data-urlencode",
-                "client=gtx",
-                "--data-urlencode",
-                "sl=auto",
-                "--data-urlencode",
-                &format!("tl={}", target_lang),
-                "--data-urlencode",
-                "dt=t",
-                "--data-urlencode",
-                &format!("q={}", text),
-                "https://translate.googleapis.com/translate_a/single",
-            ])
-            .output()
-            .map_err(|e| format!("Failed to invoke curl: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("Translation request failed: {}", stderr.trim()));
-        }
-        let body = String::from_utf8_lossy(&output.stdout);
+        let encoded_tl = crate::ui::subtitle_lookup_dialog::url_encode(target_lang);
+        let encoded_q = crate::ui::subtitle_lookup_dialog::url_encode(text);
+        let url = format!(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+            encoded_tl, encoded_q
+        );
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(15)))
+            .build()
+            .into();
+        let resp = agent
+            .get(&url)
+            .header("User-Agent", "Mozilla/5.0")
+            .call()
+            .map_err(|e| format!("Translation request failed: {}", e))?;
+        let body = resp
+            .into_body()
+            .read_to_string()
+            .map_err(|e| format!("Failed to read translation response: {}", e))?;
         Self::parse_gtx_translation_text(&body)
     }
 
@@ -406,17 +397,22 @@ impl SubtitleConvertDialog {
         let output_format = self.output_format;
         let source_override = self.source_file_override.clone();
         let save_next = self.save_next_to_media;
+        let selected_track = stats.subtitle_tracks.iter().find(|t| t.is_selected);
+        let selected_external_path = selected_track
+            .filter(|t| t.is_external && !t.external_filename.is_empty())
+            .map(|t| PathBuf::from(&t.external_filename));
         let selected_sub_idx = stats
             .subtitle_tracks
             .iter()
+            .filter(|t| !t.is_external)
             .position(|t| t.is_selected)
             .unwrap_or(0);
-        let has_selected_sub = stats.subtitle_tracks.iter().any(|t| t.is_selected);
+        let has_selected_sub = selected_track.is_some();
 
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.auto_applied_path = None;
         {
-            let mut p = self.progress.lock().unwrap();
+            let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
             p.is_running = true;
             p.completed_cues = 0;
             p.total_cues = 0;
@@ -451,7 +447,7 @@ impl SubtitleConvertDialog {
                     match load_subtitles_from_file(src) {
                         Ok(c) => c,
                         Err(e) => {
-                            let mut p = progress_arc.lock().unwrap();
+                            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                             p.is_running = false;
                             p.error = Some(format!("Failed to read subtitle file: {}", e));
                             egui_ctx.request_repaint();
@@ -459,10 +455,30 @@ impl SubtitleConvertDialog {
                         }
                     }
                 }
+            } else if let Some(ref ext_src) = selected_external_path.filter(|p| p.is_file()) {
+                match load_subtitles_from_file(ext_src) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
+                        p.is_running = false;
+                        p.error = Some(format!("Failed to read external subtitle file: {}", e));
+                        egui_ctx.request_repaint();
+                        return;
+                    }
+                }
             } else if has_selected_sub && media_path.as_ref().map_or(false, |m| m.is_file()) {
                 let mpath = media_path.as_ref().unwrap();
                 let extract_ext = if output_format == SubtitleOutputFormat::Ass { "ass" } else { "srt" };
-                let tmp_extract = std::env::temp_dir().join(format!("vortex_extract_source.{}", extract_ext));
+                let run_ns = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let tmp_extract = std::env::temp_dir().join(format!(
+                    "vortex_extract_source_{}_{}.{}",
+                    std::process::id(),
+                    run_ns,
+                    extract_ext
+                ));
                 let map_arg = format!("0:s:{}", selected_sub_idx);
                 if let Ok(mut p) = progress_arc.lock() {
                     p.status = "Extracting active subtitle track...".to_string();
@@ -507,7 +523,7 @@ impl SubtitleConvertDialog {
                     raw_ass_source = None;
                     explorer_cues
                 } else {
-                    let mut p = progress_arc.lock().unwrap();
+                    let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                     p.is_running = false;
                     p.error = Some("Could not extract embedded subtitle track (or track is image-based PGS/VobSub). Try browsing an .srt/.ass/.vtt file.".to_string());
                     egui_ctx.request_repaint();
@@ -520,7 +536,7 @@ impl SubtitleConvertDialog {
             };
 
             if cues.is_empty() {
-                let mut p = progress_arc.lock().unwrap();
+                let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                 p.is_running = false;
                 p.error = Some("No subtitle cues found. Load a subtitle or pick a file with Browse...".to_string());
                 egui_ctx.request_repaint();
@@ -529,7 +545,7 @@ impl SubtitleConvertDialog {
 
             let total = cues.len();
             {
-                let mut p = progress_arc.lock().unwrap();
+                let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                 p.total_cues = total;
                 p.status = if effective_lang == "srt_only" {
                     format!("Converting {} cues to .{}...", total, output_format.ext())
@@ -543,13 +559,13 @@ impl SubtitleConvertDialog {
 
             if effective_lang == "srt_only" {
                 converted = cues;
-                let mut p = progress_arc.lock().unwrap();
+                let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                 p.completed_cues = total;
             } else {
                 let mut i = 0;
                 while i < total {
                     if cancel_arc.load(Ordering::SeqCst) {
-                        let mut p = progress_arc.lock().unwrap();
+                        let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                         p.is_running = false;
                         p.status = "Cancelled.".to_string();
                         egui_ctx.request_repaint();
@@ -579,7 +595,7 @@ impl SubtitleConvertDialog {
                             }
                         }
                         Err(err) => {
-                            let mut p = progress_arc.lock().unwrap();
+                            let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                             p.is_running = false;
                             p.error = Some(err);
                             egui_ctx.request_repaint();
@@ -624,7 +640,7 @@ impl SubtitleConvertDialog {
                         .take(4)
                         .map(|(s, _, t)| format!("[{}] {}", Self::format_srt_timestamp(*s), t))
                         .collect();
-                    let mut p = progress_arc.lock().unwrap();
+                    let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                     p.is_running = false;
                     p.completed_cues = total;
                     p.output_path = Some(out_path);
@@ -632,7 +648,7 @@ impl SubtitleConvertDialog {
                     p.status = format!("✓ Ready ({} cues, .{})", total, output_format.ext());
                 }
                 Err(e) => {
-                    let mut p = progress_arc.lock().unwrap();
+                    let mut p = progress_arc.lock().unwrap_or_else(|e| e.into_inner());
                     p.is_running = false;
                     p.error = Some(format!("Failed to write .{} file: {}", output_format.ext(), e));
                 }
@@ -653,7 +669,7 @@ impl SubtitleConvertDialog {
             return None;
         }
 
-        let prog_snapshot = self.progress.lock().unwrap().clone();
+        let prog_snapshot = self.progress.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if !prog_snapshot.is_running {
             if let Some(ref out_path) = prog_snapshot.output_path {
                 if self.apply_on_fly && self.auto_applied_path.as_ref() != Some(out_path) {
@@ -866,7 +882,10 @@ impl SubtitleConvertDialog {
                     .set_file_name(format!("converted.{}", ext))
                     .save_file()
                 {
-                    let _ = std::fs::copy(src_out, dest);
+                    if let Err(e) = std::fs::copy(src_out, dest) {
+                        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+                        p.error = Some(format!("Failed to save subtitle file: {}", e));
+                    }
                 }
             }
         }

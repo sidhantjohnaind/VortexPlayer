@@ -30,7 +30,7 @@ pub fn show_native_window(
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::new()
-                .fill(Color32::from_rgba_premultiplied(16, 18, 24, 250))
+                .fill(Color32::from_rgba_unmultiplied(16, 18, 24, 250))
                 .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 70)))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::same(12))

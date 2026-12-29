@@ -97,12 +97,20 @@ APPDATA
 # ---------------------------------------------------------------------------
 echo "--- Bundling libmpv and multimedia libraries ---"
 
-# Find and copy libmpv
-LIBMPV_PATH=$(ldconfig -p 2>/dev/null | grep 'libmpv.so' | head -1 | awk '{print $NF}') || true
-if [ -z "$LIBMPV_PATH" ] && [ -f "/usr/lib/x86_64-linux-gnu/libmpv.so.2" ]; then
-    LIBMPV_PATH="/usr/lib/x86_64-linux-gnu/libmpv.so.2"
-elif [ -z "$LIBMPV_PATH" ] && [ -f "/usr/lib/x86_64-linux-gnu/libmpv.so.1" ]; then
-    LIBMPV_PATH="/usr/lib/x86_64-linux-gnu/libmpv.so.1"
+# Find and copy libmpv across Debian/Ubuntu, Fedora/RHEL/openSUSE, Arch, and multiarch layouts
+LIBMPV_PATH=$(ldconfig -p 2>/dev/null | grep 'libmpv\.so' | head -1 | awk '{print $NF}') || true
+if [ -z "$LIBMPV_PATH" ]; then
+    for cand in \
+        "/usr/lib/x86_64-linux-gnu/libmpv.so.2" "/usr/lib/x86_64-linux-gnu/libmpv.so.1" \
+        "/usr/lib64/libmpv.so.2" "/usr/lib64/libmpv.so.1" \
+        "/usr/lib/aarch64-linux-gnu/libmpv.so.2" "/usr/lib/arm-linux-gnueabihf/libmpv.so.2" \
+        "/usr/lib/riscv64-linux-gnu/libmpv.so.2" \
+        "/usr/lib/libmpv.so.2" "/usr/lib/libmpv.so.1"; do
+        if [ -f "$cand" ]; then
+            LIBMPV_PATH="$cand"
+            break
+        fi
+    done
 fi
 
 if [ -n "$LIBMPV_PATH" ]; then
@@ -110,13 +118,18 @@ if [ -n "$LIBMPV_PATH" ]; then
     cp -L "$LIBMPV_PATH" "$APPDIR/usr/lib/"
     # Create all standard symlinks
     REAL_NAME=$(basename "$LIBMPV_PATH")
-    (cd "$APPDIR/usr/lib" && ln -sf "$REAL_NAME" libmpv.so.2 2>/dev/null || true)
-    (cd "$APPDIR/usr/lib" && ln -sf "$REAL_NAME" libmpv.so.1 2>/dev/null || true)
-    (cd "$APPDIR/usr/lib" && ln -sf "$REAL_NAME" libmpv.so 2>/dev/null || true)
+    (
+        cd "$APPDIR/usr/lib"
+        for link_name in libmpv.so.2 libmpv.so.1 libmpv.so; do
+            if [ "$link_name" != "$REAL_NAME" ]; then
+                ln -sf "$REAL_NAME" "$link_name" 2>/dev/null || true
+            fi
+        done
+    )
 
     # Recursively resolve and bundle shared library dependencies of libmpv
-    # Exclude core system libs that must come from the host
-    EXCLUDE_LIBS="linux-vdso|ld-linux|libpthread|libdl|librt|libm\.so|libc\.so|libstdc\+\+|libgcc_s|libGL\.so|libEGL|libGLX|libGLdispatch|libX11\.so|libxcb\.so|libwayland|libdrm|libnvidia|libcuda|libvdpau\.so\b|libva\.so\b|libva-drm|libva-x11|libva-wayland|libasound|libpulse|libpipewire|libsystemd|libdbus"
+    # Exclude core system, ABI, TLS, font, display, audio, and GPU libs that must come from the host
+    EXCLUDE_LIBS="linux-vdso|ld-linux|libpthread|libdl|librt|libm\.so|libc\.so|libstdc\+\+|libgcc_s|libGL\.so|libEGL|libGLX|libGLdispatch|libOpenGL|libX11|libXext|libxcb|libwayland|libxkbcommon|libdrm|libnvidia|libcuda|libvdpau\.so\b|libva\.so\b|libva-drm|libva-x11|libva-wayland|libvulkan\.so|libasound|libpulse|libpipewire|libjack|libsystemd|libdbus|libglib-2|libgobject-2|libgmodule-2|libgio-2|libxml2|libgnutls|libssl|libcrypto|libnss3|libnspr4|libcurl|libharfbuzz|libfontconfig|libfreetype|libexpat|libffi|libpcre2|libmount|libblkid|libselinux|libz\.so"
 
     # Gather transitive deps
     DEPS=$(ldd "$LIBMPV_PATH" 2>/dev/null | grep "=> /" | awk '{print $3}' | sort -u) || true
@@ -136,14 +149,7 @@ else
     echo "  Install libmpv-dev to bundle it: apt install libmpv-dev"
 fi
 
-# Also bundle libdbus (the binary links to it directly)
-for syslib in libdbus-1.so.3; do
-    SYSPATH=$(ldconfig -p 2>/dev/null | grep "$syslib" | head -1 | awk '{print $NF}') || true
-    if [ -n "$SYSPATH" ] && [ ! -f "$APPDIR/usr/lib/$syslib" ]; then
-        echo "  Bundling: $syslib"
-        cp -L "$SYSPATH" "$APPDIR/usr/lib/"
-    fi
-done
+# Note: libdbus-1.so.3 is intentionally NOT bundled (excluded above) so it uses the host ABI.
 
 # ---------------------------------------------------------------------------
 # 7. AppRun entry point
@@ -153,18 +159,38 @@ cat > "$APPDIR/AppRun" << 'APPRUN'
 # AppRun for VortexPlayer AppImage
 SELF_DIR="$(dirname "$(readlink -f "$0")")"
 
-# Prepend our bundled libs so libmpv and its deps are found first
+# Save host LD_LIBRARY_PATH so child processes (ffmpeg, yt-dlp, xdg-open, browsers) can restore it
+export VORTEX_APPIMAGE_LD_SET=1
+export VORTEX_ORIG_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+
+# Prepend our bundled libs so libmpv and its codec deps are found first
 export LD_LIBRARY_PATH="${SELF_DIR}/usr/lib:${LD_LIBRARY_PATH:-}"
 
 # XDG data dirs for .desktop / icon discovery
 export XDG_DATA_DIRS="${SELF_DIR}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
-# Prefer host GPU drivers (Mesa/NVIDIA) over anything we might accidentally bundle
-if [ -d "/usr/lib/x86_64-linux-gnu/dri" ]; then
-    export LIBGL_DRIVERS_PATH="${LIBGL_DRIVERS_PATH:-/usr/lib/x86_64-linux-gnu/dri}"
+# Prefer host GPU drivers (Mesa/NVIDIA) across Debian/Ubuntu multiarch, Fedora/RHEL/openSUSE, and Arch layouts
+if [ -z "${LIBGL_DRIVERS_PATH:-}" ]; then
+    for dri_dir in \
+        "/usr/lib/x86_64-linux-gnu/dri" "/usr/lib/aarch64-linux-gnu/dri" \
+        "/usr/lib/arm-linux-gnueabihf/dri" "/usr/lib/riscv64-linux-gnu/dri" \
+        "/usr/lib64/dri" "/usr/lib/dri"; do
+        if [ -d "$dri_dir" ]; then
+            export LIBGL_DRIVERS_PATH="$dri_dir"
+            break
+        fi
+    done
 fi
-if [ -d "/usr/lib/x86_64-linux-gnu/vdpau" ]; then
-    export VDPAU_DRIVER_PATH="${VDPAU_DRIVER_PATH:-/usr/lib/x86_64-linux-gnu/vdpau}"
+if [ -z "${VDPAU_DRIVER_PATH:-}" ]; then
+    for vdpau_dir in \
+        "/usr/lib/x86_64-linux-gnu/vdpau" "/usr/lib/aarch64-linux-gnu/vdpau" \
+        "/usr/lib/arm-linux-gnueabihf/vdpau" "/usr/lib/riscv64-linux-gnu/vdpau" \
+        "/usr/lib64/vdpau" "/usr/lib/vdpau"; do
+        if [ -d "$vdpau_dir" ]; then
+            export VDPAU_DRIVER_PATH="$vdpau_dir"
+            break
+        fi
+    done
 fi
 
 exec "${SELF_DIR}/usr/bin/vortex-player-egui" "$@"

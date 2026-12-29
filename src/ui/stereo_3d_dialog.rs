@@ -177,18 +177,17 @@ impl Stereo3dDialog {
                 }
             }
             Stereo3dPreset::Synthetic2dTo3d => {
-                let px = self.synthetic_depth_strength.round() as i32;
-                format!("split[left][right];[right]colorchannelmixer=rr=0:gg=1:bb=1,boxblur=1[r_anag];[left]colorchannelmixer=rr=1:gg=0:bb=0,crop=in_w-{px}:in_h:0:0,pad=in_w+{px}:in_h:{px}:0[l_anag];[l_anag][r_anag]blend=all_mode=addition", px = px)
+                let px = self.synthetic_depth_strength.round().max(1.0) as i32;
+                format!(
+                    "lavfi=[split[left][right];[right]colorchannelmixer=rr=0:gg=1:bb=1,boxblur=1[r_anag];[left]colorchannelmixer=rr=1:gg=0:bb=0,crop=in_w-{px}:in_h:0:0,pad=in_w+{px}:in_h:{px}:0[l_anag];[l_anag][r_anag]blend=all_mode=addition]",
+                    px = px
+                )
             }
-            Stereo3dPreset::SbsTo2DLeft => "stereo3d=sbsl:mono".to_string(),
-            Stereo3dPreset::TabTo2DTop => "stereo3d=abl:mono".to_string(),
+            Stereo3dPreset::SbsTo2DLeft => "stereo3d=sbsl:ml".to_string(),
+            Stereo3dPreset::TabTo2DTop => "stereo3d=abl:ml".to_string(),
             Stereo3dPreset::SwapEyes => "stereo3d=sbsl:sbsr".to_string(),
         };
 
-        if filter_cmd.is_empty() {
-            player.set_video_filter("");
-        } else {
-            player.set_video_filter(&filter_cmd);
-        }
+        player.set_named_video_filter("stereo3d", &filter_cmd);
     }
 }

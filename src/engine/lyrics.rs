@@ -80,7 +80,7 @@ impl LyricTrack {
             if trimmed.is_empty() {
                 continue;
             }
-            if trimmed.contains(" / [") || (trimmed.starts_with('[') && trimmed.contains(" / ")) {
+            if trimmed.contains(" / [") {
                 for part in trimmed.split(" / ") {
                     let p = part.trim();
                     if !p.is_empty() {
@@ -123,7 +123,9 @@ impl LyricTrack {
                             }
                             "offset" => {
                                 if let Ok(ms) = val.parse::<f64>() {
-                                    offset_ms = ms;
+                                    if ms.is_finite() {
+                                        offset_ms = ms.clamp(-600_000.0, 600_000.0);
+                                    }
                                 }
                             }
                             _ => {}
@@ -137,18 +139,18 @@ impl LyricTrack {
             let mut search_idx = 0;
             let mut text_start = 0;
 
-            while let Some(open_idx) = seg[search_idx..].find('[') {
-                let actual_open = search_idx + open_idx;
+            while seg[search_idx..].starts_with('[') {
+                let actual_open = search_idx;
                 if let Some(close_idx) = seg[actual_open..].find(']') {
                     let actual_close = actual_open + close_idx;
                     let tag_inner = &seg[actual_open + 1..actual_close];
                     if let Some(sec) = Self::parse_timestamp(tag_inner) {
-                        timestamps.push(sec);
-                        text_start = actual_close + 1;
-                        search_idx = actual_close + 1;
-                    } else {
-                        search_idx = actual_close + 1;
+                        if sec.is_finite() && sec >= 0.0 {
+                            timestamps.push(sec);
+                        }
                     }
+                    text_start = actual_close + 1;
+                    search_idx = actual_close + 1;
                 } else {
                     break;
                 }
@@ -456,6 +458,10 @@ pub fn extract_from_mp3_id3(path: &Path) -> Option<LyricTrack> {
         return None;
     }
     let data = &buf[..bytes_read];
+    let major_version = data[3];
+    if major_version != 3 && major_version != 4 {
+        return None;
+    }
     let tag_size = ((data[6] as usize & 0x7F) << 21)
         | ((data[7] as usize & 0x7F) << 14)
         | ((data[8] as usize & 0x7F) << 7)
@@ -468,17 +474,19 @@ pub fn extract_from_mp3_id3(path: &Path) -> Option<LyricTrack> {
         if frame_id[0] == 0 {
             break;
         }
-        let sz1 = ((data[cur + 4] as usize) << 24)
-            | ((data[cur + 5] as usize) << 16)
-            | ((data[cur + 6] as usize) << 8)
-            | (data[cur + 7] as usize);
-        let sz2 = ((data[cur + 4] as usize & 0x7F) << 21)
-            | ((data[cur + 5] as usize & 0x7F) << 14)
-            | ((data[cur + 6] as usize & 0x7F) << 7)
-            | (data[cur + 7] as usize & 0x7F);
-        let frame_len = if cur + 10 + sz1 <= max_len { sz1 } else { sz2 };
+        let frame_len = if major_version == 4 {
+            ((data[cur + 4] as usize & 0x7F) << 21)
+                | ((data[cur + 5] as usize & 0x7F) << 14)
+                | ((data[cur + 6] as usize & 0x7F) << 7)
+                | (data[cur + 7] as usize & 0x7F)
+        } else {
+            ((data[cur + 4] as usize) << 24)
+                | ((data[cur + 5] as usize) << 16)
+                | ((data[cur + 6] as usize) << 8)
+                | (data[cur + 7] as usize)
+        };
         cur += 10;
-        if cur + frame_len > max_len {
+        if frame_len == 0 || cur.checked_add(frame_len).is_none_or(|end| end > max_len) {
             break;
         }
         let payload = &data[cur..cur + frame_len];
@@ -487,9 +495,12 @@ pub fn extract_from_mp3_id3(path: &Path) -> Option<LyricTrack> {
         if frame_id == b"USLT" && payload.len() > 4 {
             let enc = payload[0];
             let rest = &payload[4..]; // skip 3-byte lang code
-            // Find null descriptor terminator
+            // Find null descriptor terminator (2-byte aligned for UTF-16)
             let desc_end = if enc == 1 || enc == 2 {
-                rest.windows(2).position(|w| w == [0, 0]).map(|p| p + 2).unwrap_or(0)
+                rest.chunks_exact(2)
+                    .position(|w| w == [0, 0])
+                    .map(|idx| idx * 2 + 2)
+                    .unwrap_or(0)
             } else {
                 rest.iter().position(|&b| b == 0).map(|p| p + 1).unwrap_or(0)
             };
@@ -530,13 +541,30 @@ pub fn extract_from_mp4(path: &Path) -> Option<LyricTrack> {
             // Found ©lyr atom, look for 'data' subatom
             let slice = &data[pos..];
             if let Some(data_pos) = slice.windows(4).position(|w| w == b"data") {
-                let payload_start = data_pos + 12; // skip 'data' (4), type (4), locale (4)
-                if payload_start < slice.len() {
-                    let payload = &slice[payload_start..];
-                    let end = payload.iter().position(|&b| b == 0).unwrap_or(payload.len().min(32768));
-                    let s = String::from_utf8_lossy(&payload[..end]);
-                    if let Some(track) = LyricTrack::parse_lrc(&s) {
-                        return Some(track);
+                if data_pos >= 4 && data_pos + 12 <= slice.len() {
+                    let atom_size = u32::from_be_bytes([
+                        slice[data_pos - 4],
+                        slice[data_pos - 3],
+                        slice[data_pos - 2],
+                        slice[data_pos - 1],
+                    ]) as usize;
+                    let data_type = u32::from_be_bytes([
+                        slice[data_pos + 4],
+                        slice[data_pos + 5],
+                        slice[data_pos + 6],
+                        slice[data_pos + 7],
+                    ]);
+                    let payload_start = data_pos + 12; // skip 'data' (4), type (4), locale (4)
+                    // data_type 1 == UTF-8 string
+                    if data_type == 1 && atom_size >= 16 {
+                        let atom_end = (data_pos - 4).saturating_add(atom_size).min(slice.len());
+                        if atom_end > payload_start {
+                            let payload = &slice[payload_start..atom_end];
+                            let s = String::from_utf8_lossy(payload);
+                            if let Some(track) = LyricTrack::parse_lrc(&s) {
+                                return Some(track);
+                            }
+                        }
                     }
                 }
             }
@@ -549,15 +577,18 @@ pub fn extract_from_mp4(path: &Path) -> Option<LyricTrack> {
 /// Parses lyrics from MediaInfo CLI stdout
 pub fn extract_from_mediainfo_text(text: &str) -> Option<LyricTrack> {
     for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("Lyrics : ")
-            .or_else(|| trimmed.strip_prefix("Lyrics/Text : "))
-            .or_else(|| trimmed.strip_prefix("UNSYNCEDLYRICS : "))
-            .or_else(|| trimmed.strip_prefix("Lyrics           : "))
-        {
-            if let Some(track) = LyricTrack::parse_lrc(rest.trim()) {
-                return Some(track);
+        if let Some((key, val)) = line.split_once(':') {
+            let k = key.trim();
+            if k.eq_ignore_ascii_case("lyrics")
+                || k.eq_ignore_ascii_case("lyrics/text")
+                || k.eq_ignore_ascii_case("unsyncedlyrics")
+            {
+                let v = val.trim();
+                if !v.is_empty() {
+                    if let Some(track) = LyricTrack::parse_lrc(v) {
+                        return Some(track);
+                    }
+                }
             }
         }
     }
@@ -609,7 +640,7 @@ pub fn load_lyrics_for_media(
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         let ext_lower = ext.to_lowercase();
         match ext_lower.as_str() {
-            "flac" | "ogg" | "opus" => {
+            "flac" => {
                 if let Some(track) = extract_from_flac(path) {
                     return Some(track);
                 }

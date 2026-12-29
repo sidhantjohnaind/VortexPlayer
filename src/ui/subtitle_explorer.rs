@@ -49,16 +49,17 @@ impl SubtitleExplorerDialog {
         if clean.is_empty() {
             return;
         }
-        // Check if cue with same text already exists around this timestamp
-        let already_exists = self.lines.iter().any(|(s, e, t)| {
-            t == clean && (time_pos >= *s - 1.5 && time_pos <= *e + 1.5)
-        });
-        if !already_exists {
-            self.lines.push((time_pos, time_pos + 3.0, clean.to_string()));
-            self.lines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            if self.loaded_source.is_empty() {
-                self.loaded_source = "Live Playback Stream".to_string();
-            }
+        // Check if cue with same text already exists around this timestamp (extend if still active)
+        if let Some((_s, e, _t)) = self.lines.iter_mut().find(|(s, e, t)| {
+            t == clean && time_pos >= *s - 1.5 && time_pos <= *e + 2.5
+        }) {
+            *e = (*e).max(time_pos + 1.0);
+            return;
+        }
+        self.lines.push((time_pos, time_pos + 3.0, clean.to_string()));
+        self.lines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        if self.loaded_source.is_empty() {
+            self.loaded_source = "Live Playback Stream".to_string();
         }
     }
 
@@ -193,7 +194,16 @@ impl SubtitleExplorerDialog {
                         let match_count = if query_lower.is_empty() {
                             self.lines.len()
                         } else {
-                            self.lines.iter().filter(|(_, _, text)| text.to_lowercase().contains(&query_lower)).count()
+                            self.lines
+                                .iter()
+                                .filter(|(start, _, text)| {
+                                    let mins = (*start / 60.0).floor() as u32;
+                                    let secs = (*start % 60.0).floor() as u32;
+                                    let ms = ((*start - (*start).floor()) * 1000.0).round() as u32;
+                                    let ts = format!("{:02}:{:02}.{:01}", mins, secs, ms / 100);
+                                    text.to_lowercase().contains(&query_lower) || ts.contains(&query_lower)
+                                })
+                                .count()
                         };
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -240,17 +250,19 @@ impl SubtitleExplorerDialog {
                             let mut shown_count = 0;
 
                             for (start, end, text) in self.lines.iter() {
-                                let matches = query_lower.is_empty() || text.to_lowercase().contains(&query_lower);
+                                let mins = (*start / 60.0).floor() as u32;
+                                let secs = (*start % 60.0).floor() as u32;
+                                let ms = ((*start - (*start).floor()) * 1000.0).round() as u32;
+                                let time_str = format!("{:02}:{:02}.{:01}", mins, secs, ms / 100);
+                                let matches = query_lower.is_empty()
+                                    || text.to_lowercase().contains(&query_lower)
+                                    || time_str.contains(&query_lower);
                                 if !matches {
                                     continue;
                                 }
                                 shown_count += 1;
 
                                 let is_active = self.current_time >= *start && self.current_time <= *end;
-                                let mins = (*start / 60.0).floor() as u32;
-                                let secs = (*start % 60.0).floor() as u32;
-                                let ms = ((*start - (*start).floor()) * 1000.0).round() as u32;
-                                let time_str = format!("{:02}:{:02}.{:01}", mins, secs, ms / 100);
 
                                 let row_frame = egui::Frame::new()
                                     .fill(if is_active {

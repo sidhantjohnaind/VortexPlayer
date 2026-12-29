@@ -157,13 +157,17 @@ fn strip_ass_tags_and_drawings(line: &str) -> String {
             }
             '}' if in_brace => {
                 in_brace = false;
-                if let Some(p_idx) = tag_buf.find(r"\p") {
-                    let rest = &tag_buf[p_idx + 2..];
-                    if let Some(first_digit) = rest.chars().next() {
-                        if first_digit.is_ascii_digit() {
-                            is_drawing = first_digit != '0';
+                let bytes = tag_buf.as_bytes();
+                let mut idx = 0;
+                while let Some(rel) = tag_buf[idx..].find(r"\p") {
+                    let p_idx = idx + rel;
+                    let after = p_idx + 2;
+                    if let Some(&b) = bytes.get(after) {
+                        if b.is_ascii_digit() {
+                            is_drawing = b != b'0';
                         }
                     }
+                    idx = after;
                 }
             }
             _ if in_brace => {
@@ -232,15 +236,26 @@ fn parse_ass_overrides(raw_ass: &str) -> AssOverrideMeta {
                         an = Some(d as u8);
                     }
                 }
-            } else if let Some(a_idx) = block.find(r"\a") {
-                let digits: String = block[a_idx + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
-                if let Ok(ssa_a) = digits.parse::<u8>() {
-                    an = match ssa_a {
-                        1..=3 => Some(ssa_a),
-                        5..=7 => Some(ssa_a + 2),
-                        9..=11 => Some(ssa_a - 5),
-                        _ => None,
-                    };
+            } else {
+                let mut idx = 0;
+                while let Some(rel) = block[idx..].find(r"\a") {
+                    let a_idx = idx + rel;
+                    let after = a_idx + 2;
+                    let digits: String = block[after..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                    if !digits.is_empty() {
+                        if let Ok(ssa_a) = digits.parse::<u8>() {
+                            an = match ssa_a {
+                                1..=3 => Some(ssa_a),
+                                5..=7 => Some(ssa_a + 2),
+                                9..=11 => Some(ssa_a - 5),
+                                _ => None,
+                            };
+                            if an.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                    idx = after;
                 }
             }
         }
@@ -687,6 +702,7 @@ pub struct SubtitleLookupDialog {
     pub was_playing_before_hud: bool,
     pub should_resume: bool,
     pub inline_translation_state: Arc<Mutex<InlineTranslationState>>,
+    search_rx: Option<std::sync::mpsc::Receiver<(String, Vec<SubtitleSearchResult>)>>,
 }
 
 impl Default for SubtitleLookupDialog {
@@ -717,6 +733,7 @@ impl Default for SubtitleLookupDialog {
             was_playing_before_hud: false,
             should_resume: false,
             inline_translation_state: Arc::new(Mutex::new(InlineTranslationState::default())),
+            search_rx: None,
         }
     }
 }
@@ -747,32 +764,45 @@ impl SubtitleLookupDialog {
         #[cfg(windows)]
         {
             let _ = crate::platform::silent_command("powershell")
+                .env("VORTEX_TTS_TEXT", clean)
                 .args(&[
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    "param($text) Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; $synth.Speak($text)",
-                    clean,
+                    "Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; $synth.Speak($env:VORTEX_TTS_TEXT)",
                 ])
                 .spawn();
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = Command::new("say").arg(clean).spawn();
+            let _ = Command::new("say").arg("--").arg(clean).spawn();
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let _ = Command::new("espeak").arg(clean).spawn();
+            let mut cmd = Command::new("espeak-ng");
+            crate::platform::strip_appimage_env(&mut cmd);
+            if cmd.arg("--").arg(clean).spawn().is_err() {
+                let mut fallback = Command::new("espeak");
+                crate::platform::strip_appimage_env(&mut fallback);
+                let _ = fallback.arg("--").arg(clean).spawn();
+            }
         }
     }
 
     /// Silently launch URL in default browser
     pub fn open_url(url: &str) {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:"))
+            || trimmed.chars().any(|c| c.is_control())
+        {
+            return;
+        }
         #[cfg(windows)]
         {
             use std::ffi::OsStr;
             use std::os::windows::ffi::OsStrExt;
-            let wide: Vec<u16> = OsStr::new(url).encode_wide().chain(std::iter::once(0)).collect();
+            let wide: Vec<u16> = OsStr::new(trimmed).encode_wide().chain(std::iter::once(0)).collect();
             let op_wide: [u16; 5] = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
             let res = unsafe {
                 windows_sys::Win32::UI::Shell::ShellExecuteW(
@@ -785,18 +815,21 @@ impl SubtitleLookupDialog {
                 )
             };
             if (res as isize) <= 32 {
-                let _ = crate::platform::silent_command("cmd")
-                    .args(&["/c", "start", "", url])
+                // Invoke protocol handler directly instead of cmd.exe to avoid shell metacharacter injection.
+                let _ = crate::platform::silent_command("rundll32.exe")
+                    .args(["url.dll,FileProtocolHandler", trimmed])
                     .spawn();
             }
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = Command::new("open").arg(url).spawn();
+            let _ = Command::new("open").arg(trimmed).spawn();
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let _ = Command::new("xdg-open").arg(url).spawn();
+            let mut cmd = Command::new("xdg-open");
+            crate::platform::strip_appimage_env(&mut cmd);
+            let _ = cmd.arg(trimmed).spawn();
         }
     }
 
@@ -832,11 +865,17 @@ impl SubtitleLookupDialog {
         Self::open_url(&url);
     }
 
-    /// Execute subtitle query across OpenSubtitles
+    /// Execute subtitle query across OpenSubtitles on a background thread
     pub fn perform_search(&mut self) {
-        let query_text = self.search_query.trim();
+        let query_text = self.search_query.trim().to_string();
         if query_text.is_empty() {
             self.status_message = "Please enter a title or filename to search subtitles".to_string();
+            return;
+        }
+        if std::env::var("OPENSUBTITLES_API_KEY").unwrap_or_default().trim().is_empty() {
+            self.is_searching = false;
+            self.search_results.clear();
+            self.status_message = "Set OPENSUBTITLES_API_KEY environment variable to search OpenSubtitles API.".to_string();
             return;
         }
 
@@ -846,13 +885,16 @@ impl SubtitleLookupDialog {
         let query = SubtitleQuery {
             movie_hash: None,
             file_size: None,
-            query_text: Some(query_text.to_string()),
+            query_text: Some(query_text.clone()),
             target_lang: self.language_filter.clone(),
         };
 
-        self.search_results = SubtitleDownloader::search_subtitles(&query);
-        self.is_searching = false;
-        self.status_message = format!("Found {} subtitle matches for \"{}\"", self.search_results.len(), query_text);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.search_rx = Some(rx);
+        std::thread::spawn(move || {
+            let results = SubtitleDownloader::search_subtitles(&query);
+            let _ = tx.send((query_text, results));
+        });
     }
 
     /// Take pending downloaded subtitle to apply to active player
@@ -864,6 +906,25 @@ impl SubtitleLookupDialog {
     pub fn render(&mut self, ctx: &egui::Context, _search_engine: &str) -> Option<Rect> {
         if !self.is_open {
             return None;
+        }
+
+        if let Some(ref rx) = self.search_rx {
+            match rx.try_recv() {
+                Ok((query_text, results)) => {
+                    self.status_message = format!("Found {} subtitle matches for \"{}\"", results.len(), query_text);
+                    self.search_results = results;
+                    self.is_searching = false;
+                    self.search_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.is_searching = false;
+                    self.status_message = "Subtitle search failed unexpectedly.".to_string();
+                    self.search_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                }
+            }
         }
 
         let skin = VortexTheme::current_skin();
@@ -1087,7 +1148,7 @@ impl SubtitleLookupDialog {
 
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                     let dl_btn = egui::Button::new(
-                                                        RichText::new("⬇ Download & Apply")
+                                                        RichText::new("🌐 Open on OpenSubtitles")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(Color32::WHITE)
@@ -1096,7 +1157,7 @@ impl SubtitleLookupDialog {
                                                     .stroke(Stroke::new(1.0, Color32::from_rgb(45, 130, 80)))
                                                     .corner_radius(CornerRadius::same(4));
 
-                                                    if ui.add(dl_btn).on_hover_text("Download subtitle and immediately load into video").clicked() {
+                                                    if ui.add(dl_btn).on_hover_text("Open this subtitle listing in your browser").clicked() {
                                                         self.pending_download = Some(res.clone());
                                                     }
                                                 });

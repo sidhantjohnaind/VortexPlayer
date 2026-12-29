@@ -48,16 +48,42 @@ pub fn parse_subtitles_from_content(content: &str) -> Vec<(f64, f64, String)> {
     let is_ass = content.contains("[Events]") || content.lines().any(|l| l.trim_start().starts_with("Dialogue:"));
 
     if is_ass {
+        let mut idx_start = 1usize;
+        let mut idx_end = 2usize;
+        let mut idx_text = 9usize;
+        let mut num_cols = 10usize;
+        let mut in_events = false;
+
         for line in content.lines() {
             let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_events = trimmed.eq_ignore_ascii_case("[Events]");
+                continue;
+            }
+            if in_events {
+                if let Some(fmt) = trimmed.strip_prefix("Format:") {
+                    let cols: Vec<&str> = fmt.split(',').map(|s| s.trim()).collect();
+                    if !cols.is_empty() {
+                        num_cols = cols.len();
+                        for (i, col) in cols.iter().enumerate() {
+                            if col.eq_ignore_ascii_case("Start") {
+                                idx_start = i;
+                            } else if col.eq_ignore_ascii_case("End") {
+                                idx_end = i;
+                            } else if col.eq_ignore_ascii_case("Text") {
+                                idx_text = i;
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
             if let Some(rest) = trimmed.strip_prefix("Dialogue:") {
-                // Fields separated by commas:
-                // Format: Marked/Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-                let parts: Vec<&str> = rest.splitn(10, ',').collect();
-                if parts.len() >= 10 {
-                    let start = parse_timestamp_ass(parts[1]).unwrap_or(0.0);
-                    let end = parse_timestamp_ass(parts[2]).unwrap_or(start + 3.0);
-                    let raw_text = parts[9];
+                let parts: Vec<&str> = rest.splitn(num_cols.max(1), ',').collect();
+                if parts.len() > idx_text.max(idx_start.max(idx_end)) {
+                    let start = parse_timestamp_ass(parts[idx_start]).unwrap_or(0.0);
+                    let end = parse_timestamp_ass(parts[idx_end]).unwrap_or(start + 3.0);
+                    let raw_text = parts[idx_text];
                     let clean = SubtitleDownloader::strip_subtitle_tags(raw_text)
                         .replace(r"\N", " ")
                         .replace(r"\n", " ")
@@ -146,7 +172,7 @@ pub fn parse_subtitles_from_content(content: &str) -> Vec<(f64, f64, String)> {
 
 /// Load and parse subtitles from an on-disk file (.srt, .vtt, .ass, .ssa, .smi)
 pub fn load_subtitles_from_file(path: &Path) -> Result<Vec<(f64, f64, String)>, std::io::Error> {
-    if path.to_string_lossy().ends_with(".smi") {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("smi")) {
         if let Ok(srt) = SamiParser::load_sami_file_as_srt(path) {
             return Ok(parse_subtitles_from_content(&srt));
         }
@@ -190,7 +216,11 @@ pub fn find_and_load_matching_subtitles(media_path: &Path) -> Option<(PathBuf, V
             if let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) {
                 if sub_exts.contains(&ext.as_str()) {
                     let fname = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
-                    if fname.starts_with(&stem) || stem.starts_with(&fname) {
+                    let matches_stem = fname == stem
+                        || fname.starts_with(&format!("{}.", stem))
+                        || fname.starts_with(&format!("{}-", stem))
+                        || fname.starts_with(&format!("{}_", stem));
+                    if matches_stem {
                         if let Ok(lines) = load_subtitles_from_file(&p) {
                             if !lines.is_empty() {
                                 return Some((p, lines));

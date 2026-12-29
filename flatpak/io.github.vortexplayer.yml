@@ -91,6 +91,17 @@ modules:
         tag: v0.42.0
         commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
     modules:
+      - name: libXpresent
+        buildsystem: autotools
+        cleanup:
+          - /include
+          - /lib/pkgconfig
+        sources:
+          - type: git
+            url: https://gitlab.freedesktop.org/xorg/lib/libxpresent.git
+            tag: libXpresent-1.0.2
+            commit: 4d92149372461bf575e8a09b1064a2884c38c3aa
+
       - name: uchardet
         buildsystem: cmake-ninja
         config-opts:

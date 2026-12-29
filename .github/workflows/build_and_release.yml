@@ -53,7 +53,7 @@ jobs:
           }
           Write-Host "Downloading libmpv asset: $($asset.name)"
           curl.exe -sSLf -o mpv-dl\mpv.7z "$($asset.browser_download_url)"
-          7z e mpv-dl\mpv.7z -o.\ "*mpv-2.dll" -r -y
+          7z e mpv-dl\mpv.7z "-o." "*mpv-2.dll" -r -y
           if (-not (Test-Path "libmpv-2.dll") -and (Test-Path "mpv-2.dll")) {
             Copy-Item "mpv-2.dll" "libmpv-2.dll" -Force
           }
@@ -290,9 +290,9 @@ jobs:
             -w /src \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
-            alpine:3.23 sh -eu -c '
+            rust:1.101-alpine3.23 sh -eu -c '
               apk add --no-cache \
-                rust cargo build-base cmake perl linux-headers nasm \
+                build-base cmake perl linux-headers nasm \
                 pkgconf binutils alsa-lib-dev eudev-dev wayland-dev \
                 libxkbcommon-dev libx11-dev libxcb-dev mesa-dev dbus-dev
               # Dynamic musl linking (-crt-static) is required so dlopen works for libmpv/GL/Wayland/X11.
@@ -362,7 +362,7 @@ jobs:
 
   build-macos-arm64:
     name: macOS (Apple Silicon ARM64)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -456,7 +456,7 @@ jobs:
 
   build-macos-x86_64:
     name: macOS (Intel x86_64)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
